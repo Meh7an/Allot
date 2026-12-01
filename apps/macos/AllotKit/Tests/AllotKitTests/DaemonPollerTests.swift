@@ -56,16 +56,61 @@ private final class Flag: @unchecked Sendable {
         try await poller.pollOnce()
 
         up.current = false
-        let delays = [
-            try await poller.pollOnce(),
-            try await poller.pollOnce(),
-            try await poller.pollOnce(),
-        ]
+        var delays: [Duration] = []
+        for _ in 0..<5 {
+            delays.append(try await poller.pollOnce())
+        }
 
-        #expect(delays == [.seconds(1), .seconds(2), .seconds(4)])
+        // Two misses are held, then the third is the stop.
+        #expect(delays == [.seconds(1), .seconds(1), .seconds(1), .seconds(2), .seconds(4)])
         #expect(poller.latest?.status == .stopped)
         #expect(poller.lastKnown?.sessions.count == 2)
         #expect(updates == [.running, .stopped, .stopped, .stopped])
+    }
+
+    @Test func aMissedPollKeepsTheViewAndAnAnswerForgetsIt() async throws {
+        let home = try TemporaryHome()
+        let up = Flag(true)
+        let poller = try poller(home) { up.current }
+        var updates: [ServiceStatus] = []
+        poller.onUpdate = { updates.append($0.status) }
+        try await poller.pollOnce()
+
+        for _ in 0..<3 {
+            up.current = false
+            try await poller.pollOnce()
+            try await poller.pollOnce()
+            up.current = true
+            try await poller.pollOnce()
+        }
+
+        #expect(updates == [.running, .running, .running, .running])
+        #expect(poller.latest?.status == .running)
+    }
+
+    @Test func theUsersOwnStopCountsOnTheFirstMiss() async throws {
+        let home = try TemporaryHome()
+        try home.write("t", to: home.data.tokenFile)
+        let body = try Fixtures.data("ui-state-idle.json")
+        let up = Flag(true)
+        let transport = FakeTransport { request in
+            if request.url?.path == "/shutdown" {
+                return (202, Data())
+            }
+            guard up.current else {
+                throw URLError(.cannotConnectToHost)
+            }
+            return (200, body)
+        }
+        let poller = DaemonPoller(
+            client: DaemonClient(port: 1, tokenFile: home.data.tokenFile, transport: transport))
+        try await poller.pollOnce()
+
+        #expect(await poller.stopService() == nil)
+        up.current = false
+        try await poller.pollOnce()
+
+        #expect(poller.latest?.status == .stopped)
     }
 
     @Test func openingThePanelRestartsTheBackoff() async throws {

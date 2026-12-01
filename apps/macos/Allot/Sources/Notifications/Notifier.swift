@@ -61,12 +61,17 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func apply(_ update: NotificationUpdate) {
-        if !update.withdraw.isEmpty {
-            let center = UNUserNotificationCenter.current()
-            center.removeDeliveredNotifications(withIdentifiers: update.withdraw)
-            center.removePendingNotificationRequests(withIdentifiers: update.withdraw)
-        }
+        withdraw(update.withdraw)
         show(update.show)
+    }
+
+    func withdraw(_ tags: [String]) {
+        guard !tags.isEmpty else {
+            return
+        }
+        let center = UNUserNotificationCenter.current()
+        center.removeDeliveredNotifications(withIdentifiers: tags)
+        center.removePendingNotificationRequests(withIdentifiers: tags)
     }
 
     func show(_ messages: [NotificationMessage]) {
@@ -155,11 +160,15 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         case service = "allot.service"
         case show = "allot.show"
         case logs = "allot.logs"
+        case update = "allot.update"
         case plain = "allot.plain"
 
         static func of(_ buttons: [NotificationButton]) -> Category {
             if buttons.contains(.startService) {
                 return .service
+            }
+            if buttons.contains(.update) {
+                return .update
             }
             if buttons.contains(.show) {
                 return .show
@@ -174,6 +183,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             ]
             case .show: [action(.show, "Show")]
             case .logs: [action(.openLogs, "Open Logs")]
+            case .update: [action(.update, "Update")]
             case .plain: []
             }
             return UNNotificationCategory(

@@ -2,9 +2,16 @@ import AllotContract
 
 /// Polls the daemon on the ``PollSchedule`` and keeps the last state it served, which the
 /// service-down view shows dimmed. Start Service launches allotd and reports it as starting
-/// until it answers or ``startTimeout`` passes.
+/// until it answers or ``startTimeout`` passes. A running allotd counts as stopped only after
+/// ``missesUntilStopped`` polls in a row found nothing, since a busy machine answers late; the
+/// polls before that report nothing.
 @MainActor
 public final class DaemonPoller {
+    public static let missesUntilStopped = 3
+
+    /// How long after Stop Service the first poll that finds nothing already counts.
+    public static let chosenStopWindow = Duration.seconds(15)
+
     /// How long Start Service reports ``ServiceStatus/starting`` before giving up.
     public static let startTimeout = Duration.seconds(10)
 
@@ -38,6 +45,8 @@ public final class DaemonPoller {
     private var wakePending = false
     private var sleeper: Task<Void, Never>?
     private var startingUntil: ContinuousClock.Instant?
+    private var stopChosenUntil: ContinuousClock.Instant?
+    private var misses = 0
 
     /// - Parameters:
     ///   - client: Polls allotd and asks it to stop.
@@ -89,6 +98,9 @@ public final class DaemonPoller {
             problem = try await client.shutdown()
         } catch {
             return "the stop was cancelled"
+        }
+        if problem == nil {
+            stopChosenUntil = now() + Self.chosenStopWindow
         }
         pollNow()
         return problem
@@ -152,6 +164,9 @@ public final class DaemonPoller {
     @discardableResult
     public func pollOnce() async throws -> Duration {
         let result = whileStarting(try await client.poll())
+        if isPassingMiss(result) {
+            return PollSchedule.firstRetry
+        }
         let delay = schedule.next(panelOpen: panelOpen, status: result.status)
         if let state = result.state {
             lastKnown = state
@@ -159,6 +174,19 @@ public final class DaemonPoller {
         latest = result
         onUpdate?(result)
         return delay
+    }
+
+    private func isPassingMiss(_ result: PollResult) -> Bool {
+        guard result.status == .stopped, latest?.status == .running else {
+            misses = 0
+            return false
+        }
+        if let until = stopChosenUntil, now() < until {
+            stopChosenUntil = nil
+            return false
+        }
+        misses += 1
+        return misses < Self.missesUntilStopped
     }
 
     // A launched allotd takes a moment to bind its port; until then it looks stopped.

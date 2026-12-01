@@ -112,7 +112,7 @@ private var everything: NotificationToggles {
         #expect(observe(rules, try state(estSecs: 100)) == .none)
     }
 
-    @Test func serviceStopNeedsTwoPollsAndIsWithdrawnWhenBack() throws {
+    @Test func serviceStopNotifiesOnceAndIsWithdrawnWhenBack() throws {
         let rules = rules()
         let live = try state()
         _ = observe(rules, live)
@@ -123,8 +123,8 @@ private var everything: NotificationToggles {
             status: .stopped, live: nil, lastKnown: live, toggles: everything, panelOpen: false)
         let back = observe(rules, live)
 
-        #expect(first == .none)
-        let message = try #require(second.show.first)
+        #expect(second == .none)
+        let message = try #require(first.show.first)
         #expect(message.tag == "service")
         #expect(message.buttons == [.startService, .openLogs])
         #expect(message.body ==
@@ -143,6 +143,98 @@ private var everything: NotificationToggles {
         for _ in 0..<3 {
             #expect(observe(rules, nil, status: .stopped) == .none)
         }
+    }
+
+    @Test func aStopWhileAnUpdateInstallsStaysSilent() throws {
+        let rules = rules()
+        let installing = try updating(state(), "installing", announce: nil)
+        _ = observe(rules, installing)
+
+        let stopped = rules.observe(
+            status: .stopped, live: nil, lastKnown: installing, toggles: everything,
+            panelOpen: false)
+        #expect(stopped == .none)
+    }
+
+    @Test func aNewReleaseNotifiesOnceAndIsAnnouncedUntilAllotdAsksNoMore() throws {
+        let rules = rules()
+        let offered = try updating(state(), "available", announce: "0.3.0")
+
+        let first = observeUpdate(rules, offered)
+        let again = observeUpdate(rules, offered)
+        let heard = observeUpdate(rules, try updating(state(), "available", announce: nil))
+
+        let message = try #require(first.show.first)
+        #expect(message.kind == .updateAvailable)
+        #expect(message.title == "Allot 0.3.0 is available")
+        #expect(message.buttons == [.update])
+        #expect(first.announce == "0.3.0")
+        #expect(again.show.isEmpty && again.announce == "0.3.0")
+        #expect(heard == .none)
+    }
+
+    @Test func aReleaseSeenInTheOpenPanelIsAnnouncedWithoutANotification() throws {
+        let rules = rules()
+        let offered = try updating(state(), "available", announce: "0.3.0")
+
+        let update = observeUpdate(rules, offered, panelOpen: true)
+
+        #expect(update.show.isEmpty)
+        #expect(update.announce == "0.3.0")
+    }
+
+    @Test func anAppThatCannotNotifyLeavesTheAnnouncementToAnother() throws {
+        let offered = try updating(state(), "available", announce: "0.3.0")
+        var off = everything
+        off.updateAvailable = false
+
+        let toggled = observeUpdate(rules(), offered, toggles: off)
+        let denied = observeUpdate(rules(), offered, notificationsOff: true)
+        // The app already has the release its service lacks.
+        let current = observeUpdate(rules(), offered, appVersion: "0.3.0")
+
+        #expect(toggled.announce == nil && toggled.show.isEmpty)
+        #expect(denied.announce == nil && denied.show.isEmpty)
+        #expect(current.announce == nil && current.show.isEmpty)
+    }
+
+    @Test func theUpdateNotificationIsWithdrawnWhenTheUpdateRunsOrIsDone() throws {
+        let rules = rules()
+        _ = observeUpdate(rules, try updating(state(), "available", announce: "0.3.0"))
+
+        let installing = observeUpdate(rules, try updating(state(), "installing", announce: nil))
+        let done = observeUpdate(rules, try updating(state(), "up_to_date", announce: nil))
+
+        #expect(installing.withdraw == ["update-available"])
+        #expect(done == .none)
+    }
+
+    private func updating(
+        _ state: UiState,
+        _ updateState: String,
+        announce: String?
+    ) throws -> UiState {
+        try Edit.state(state) { object in
+            object["update"] = [
+                "installed": "0.2.0", "state": updateState, "latest": "0.3.0",
+                "checked_at_ms": NSNull(), "release_url": NSNull(), "reason": NSNull(),
+                "notes": [String](), "announce": announce.map { $0 as Any } ?? NSNull(),
+            ] as Object
+        }
+    }
+
+    private func observeUpdate(
+        _ rules: NotificationRules,
+        _ live: UiState,
+        toggles: NotificationToggles = everything,
+        panelOpen: Bool = false,
+        appVersion: String = "0.2.0",
+        notificationsOff: Bool = false
+    ) -> NotificationUpdate {
+        rules.observe(
+            status: .running, live: live, lastKnown: live, toggles: toggles,
+            panelOpen: panelOpen, appVersion: ServiceVersion(appVersion),
+            notificationsOff: notificationsOff)
     }
 
     @Test func finishesWithinAMinuteMerge() throws {

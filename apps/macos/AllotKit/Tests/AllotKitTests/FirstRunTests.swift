@@ -71,7 +71,7 @@ import Testing
         #expect(off?.notificationsOff == true)
         #expect(model.snapshot.welcome?.notificationsOff == false)
         #expect(MenuCounts.notifications(NotificationToggles(), off: true) == "Off")
-        #expect(MenuCounts.notifications(NotificationToggles(), off: false) == "3 of 5")
+        #expect(MenuCounts.notifications(NotificationToggles(), off: false) == "4 of 6")
     }
 
     @Test func translocatedLoginItemCannotBeTurnedOn() throws {

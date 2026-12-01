@@ -11,6 +11,7 @@ struct PanelActions {
     let quit: () -> Void
     let startService: () -> Void
     let updateService: () -> Void
+    let updateApp: () -> Void
     let setLaunchAtLogin: (Bool) -> Void
     let openLoginItems: () -> Void
 
@@ -172,7 +173,7 @@ struct PanelView: View {
                         Color.clear.frame(height: 0).id(Self.top)
                         JobListView(
                             snapshot: model.snapshot, banner: model.banner,
-                            actions: cardActions)
+                            update: model.updateView, actions: cardActions)
                     }
                     .onGeometryChange(for: CGFloat.self, of: \.size.height) { height in
                         follow { listHeight = height }
@@ -217,6 +218,7 @@ struct PanelView: View {
             cancelConfirm: { model.cancelConfirm($0) },
             startService: actions.startService,
             updateService: actions.updateService,
+            updateApp: actions.updateApp,
             setLaunchAtLogin: actions.setLaunchAtLogin,
             openLoginItems: actions.openLoginItems,
             openNotificationSettings: actions.openNotificationSettings,

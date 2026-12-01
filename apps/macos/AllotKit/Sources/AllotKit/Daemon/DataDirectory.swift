@@ -44,6 +44,11 @@ public struct DataDirectory: Sendable, Equatable {
         root.appendingPathComponent("logs", isDirectory: true)
     }
 
+    /// What `allot update` writes about its run.
+    public var updateOutcomeFile: URL {
+        root.appendingPathComponent("update-install.json")
+    }
+
     /// The GUI's own settings, shared in format with the Windows tray app.
     public var settingsFile: URL {
         root.appendingPathComponent("tray.json")

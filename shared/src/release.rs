@@ -371,6 +371,26 @@ mod tests {
         }
     }
 
+    // The macOS app downloads its own update in Swift, so its names are spelled there too.
+    #[test]
+    fn test_the_macos_app_spells_the_names_it_downloads() {
+        let file = "AppRelease.swift";
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../apps/macos/AllotKit/Sources/AllotKit/Update")
+            .join(file);
+        let text = fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+        let version = r"\(version)";
+
+        for expected in [
+            Asset::MacApp.file_name(version),
+            format!(r"\(file){CHECKSUM_SUFFIX}"),
+            tag(version),
+        ] {
+            assert_spells(&text, file, &format!("\"{expected}\""));
+        }
+    }
+
     #[test]
     fn test_release_workflow_checks_the_tag_this_module_builds() {
         let text = workflow("release.yml");

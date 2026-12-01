@@ -14,6 +14,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let data = DataDirectory.fromEnvironment()
     private let rules = NotificationRules()
     private var updater: ServiceUpdater?
+    private var appUpdater: AppUpdater?
+    private var client: DaemonClient?
+    // The last service install or look at launch. It runs the allot of this bundle, so a swap
+    // waits for it.
+    private var serviceWork: Task<Void, Never>?
+    // A hand-off that arrived before the app finished launching.
+    private var pendingLink: UpdateLink?
     private var model: PanelModel?
     private var poller: DaemonPoller?
     private var panel: PanelController?
@@ -53,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await notifier.refreshPermission()
         }
         let client = DaemonClient.forInstall(data)
+        self.client = client
         let poller = DaemonPoller(
             client: client,
             port: DaemonConfig.readPort(data),
@@ -82,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         panel.onStartService = { [weak self] in self?.startService() }
         panel.onUpdateService = { [weak self] in self?.updateService() }
+        panel.onUpdateApp = { [weak self] in self?.updateApp() }
         panel.onSetLaunchAtLogin = { [weak self] in self?.setLaunchAtLogin($0) }
         panel.onOpenLoginItems = { AppLoginItem.openSettings() }
         notifier.onAction = { [weak self] button, target in
@@ -91,6 +100,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.show(result)
         }
         model.stopper = client
+        model.updateChecker = client
+        model.onCheckAnswered = { [weak poller] in
+            poller?.pollNow()
+        }
         model.onKillSent = { [weak self] lease in
             self?.rules.noteLocalKill(lease)
         }
@@ -119,16 +132,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 stopService: { [weak self] in await self?.stopServiceReportingProblem() },
                 restartService: { [weak self] in await self?.restartService() },
                 updateService: { [weak self] in self?.updateService() },
+                updateApp: { [weak self] in self?.updateApp() },
                 port: { [weak poller] in poller?.port ?? DaemonConfig.defaultPort },
                 startProblem: { [weak poller] in poller?.startProblem },
                 openLogs: { [weak panel] in panel?.openLogs() },
                 setLaunchAtLogin: { [weak self] in self?.setLaunchAtLogin($0) },
                 openLoginItems: { AppLoginItem.openSettings() }))
         installMainMenu()
+        installAppUpdater(model)
         pollTask = Task {
             await poller.run()
         }
         checkServiceOnLaunch()
+        handlePendingLink()
         if let cycle = MeasureCycle.requested(
             panel: panel, model: model, logDirectory: data.logDirectory)
         {
@@ -154,6 +170,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         pollTask?.cancel()
+    }
+
+    /// `allot update` hands its update to the app by URL, which also starts the app when it is
+    /// not running.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let link = urls.compactMap({ UpdateLink($0) }).first else {
+            return
+        }
+        pendingLink = link
+        handlePendingLink()
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
@@ -213,8 +239,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         logStatusChange(result)
         let update = rules.observe(
             status: result.status, live: result.state, lastKnown: poller.lastKnown,
-            toggles: model.settings.notifications, panelOpen: panel.isOpen)
+            toggles: model.settings.notifications, panelOpen: panel.isOpen,
+            appVersion: model.appVersion,
+            notificationsOff: model.notificationPermission.isOff)
         notifier?.apply(update)
+        if let version = update.announce {
+            announce(version)
+        }
         if model.snapshot.showsFirstRunForTheFirstTime(model.settings) {
             showFirstRun(model, panel)
         }
@@ -251,6 +282,113 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // The app updates itself from releases; a run that is not from an app bundle cannot.
+    private func installAppUpdater(_ model: PanelModel) {
+        guard let app = InstalledApp(bundle: Bundle.main) else {
+            return
+        }
+        let appUpdater = AppUpdater(
+            app: app, folder: AppUpdater.defaultFolder(bundleId: app.bundleId))
+        appUpdater.removeInstalled()
+        appUpdater.onChange = { [weak model] run in
+            model?.setAppUpdateRun(run)
+            Self.logAppUpdate(run)
+        }
+        appUpdater.beforeSwap = { [weak self] in
+            await self?.serviceWork?.value
+        }
+        appUpdater.onSwapped = {
+            Self.log.info("app swapped; quitting for the new one to open")
+            NSApp.terminate(nil)
+        }
+        self.appUpdater = appUpdater
+        model.appVersion = app.version
+    }
+
+    // Update in the banner, Settings or the notification.
+    private func updateApp() {
+        guard let appUpdater, let version = model?.updateView.version else {
+            return
+        }
+        notifier?.withdraw([NotificationText.updateAvailableTag])
+        Task {
+            await appUpdater.update(to: version)
+        }
+    }
+
+    // Any app or web page can open an update link, so only a running `allot update` of that
+    // release updates without a click; otherwise the panel opens and the user decides.
+    private func handlePendingLink() {
+        guard let link = pendingLink, let appUpdater else {
+            return
+        }
+        pendingLink = nil
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let asked = link.isFromRunningUpdate(data.updateOutcomeFile, nowMs: nowMs)
+        let version = link.version.description
+        Self.log.info("update link for \(version, privacy: .public), asked \(asked)")
+        guard asked, link.version >= appUpdater.app.version else {
+            panel?.open()
+            return
+        }
+        guard link.version > appUpdater.app.version else {
+            // The app is current already, so only the service is left to install.
+            let earlier = serviceWork
+            serviceWork = Task {
+                await earlier?.value
+                await installServiceIfBehind()
+            }
+            return
+        }
+        Task {
+            await appUpdater.update(to: link.version)
+        }
+    }
+
+    private func installServiceIfBehind() async {
+        guard let updater, model?.serviceUpdate?.installing != true,
+              let bundled = await updater.bundledVersion()
+        else {
+            return
+        }
+        let installed = await updater.installedService()
+        let plan = ServiceUpdatePlan.decide(
+            installed: installed, bundled: bundled, firstRunOfVersion: true)
+        switch plan {
+        case .upToDate:
+            return
+        case .offer(let update), .installNow(let update):
+            await installService(update)
+        }
+    }
+
+    private func announce(_ version: String) {
+        guard let client else {
+            return
+        }
+        Task {
+            if let problem = try? await client.announceUpdate(version) {
+                Self.log.error("announce update: \(problem, privacy: .public)")
+            }
+        }
+    }
+
+    private static func logAppUpdate(_ run: AppUpdateRun?) {
+        guard let run else {
+            return
+        }
+        let version = run.version.description
+        switch run.phase {
+        case .updating:
+            log.info("updating the app to \(version, privacy: .public)")
+        case .failed(let reason):
+            log.error("app update to \(version, privacy: .public): \(reason, privacy: .public)")
+        case .handedOver(let handOver):
+            let reason = handOver.reason
+            log.error("app update to \(version, privacy: .public): \(reason, privacy: .public)")
+        }
+    }
+
     /// Compares the service binaries the app carries with `~/.allot/bin`: the first run of an
     /// app version installs them at once, a later run offers Update Service. It never
     /// downgrades, and a build without them (as from Xcode) does nothing.
@@ -258,7 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let updater = ServiceUpdater(
             bundle: Bundle.main.bundleURL, data: data, runner: ProcessRunner())
         self.updater = updater
-        Task {
+        serviceWork = Task {
             guard let bundled = await updater.bundledVersion() else {
                 return
             }
@@ -287,7 +425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let update = model?.serviceUpdate, !update.installing else {
             return
         }
-        Task {
+        serviceWork = Task {
             await installService(update)
         }
     }
@@ -427,6 +565,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             startService()
         case .openLogs:
             panel?.openLogs()
+        case .update:
+            panel?.open()
+            updateApp()
         case .show, nil:
             panel?.open(scrollingTo: target)
         }

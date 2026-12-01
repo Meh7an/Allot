@@ -93,6 +93,7 @@ public struct NotificationToggles: Codable, Sendable, Equatable {
     public var benchmarkFinished = true
     public var jobFinished = false
     public var killedOutsidePanel = false
+    public var updateAvailable = true
 
     public init() {}
 
@@ -107,6 +108,7 @@ public struct NotificationToggles: Codable, Sendable, Equatable {
         benchmarkFinished = try toggle(.benchmarkFinished, defaults.benchmarkFinished)
         jobFinished = try toggle(.jobFinished, defaults.jobFinished)
         killedOutsidePanel = try toggle(.killedOutsidePanel, defaults.killedOutsidePanel)
+        updateAvailable = try toggle(.updateAvailable, defaults.updateAvailable)
     }
 
     // The Windows name of the last key is kept: both apps share the file.
@@ -116,5 +118,6 @@ public struct NotificationToggles: Codable, Sendable, Equatable {
         case benchmarkFinished = "benchmark_finished"
         case jobFinished = "job_finished"
         case killedOutsidePanel = "killed_outside_flyout"
+        case updateAvailable = "update_available"
     }
 }

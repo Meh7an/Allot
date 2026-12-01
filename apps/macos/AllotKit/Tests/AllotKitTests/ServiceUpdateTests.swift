@@ -192,7 +192,7 @@ private struct Layout {
         #expect(await updater.install() == nil)
         let run = try #require(runner.ran.first)
         #expect(run.program == layout.helpers.appendingPathComponent("allot"))
-        #expect(run.arguments == ["install"])
+        #expect(run.arguments == ["install", "--keep-setup"])
         #expect(updater.logFile.lastPathComponent == "app-update.log")
     }
 

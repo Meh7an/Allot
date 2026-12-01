@@ -27,6 +27,9 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// The banner's Update Service.
     var onUpdateService: (() -> Void)?
 
+    /// The update banner's Update.
+    var onUpdateApp: (() -> Void)?
+
     /// The first-run card's Launch at Login.
     var onSetLaunchAtLogin: ((Bool) -> Void)?
 
@@ -401,6 +404,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             quit: { NSApp.terminate(nil) },
             startService: { [weak self] in self?.onStartService?() },
             updateService: { [weak self] in self?.onUpdateService?() },
+            updateApp: { [weak self] in self?.onUpdateApp?() },
             setLaunchAtLogin: { [weak self] in self?.onSetLaunchAtLogin?($0) },
             openLoginItems: { [weak self] in self?.onOpenLoginItems?() },
             openNotificationSettings: { Notifier.openSettings() },

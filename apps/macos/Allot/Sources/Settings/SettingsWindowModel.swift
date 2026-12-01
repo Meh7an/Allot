@@ -22,6 +22,9 @@ struct SettingsActions {
     /// Installs the service binaries the app carries; the panel model shows how it went.
     let updateService: @MainActor () -> Void
 
+    /// Updates the app to the release the panel model offers.
+    let updateApp: @MainActor () -> Void
+
     /// The port this panel dials, which differs from `config.toml` until allotd restarts.
     let port: @MainActor () -> UInt16
 

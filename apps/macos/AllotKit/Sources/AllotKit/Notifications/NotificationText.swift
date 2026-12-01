@@ -37,6 +37,19 @@ public enum NotificationText {
             target: nil)
     }
 
+    /// The one notification of a newer release.
+    public static let updateAvailableTag = "update-available"
+
+    public static func updateAvailable(_ version: String) -> NotificationMessage {
+        NotificationMessage(
+            kind: .updateAvailable,
+            tag: updateAvailableTag,
+            title: "Allot \(version) is available",
+            body: "Running jobs are not interrupted. The app closes for a few seconds.",
+            buttons: [.update],
+            target: nil)
+    }
+
     public static func serviceStopped(sessions: Int) -> NotificationMessage {
         NotificationMessage(
             kind: .serviceStopped,

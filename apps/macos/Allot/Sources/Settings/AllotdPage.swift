@@ -34,6 +34,9 @@ struct AllotdPage: View {
                     if pageId == "admission" && group.spec.id == "learn" {
                         WhatFitsSection(model: model)
                     }
+                    if group.spec.id == "updates" {
+                        AppUpdateSection(model: model)
+                    }
                 }
                 if pageId == SettingsBanners.servicePage {
                     FilesSection(data: model.data)
@@ -56,6 +59,10 @@ struct AllotdPage: View {
             } else if session.status == .loading {
                 Text(SettingsText.loading)
                     .foregroundStyle(.secondary)
+            }
+            // Without allotd's settings, the app's own update still shows how it went.
+            if page == nil && pageId == SettingsBanners.servicePage {
+                AppUpdateSection(model: model)
             }
         }
     }

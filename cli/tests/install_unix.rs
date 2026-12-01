@@ -777,6 +777,30 @@ fn test_install_replaces_a_newer_install_when_the_flag_or_the_variable_allows_it
 }
 
 #[test]
+fn test_install_keep_setup_leaves_out_what_the_install_left_out() {
+    let home = Home::new("keep-setup");
+    home.install_with(&["--no-claude", "--no-autostart"]);
+
+    home.install_with(&["--keep-setup"]);
+
+    assert!(!home.claude("settings.json").exists());
+    assert!(!home.autostart().exists());
+}
+
+#[test]
+fn test_install_keep_setup_sets_up_everything_on_a_first_install_and_keeps_it() {
+    let home = Home::new("keep-setup-first");
+
+    home.install_with(&["--keep-setup"]);
+    assert!(home.claude("settings.json").is_file());
+    assert!(home.autostart().is_file());
+
+    home.install_with(&["--keep-setup"]);
+    assert!(home.claude("settings.json").is_file());
+    assert!(home.autostart().is_file());
+}
+
+#[test]
 fn test_install_replaces_an_older_install_without_asking() {
     let home = Home::new("guard-older");
     home.install_stand_in_allot("0.0.1");

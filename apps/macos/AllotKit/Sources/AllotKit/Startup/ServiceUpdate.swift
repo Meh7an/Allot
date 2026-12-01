@@ -164,7 +164,8 @@ public protocol ProgramRunner: Sendable {
 
 /// Installs the `allot`, `allotd` and `allot-mcp` this app carries in `Contents/Helpers` into
 /// `~/.allot/bin` through the bundled `allot install`, which also restarts allotd through the
-/// LaunchAgent `tech.mehran.allotd` and sets up Claude Code.
+/// LaunchAgent `tech.mehran.allotd` and sets up Claude Code. Over an install that is already
+/// there it keeps the choices made for it (`--keep-setup`), as `allot update` does.
 @MainActor
 public final class ServiceUpdater {
     public nonisolated static let helpersPath = "Contents/Helpers"
@@ -217,7 +218,8 @@ public final class ServiceUpdater {
         let allot = helpers.appendingPathComponent("allot")
         let home = data.root.deletingLastPathComponent()
         let environment = Self.environment(ProcessInfo.processInfo.environment, home: home)
-        let status = await runner.run(allot, ["install"], log: logFile, environment: environment)
+        let status = await runner.run(
+            allot, ["install", "--keep-setup"], log: logFile, environment: environment)
         switch status {
         case 0?:
             return nil

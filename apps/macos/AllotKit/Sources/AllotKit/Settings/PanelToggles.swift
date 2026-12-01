@@ -70,6 +70,9 @@ public enum PanelToggles {
             PanelToggle(
                 "Killed outside the panel", key: \.notifications.killedOutsidePanel,
                 help: "When a job is stopped by something other than this panel."),
+            PanelToggle(
+                "Update available", key: \.notifications.updateAvailable,
+                help: "When a newer version of Allot is released."),
         ]
     }
 

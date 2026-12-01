@@ -62,6 +62,9 @@ pub struct Options<'a> {
     pub launch_at_logon: Option<bool>,
     /// The Claude Code integration (with the skill) and allotd's autostart.
     pub setup: registration::Setup,
+    /// Over an install that is already there, set up only what both `setup` asks for and that
+    /// install has set up, so an update brings back nothing the user left out.
+    pub keep_setup: bool,
     /// Replace a newer install with this older build, which the downgrade guard otherwise
     /// refuses. `ALLOT_ALLOW_DOWNGRADE` allows it too.
     pub allow_downgrade: bool,
@@ -104,12 +107,19 @@ pub fn install(options: Options) -> anyhow::Result<()> {
         );
     }
     // Before anything changes, so a refusal leaves the install as it was.
+    let installed = guard::installed(&paths);
     guard::refuse_downgrade(
-        &guard::installed(&paths),
+        &installed,
         &incoming_version(&source),
         &bin.join(CLI_EXE),
         options.allow_downgrade || guard::allowed_by_env(),
     )?;
+    let current = (options.keep_setup && installed != guard::Installed::Missing)
+        .then(|| registration::current_setup(&paths));
+    let options = Options {
+        setup: setup_to_apply(options.setup, current),
+        ..options
+    };
     #[cfg(windows)]
     let tray_build = tray::find_build(&source, options.tray)?;
     if cfg!(debug_assertions) {
@@ -139,6 +149,18 @@ pub fn install(options: Options) -> anyhow::Result<()> {
     }
     #[cfg(windows)]
     install_on_windows(options, paths, source, bin, tray_build)
+}
+
+/// What to set up: `asked`, narrowed to `current` when that is what the install already there
+/// has set up and the install is to keep it.
+fn setup_to_apply(
+    asked: registration::Setup,
+    current: Option<registration::Setup>,
+) -> registration::Setup {
+    current.map_or(asked, |current| registration::Setup {
+        claude: asked.claude && current.claude,
+        autostart: asked.autostart && current.autostart,
+    })
 }
 
 /// The version of the allot in `source`, which is what the install would put in the bin
@@ -857,6 +879,35 @@ mod tests {
         let leftovers = remove_leftovers(&bin);
         assert!(leftovers.is_empty(), "{leftovers:?}");
         assert_eq!(executables(&bin), [target]);
+    }
+
+    #[test]
+    fn test_setup_to_apply_is_what_was_asked_without_an_install_to_keep() {
+        let asked = registration::Setup {
+            claude: true,
+            autostart: false,
+        };
+
+        assert_eq!(setup_to_apply(asked, None), asked);
+    }
+
+    #[test]
+    fn test_setup_to_apply_keeps_only_what_was_asked_and_already_set_up() {
+        let setup = |claude, autostart| registration::Setup { claude, autostart };
+
+        for (asked, current, expected) in [
+            (setup(true, true), setup(true, true), setup(true, true)),
+            (setup(true, true), setup(false, true), setup(false, true)),
+            (setup(true, true), setup(true, false), setup(true, false)),
+            (setup(true, true), setup(false, false), setup(false, false)),
+            (setup(false, false), setup(true, true), setup(false, false)),
+        ] {
+            assert_eq!(
+                setup_to_apply(asked, Some(current)),
+                expected,
+                "{asked:?} {current:?}"
+            );
+        }
     }
 
     #[test]

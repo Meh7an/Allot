@@ -54,6 +54,7 @@ import Testing
         var settings = TraySettings()
         settings.meters.gpu = false
         settings.notifications.killedOutsidePanel = true
+        settings.notifications.updateAvailable = false
         settings.firstRunShown = true
 
         try store.save(settings)
@@ -61,6 +62,7 @@ import Testing
         #expect(store.load() == settings)
         let text = try String(contentsOf: home.data.settingsFile, encoding: .utf8)
         #expect(text.contains(#""killed_outside_flyout" : true"#))
+        #expect(text.contains(#""update_available" : false"#))
         #expect(text.contains(#""first_run_shown" : true"#))
         #expect(text.hasSuffix("}\n"))
     }

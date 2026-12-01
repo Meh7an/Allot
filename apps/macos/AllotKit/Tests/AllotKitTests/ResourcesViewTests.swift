@@ -194,6 +194,6 @@ private func dedicated(totalMb: Any = 12288) throws -> UiState {
         meters.driveActivity = false
 
         #expect(MenuCounts.meters(meters) == "4 of 5")
-        #expect(MenuCounts.notifications(NotificationToggles()) == "3 of 5")
+        #expect(MenuCounts.notifications(NotificationToggles()) == "4 of 6")
     }
 }

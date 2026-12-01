@@ -1,4 +1,5 @@
 import AllotKit
+import AppKit
 import SwiftUI
 
 /// The red banner while the service is down, with Start Service, and the "Last known" caption
@@ -60,6 +61,81 @@ struct ServiceBannerView: View {
                     .font(Tokens.Font.small)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 6)
+            }
+        }
+    }
+}
+
+/// The banner while a newer app is out, installing, or did not install: accent, or red with
+/// Try again and what a hand-over offers after a failure.
+struct UpdateBannerView: View {
+    let view: AppUpdateView
+    let updateApp: () -> Void
+
+    var body: some View {
+        let failed = view.failed
+        let symbol = failed ? "exclamationmark.circle.fill" : "arrow.down.circle.fill"
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.system(size: 16))
+                    .foregroundStyle(failed ? Tokens.danger : Color.accentColor)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(view.title)
+                        .font(Tokens.Font.action)
+                    if !view.detail.isEmpty {
+                        Text(view.detail)
+                            .font(Tokens.Font.small)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .foregroundStyle(failed ? Tokens.bannerText : Color.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !view.updateButton.isEmpty {
+                    Button(view.updateButton, action: updateApp)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.regular)
+                        .disabled(!view.canUpdate)
+                }
+            }
+            if let handOver = view.handOver {
+                HandOverButtons(handOver: handOver)
+            }
+        }
+        .padding(EdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 6))
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(failed ? Tokens.bannerFill : Tokens.noticeFill))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6).strokeBorder(
+                failed ? Tokens.bannerBorder : Tokens.noticeBorder, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// What finishes an update macOS refused: the verified new app in Finder, the release's page,
+/// and App Management when that is what refused.
+struct HandOverButtons: View {
+    private static let appManagement =
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles"
+
+    let handOver: HandOver
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button("Show in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([handOver.app])
+            }
+            Button("Release Page") {
+                NSWorkspace.shared.open(handOver.page)
+            }
+            if handOver.appManagement {
+                Button("App Management") {
+                    if let url = URL(string: Self.appManagement) {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
             }
         }
     }

@@ -46,3 +46,14 @@ sed -i -E \
   -e "s#$version_line#  version \"$version\"#" \
   -e "s#$sha_line#  sha256 \"$app_sha\"#" \
   "$cask"
+
+# The app updates itself, so brew leaves a newer one alone unless asked with --greedy. The
+# stanza goes with depends_on, or on its own before app.
+if ! grep -qx '  auto_updates true' "$cask"; then
+  if grep -qE '^  depends_on ' "$cask"; then
+    sed -i -E '0,/^  depends_on /s//  auto_updates true\n&/' "$cask"
+  else
+    sed -i -E '0,/^  app /s//  auto_updates true\n\n&/' "$cask"
+  fi
+fi
+expect_one "$cask" '^  auto_updates true$'

@@ -204,6 +204,10 @@ Examples:
         /// allotd at login.
         #[arg(long)]
         no_autostart: bool,
+        /// Over an install that is already there, set up only what it had set up: the Claude
+        /// Code integration and the autostart. A first install sets up both.
+        #[arg(long)]
+        keep_setup: bool,
         /// Replace a newer install with this older one (or set ALLOT_ALLOW_DOWNGRADE=1).
         #[arg(long)]
         allow_downgrade: bool,
@@ -232,6 +236,10 @@ Examples:
         /// Do not register the scheduled task that starts allotd at logon.
         #[arg(long, alias = "no-autostart")]
         no_logon_task: bool,
+        /// Over an install that is already there, set up only what it had set up: the Claude
+        /// Code integration and the logon task. A first install sets up both.
+        #[arg(long)]
+        keep_setup: bool,
         /// Replace a newer install with this older one (or set ALLOT_ALLOW_DOWNGRADE=1).
         #[arg(long)]
         allow_downgrade: bool,
@@ -373,6 +381,7 @@ fn main() -> ExitCode {
             launch_at_logon,
             no_claude,
             no_logon_task,
+            keep_setup,
             allow_downgrade,
         } => install::install(install::Options {
             from: from.as_deref(),
@@ -382,6 +391,7 @@ fn main() -> ExitCode {
                 claude: !no_claude,
                 autostart: !no_logon_task,
             },
+            keep_setup,
             allow_downgrade,
         }),
         #[cfg(not(windows))]
@@ -389,6 +399,7 @@ fn main() -> ExitCode {
             from,
             no_claude,
             no_autostart,
+            keep_setup,
             allow_downgrade,
         } => install::install(install::Options {
             from: from.as_deref(),
@@ -396,6 +407,7 @@ fn main() -> ExitCode {
                 claude: !no_claude,
                 autostart: !no_autostart,
             },
+            keep_setup,
             allow_downgrade,
         }),
         Command::Update {
@@ -542,6 +554,12 @@ mod tests {
     #[test]
     fn test_install_takes_the_downgrade_flag() {
         assert!(parse(&["allot", "install", "--allow-downgrade"]).is_ok());
+    }
+
+    #[test]
+    fn test_install_takes_keep_setup_with_and_without_other_choices() {
+        assert!(parse(&["allot", "install", "--keep-setup"]).is_ok());
+        assert!(parse(&["allot", "install", "--keep-setup", "--no-claude"]).is_ok());
     }
 
     #[test]

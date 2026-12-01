@@ -10,12 +10,16 @@ public enum NotificationKind: Sendable, Equatable {
     /// The app installed the service it carries, or failed to; no toggle, since the user
     /// installed the app or pressed Update Service.
     case serviceUpdate
+
+    /// A newer release of Allot is out.
+    case updateAvailable
 }
 
 public enum NotificationButton: String, Sendable, Equatable {
     case startService = "start-service"
     case openLogs = "open-logs"
     case show
+    case update
 }
 
 /// One notification to show, in the app's words; the app turns it into a user notification.
@@ -49,4 +53,13 @@ public struct NotificationUpdate: Sendable, Equatable {
 
     /// Tags to remove from Notification Center.
     public let withdraw: [String]
+
+    /// The release to tell allotd this app has announced, or `nil`.
+    public let announce: String?
+
+    init(show: [NotificationMessage], withdraw: [String], announce: String? = nil) {
+        self.show = show
+        self.withdraw = withdraw
+        self.announce = announce
+    }
 }

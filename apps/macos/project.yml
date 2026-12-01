@@ -51,6 +51,12 @@ targets:
         LSApplicationCategoryType: public.app-category.developer-tools
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         LSUIElement: true
+        # `allot update` hands its update to the app with this URL, and only to an app whose
+        # Info.plist declares the scheme.
+        CFBundleURLTypes:
+          - CFBundleURLName: tech.mehran.allot
+            CFBundleURLSchemes:
+              - tech.mehran.allot
         # allotd answers on loopback over plain HTTP.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

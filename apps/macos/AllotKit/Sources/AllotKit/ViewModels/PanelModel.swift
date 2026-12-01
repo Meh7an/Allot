@@ -22,8 +22,8 @@ public enum PanelMode: Sendable, Equatable {
 }
 
 /// The state the panel and the menu bar item render: the latest snapshot, the Resources card,
-/// the service-down banner, the panel's mode, the Kill and Remove of each card, and the
-/// settings and login item behind the menus and the first-run card.
+/// the service-down banner, the newer app release, the panel's mode, the Kill and Remove of
+/// each card, and the settings and login item behind the menus and the first-run card.
 @MainActor
 @Observable
 public final class PanelModel {
@@ -38,6 +38,9 @@ public final class PanelModel {
     /// The newer service the app carries, which Update Service installs; Settings shows it too.
     /// Changed through ``setServiceUpdate(_:)``.
     public private(set) var serviceUpdate: ServiceUpdate?
+
+    /// The newer app release: the panel's update banner and Settings › Service.
+    public private(set) var updateView = AppUpdateView.hidden
 
     /// `tray.json`, loaded at launch; changed through ``updateSettings(_:)``.
     public private(set) var settings: TraySettings
@@ -66,6 +69,19 @@ public final class PanelModel {
         }
     }
 
+    /// The running app's version; without one the app offers no update.
+    @ObservationIgnored public var appVersion: ServiceVersion? {
+        didSet {
+            refresh()
+        }
+    }
+
+    /// Sends Check now; without one it does nothing.
+    @ObservationIgnored public var updateChecker: (any UpdateChecker)?
+
+    /// Called when allotd has answered Check now, so the caller can poll at once.
+    @ObservationIgnored public var onCheckAnswered: (() -> Void)?
+
     /// Called after every change of ``settings``, so the caller can save them.
     @ObservationIgnored public var onSettingsChanged: ((TraySettings) -> Void)?
 
@@ -93,6 +109,10 @@ public final class PanelModel {
     @ObservationIgnored private var shown: UiState?
     @ObservationIgnored private var lastKnown: UiState?
     @ObservationIgnored private var startProblem: String?
+    @ObservationIgnored private var updateStatus: UpdateStatus?
+    @ObservationIgnored private var updateRun: AppUpdateRun?
+    @ObservationIgnored private var checkPress = UpdateCheckPress()
+    @ObservationIgnored private var checkPressedIn: UpdateState?
     @ObservationIgnored private var announcer = PanelAnnouncer()
     @ObservationIgnored private var isPanelOpen = false
 
@@ -127,6 +147,11 @@ public final class PanelModel {
         shown = result.state ?? lastKnown
         self.lastKnown = lastKnown
         self.startProblem = startProblem
+        updateStatus = result.state?.update
+        // A refused Check now stays until allotd's state moves on.
+        if checkPress.problem != nil && updateStatus?.state != checkPressedIn {
+            checkPress = UpdateCheckPress()
+        }
         clock.received(result.state)
         if let live = result.state {
             stops.observe(live)
@@ -143,6 +168,43 @@ public final class PanelModel {
         }
         serviceUpdate = update
         refresh()
+    }
+
+    /// Shows the app's own update under way or not finished, or none.
+    public func setAppUpdateRun(_ run: AppUpdateRun?) {
+        guard run != updateRun else {
+            return
+        }
+        updateRun = run
+        refresh()
+    }
+
+    /// Check now: one at a time.
+    ///
+    /// - Returns: The request to allotd, for the tests to await.
+    @discardableResult
+    public func pressCheckForUpdate() -> Task<Void, Never>? {
+        guard !checkPress.pending, let updateChecker else {
+            return nil
+        }
+        checkPress = UpdateCheckPress(pending: true)
+        checkPressedIn = updateStatus?.state
+        refresh()
+        return Task { [weak self] in
+            let problem: String?
+            do {
+                problem = try await updateChecker.checkForUpdate()
+            } catch {
+                // Only an app quitting cancels a check.
+                return
+            }
+            guard let self else {
+                return
+            }
+            checkPress = UpdateCheckPress(problem: problem)
+            refresh()
+            onCheckAnswered?()
+        }
     }
 
     /// Rebuilds the snapshot for the current moment, so times tick between polls.
@@ -177,6 +239,12 @@ public final class PanelModel {
             update: serviceUpdate)
         if banner != self.banner {
             self.banner = banner
+        }
+        let updateView = AppUpdateView.from(
+            status: status, update: updateStatus, appVersion: appVersion, run: updateRun,
+            press: checkPress)
+        if updateView != self.updateView {
+            self.updateView = updateView
         }
         if isPanelOpen {
             announcer.observe(snapshot).forEach { onAnnounce?($0) }

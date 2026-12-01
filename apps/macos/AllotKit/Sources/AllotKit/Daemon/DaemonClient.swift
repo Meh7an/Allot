@@ -2,9 +2,16 @@ import AllotContract
 import Foundation
 import os
 
+/// Asks allotd about newer releases; ``DaemonClient`` in the app.
+public protocol UpdateChecker: Sendable {
+    /// - Returns: `nil` when allotd started a check, else why not.
+    /// - Throws: Only `CancellationError`.
+    func checkForUpdate() async throws -> String?
+}
+
 /// HTTP client for the daemon routes the app uses. It never starts allotd by itself; that is
 /// the user's Start service.
-public actor DaemonClient: JobStopper, SettingsClient {
+public actor DaemonClient: JobStopper, SettingsClient, UpdateChecker {
     private static let log = Logger(subsystem: "tech.mehran.allot", category: "daemon")
 
     private static let requestTimeout: TimeInterval = 3
@@ -12,6 +19,9 @@ public actor DaemonClient: JobStopper, SettingsClient {
     // allotd answers a kill after up to three sweeps over the tree, each waiting out the grace
     // period of the processes that ignore SIGTERM.
     private static let stopTimeout: TimeInterval = 10
+
+    // The update routes answer at once, but a loaded machine can hold the answer back.
+    private static let updateTimeout: TimeInterval = 10
 
     private var base: URL
     private let tokenFile: URL
@@ -105,6 +115,50 @@ public actor DaemonClient: JobStopper, SettingsClient {
         } catch let error as URLError {
             try Self.rethrowCancellation(error)
             return error.localizedDescription
+        }
+    }
+
+    /// `POST /update/check`: allotd looks for a newer release now.
+    public func checkForUpdate() async throws -> String? {
+        try await updateRoute("update/check", body: nil, accepted: 202)
+    }
+
+    /// `POST /update/announced`: this panel raised the notification for `version`, so no other
+    /// panel and no restart raises it again.
+    ///
+    /// - Returns: `nil` when allotd recorded it, else why not.
+    /// - Throws: Only `CancellationError`.
+    public func announceUpdate(_ version: String) async throws -> String? {
+        try await updateRoute(
+            "update/announced", body: Self.encode(AnnounceBody(version: version)), accepted: 200)
+    }
+
+    // The update routes refuse in plain text.
+    private func updateRoute(
+        _ path: String,
+        body: Data?,
+        accepted: Int
+    ) async throws -> String? {
+        do {
+            guard let (data, response) = try await sendWithToken(
+                "POST", path, timeout: Self.updateTimeout, body: body)
+            else {
+                return "the service's token file is missing"
+            }
+            guard response.statusCode != accepted else {
+                return nil
+            }
+            let text = String(decoding: data, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return switch response.statusCode {
+            case 404: "the service is too old to check for updates"
+            case 401: "the service refused the token"
+            default: text.isEmpty ? "the service answered \(response.statusCode)" : text
+            }
+        } catch let error as URLError {
+            try Self.rethrowCancellation(error)
+            return error.code == .timedOut
+                ? "the service did not answer" : "the service is not running"
         }
     }
 
@@ -381,6 +435,10 @@ public actor DaemonClient: JobStopper, SettingsClient {
 
 private struct ShutdownBody: Encodable {
     let by: StoppedBy
+}
+
+private struct AnnounceBody: Encodable {
+    let version: String
 }
 
 private struct PatchBody: Encodable {

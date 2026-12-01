@@ -9,19 +9,21 @@ struct CardActions {
     let cancelConfirm: (Int64) -> Void
     let startService: () -> Void
     let updateService: () -> Void
+    let updateApp: () -> Void
     let setLaunchAtLogin: (Bool) -> Void
     let openLoginItems: () -> Void
     let openNotificationSettings: () -> Void
     let finishFirstRun: () -> Void
 }
 
-/// The service-down banner, the groups with one card per job, then the idle line, the
-/// first-run card, and Recently finished while nothing runs or waits. Rows enter and leave by
-/// their height and opacity over 240 ms; Recently finished and the empty line wait for the
-/// rows leaving before them. Cards carry the row keys a notification's Show scrolls to.
+/// The service-down banner, the update banner, the groups with one card per job, then the idle
+/// line, the first-run card, and Recently finished while nothing runs or waits. Rows enter and
+/// leave by their height and opacity over 240 ms; Recently finished and the empty line wait for
+/// the rows leaving before them. Cards carry the row keys a notification's Show scrolls to.
 struct JobListView: View {
     let snapshot: PanelSnapshot
     let banner: ServiceBanner?
+    let update: AppUpdateView
     let actions: CardActions
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -33,6 +35,10 @@ struct JobListView: View {
                 ServiceBannerView(
                     banner: banner, startService: actions.startService,
                     updateService: actions.updateService)
+                    .listRow(rowTransition)
+            }
+            if update.inPanel {
+                UpdateBannerView(view: update, updateApp: actions.updateApp)
                     .listRow(rowTransition)
             }
             ForEach(snapshot.groups) { group in
@@ -86,6 +92,9 @@ struct JobListView: View {
     // Every row the list shows, in order, so any entering or leaving row animates.
     private var rowKeys: [String] {
         var keys: [String] = banner == nil ? [] : ["banner"]
+        if update.inPanel {
+            keys.append("update")
+        }
         for group in snapshot.groups {
             keys.append("group:\(group.kind)")
             keys += group.jobs.map { NotificationText.jobTarget($0.id) }

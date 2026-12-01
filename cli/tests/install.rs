@@ -299,6 +299,53 @@ fn test_install_copies_binaries_and_skill_and_registers_hooks_and_rule() {
 }
 
 #[test]
+fn test_install_keep_setup_leaves_out_what_the_install_left_out() {
+    let home = Home::new("keep-setup");
+    let build = home.build();
+    let build = build.to_str().unwrap();
+    let first = home.allot(&["install", "--from", build, "--no-claude", "--no-logon-task"]);
+    assert!(first.status.success(), "{first:?}");
+
+    let again = home.allot(&[
+        "install",
+        "--from",
+        build,
+        "--keep-setup",
+        "--no-logon-task",
+    ]);
+
+    assert!(again.status.success(), "{again:?}");
+    assert!(!home.claude("settings.json").exists());
+    assert!(!home.skill().exists());
+}
+
+#[test]
+fn test_install_keep_setup_sets_up_claude_code_on_a_first_install_and_keeps_it() {
+    let home = Home::new("keep-setup-first");
+    let build = home.build();
+    let build = build.to_str().unwrap();
+    let args = [
+        "install",
+        "--from",
+        build,
+        "--keep-setup",
+        "--no-logon-task",
+    ];
+
+    let first = home.allot(&args);
+    assert!(first.status.success(), "{first:?}");
+    assert!(home.claude("settings.json").is_file());
+
+    fs::remove_file(home.skill()).unwrap();
+    let again = home.allot(&args);
+    assert!(again.status.success(), "{again:?}");
+    assert!(
+        home.skill().is_file(),
+        "an install with Claude Code keeps it"
+    );
+}
+
+#[test]
 fn test_install_marks_registered_steps_done() {
     let home = Home::new("registered");
     let bin = home.bin();

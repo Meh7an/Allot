@@ -4,15 +4,14 @@ import AllotContract
 /// app's `ToastRules`. Everything is kept in memory: the first live state after the app starts
 /// is a baseline whose jobs, runs and notices never notify, so a restart repeats nothing, and
 /// an event from while the app was not running is not shown. An event that comes while its
-/// toggle is off or the panel is open counts as seen without a notification.
+/// toggle is off or the panel is open counts as seen without a notification. The update notice
+/// differs: allotd remembers which release was announced, so it shows on the first state too,
+/// and an app that cannot notify leaves it for another panel. A stopped poll is already a stop:
+/// ``DaemonPoller`` holds back the passing misses.
 @MainActor
 public final class NotificationRules {
     /// A job is running long at this multiple of its estimate.
     public static let longFactor = 1.5
-
-    /// A service stop seen on a single poll is a restart (`allot install`, for one), not a
-    /// stop.
-    public static let stoppedPolls = 2
 
     /// Finishes within this time of a window's first notification join it.
     public static let mergeWindow = Duration.seconds(60)
@@ -27,6 +26,7 @@ public final class NotificationRules {
         toggles.benchmarkFinished = false
         toggles.jobFinished = false
         toggles.killedOutsidePanel = false
+        toggles.updateAvailable = false
         return toggles
     }()
 
@@ -40,9 +40,15 @@ public final class NotificationRules {
     private var mergeWindows = 0
     private var isBaselined = false
     private var wasRunning = false
-    private var stoppedPollCount = 0
     private var isStopShown = false
     private var stopChosenAt: ContinuousClock.Instant?
+
+    // The release already raised or seen, so a slow POST /update/announced repeats nothing.
+    private var raisedUpdate: String?
+
+    // Unknown until the first look, as an earlier run of the app may have left its
+    // notification.
+    private var isUpdateShown: Bool?
 
     /// - Parameter now: The local clock of the merge and stop windows; the tests pass their own.
     public init(now: @escaping () -> ContinuousClock.Instant = { .now }) {
@@ -66,16 +72,21 @@ public final class NotificationRules {
     ///   - lastKnown: The newest state allotd served, for the session count after a stop.
     ///   - toggles: The More options › Notifications toggles.
     ///   - panelOpen: The panel is showing, so the user sees events already.
+    ///   - appVersion: The running app's version; without one no release is announced.
+    ///   - notificationsOff: macOS has the app's notifications off.
     public func observe(
         status: ServiceStatus,
         live: UiState?,
         lastKnown: UiState?,
         toggles: NotificationToggles,
-        panelOpen: Bool
+        panelOpen: Bool,
+        appVersion: ServiceVersion? = nil,
+        notificationsOff: Bool = false
     ) -> NotificationUpdate {
         let allowed = panelOpen ? Self.silent : toggles
         var show: [NotificationMessage] = []
         var withdraw: [String] = []
+        var announce: String?
         observeService(status, lastKnown, allowed, &show, &withdraw)
         if let live {
             if isBaselined {
@@ -83,9 +94,48 @@ public final class NotificationRules {
             } else {
                 baseline(live)
             }
+            if let update = live.update {
+                withdrawUpdate(update, &withdraw)
+                let notifies = toggles.updateAvailable && !notificationsOff
+                if notifies, let appVersion {
+                    announce = announceUpdate(update, appVersion, panelOpen, &show)
+                }
+            }
         }
-        return show.isEmpty && withdraw.isEmpty
-            ? .none : NotificationUpdate(show: show, withdraw: withdraw)
+        return show.isEmpty && withdraw.isEmpty && announce == nil
+            ? .none : NotificationUpdate(show: show, withdraw: withdraw, announce: announce)
+    }
+
+    private func withdrawUpdate(_ update: UpdateStatus, _ withdraw: inout [String]) {
+        let isOver = update.state == .installing || update.state == .upToDate
+        if isOver && isUpdateShown != false {
+            isUpdateShown = false
+            withdraw.append(NotificationText.updateAvailableTag)
+        }
+    }
+
+    /// - Returns: The release allotd is to record as announced; the same one until allotd no
+    ///   longer asks.
+    private func announceUpdate(
+        _ update: UpdateStatus,
+        _ appVersion: ServiceVersion,
+        _ panelOpen: Bool,
+        _ show: inout [NotificationMessage]
+    ) -> String? {
+        // The app may already have a release its service lacks; Update Service covers that.
+        guard let version = update.announce, let release = ServiceVersion(version),
+              release > appVersion
+        else {
+            return nil
+        }
+        if raisedUpdate != version {
+            raisedUpdate = version
+            if !panelOpen {
+                isUpdateShown = true
+                show.append(NotificationText.updateAvailable(version))
+            }
+        }
+        return version
     }
 
     private func observeService(
@@ -97,7 +147,6 @@ public final class NotificationRules {
     ) {
         if status == .running {
             wasRunning = true
-            stoppedPollCount = 0
             if isStopShown {
                 isStopShown = false
                 withdraw.append(NotificationText.serviceTag)
@@ -109,14 +158,12 @@ public final class NotificationRules {
         guard status == .stopped, wasRunning else {
             return
         }
-        stoppedPollCount += 1
-        guard stoppedPollCount >= Self.stoppedPolls else {
-            return
-        }
         wasRunning = false
         let chosen = stopChosenAt.map { now() - $0 <= Self.expectedStopWindow } ?? false
         stopChosenAt = nil
-        if !chosen && allowed.serviceStopped {
+        // An update stops allotd to replace it.
+        let updating = lastKnown?.update?.state == .installing
+        if !chosen && !updating && allowed.serviceStopped {
             show.append(NotificationText.serviceStopped(sessions: lastKnown?.sessions.count ?? 0))
             isStopShown = true
         }

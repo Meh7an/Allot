@@ -44,6 +44,55 @@ struct ServiceStatusSection: View {
     }
 }
 
+/// The newer app on the Service page, under the update check's switch: what the last check
+/// found, Update and Check now, and how an update ended.
+struct AppUpdateSection: View {
+    let model: SettingsWindowModel
+
+    var body: some View {
+        let view = model.panel.updateView
+        if view != .hidden {
+            SettingsSection(title: "Allot") {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(view.title)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityAddTraits(.updatesFrequently)
+                        Spacer(minLength: 16)
+                        if !view.updateButton.isEmpty {
+                            Button(view.updateButton) { model.actions.updateApp() }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(!view.canUpdate)
+                        }
+                        if !view.checkButton.isEmpty {
+                            Button(view.checkButton) { model.panel.pressCheckForUpdate() }
+                                .disabled(!view.canCheck)
+                        }
+                    }
+                    lines(view)
+                    if let handOver = view.handOver {
+                        HandOverButtons(handOver: handOver)
+                            .padding(.top, 4)
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+        }
+    }
+
+    // The reason, the notes and the last check, each only when it has text.
+    private func lines(_ view: AppUpdateView) -> some View {
+        let texts = [view.detail, view.notes, view.checked].filter { !$0.isEmpty }
+        return ForEach(texts, id: \.self) { text in
+            Text(text)
+                .font(SettingsFont.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+    }
+}
+
 /// Files: the path of `config.toml` with Open File and Show in Finder.
 struct FilesSection: View {
     let data: DataDirectory
