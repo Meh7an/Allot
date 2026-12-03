@@ -6,6 +6,51 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `allot update` installs the latest release: it downloads the archive (on Windows the setup),
+  checks it against its `.sha256`, installs it over `~/.allot/bin`, and restarts allotd with its
+  leases kept. `allot update --check` only says whether a newer release exists (`--json` prints
+  the `update` object of `allot status --json`), and `--version X.Y.Z` installs that release. On a
+  Mac with Allot.app, the app takes the update; on Linux, a GNOME extension or KDE widget that
+  Allot installed is replaced too, and loads at your next login (one from a store is left to the
+  store).
+- allotd asks github.com once a day whether a newer release exists: one `GET` of
+  `https://github.com/meh7an/allot/releases/latest`, with no cookies and nothing that names your
+  machine. `[update] check = false`, or Settings > Service > Updates, turns it off; nothing
+  installs by itself either way. `allot status` and `allot doctor` say when a release is out.
+- The Windows tray app, the macOS menu bar app, the GNOME extension and the KDE widget show an
+  update banner and a card in Settings, with Update and Check Now, and raise one notification per
+  release. Update available on the Panel page turns the notification off.
+- The macOS app updates itself from GitHub releases: it checks the download, replaces its own
+  bundle, asks macOS for an administrator only when the first try is refused, and clears
+  quarantine. When macOS refuses all of that, the banner shows the new app in Finder with the
+  release page and, when App Management refused, a button for Privacy & Security.
+- `allot install --keep-setup` sets up only what the install already had: the Claude Code
+  integration, and starting allotd at login. The macOS app uses it when it installs the service,
+  so an update there does not add what you left out.
+- `allot install --allow-downgrade`, or `ALLOT_ALLOW_DOWNGRADE=1`, installs an older release over a
+  newer one. `allot update --version X.Y.Z --allow-downgrade` does the same.
+- `allot update` and `allot doctor` say when an older Homebrew, cargo or npm copy of allot comes
+  first on your PATH, with the command that updates that copy.
+- `ALLOT_UPDATE_BASE` points the update check and download at another release folder: https, or
+  http on a loopback address. It is for testing.
+- `POST /update/check`, `POST /update/start` and `POST /update/announced` on allotd, the matching
+  `CheckUpdate`, `StartUpdate` and `UpdateAnnounced` methods on D-Bus, and the `update` object of
+  `GET /ui/state`, with their schemas in `contract/`.
+- `allot-updater`, a new crate that finds, downloads and checks releases. It is internal to
+  Allot and has no stable API.
+
+### Changed
+
+- `allot install` refuses to replace a newer allot in `~/.allot/bin`, since a `config.toml` saved
+  by the newer one can hold settings the older one rejects. `--allow-downgrade` overrides it.
+- The Homebrew cask is marked `auto_updates true`, because the app now updates itself, so a plain
+  `brew upgrade` skips it. Run `brew upgrade --cask allot-app` once to get the app that does.
+- Windows: the logon task starts allotd at normal priority. Task Scheduler's default is below
+  normal, where allotd got no CPU time while other work kept every core busy and stopped
+  answering. A task from an earlier install is registered again at normal priority.
+
 ### Fixed
 
 - Windows: an install or upgrade that fails after it quit the tray app starts the installed tray

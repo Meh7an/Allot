@@ -1,13 +1,13 @@
 # Installing Allot
 
-Every way to install, upgrade, and remove Allot. The [README](../README.md) has the short version.
+Every way to install, update, and remove Allot. The [README](../README.md) has the short version.
 
 - [The install script](#the-install-script)
 - [npm](#npm)
 - [Windows](#windows)
 - [Linux](#linux)
 - [macOS](#macos)
-- [Upgrade](#upgrade)
+- [Updating](#updating)
 - [Uninstall](#uninstall)
 
 ## The install script
@@ -104,7 +104,10 @@ The setup:
 
 - puts `allot.exe`, `allotd.exe`, and `allot-mcp.exe` in `%USERPROFILE%\.allot\bin`,
   restarts allotd on them when it is running, and registers the `allot` scheduled task
-  that starts allotd when you sign in (no time limit, also on battery);
+  that starts allotd when you sign in (no time limit, also on battery, at normal priority:
+  Task Scheduler's default priority is below normal, where allotd gets no CPU time while other
+  work keeps every core busy, and stops answering). A task from an earlier install that starts
+  allotd at another priority is registered again at normal priority;
 - puts the tray app in `bin\tray`, starts it, sets its Launch at logon, and adds it to the
   Start menu;
 - copies the `resource-guard` skill to `~/.claude/skills/resource-guard/`;
@@ -210,12 +213,15 @@ On KDE Plasma 6 (tested on 6.8), then add Allot to a panel with Add Widgets:
 kpackagetool6 -t Plasma/Applet -i "allot-$version-kde-widget.plasmoid"
 ```
 
-To upgrade the widget, use `-u` in place of `-i` and restart Plasma with
-`systemctl --user restart plasma-plasmashell`. Other desktops have no panel yet; `allot status`
-shows the same jobs and `allot kill ID` stops one.
+To upgrade the widget, use `-u` in place of `-i`, and to upgrade the extension, repeat the
+`install --force` above. Neither shell loads a replaced panel until your next login. Restarting
+Plasma with `systemctl --user restart plasma-plasmashell` loads the widget sooner, but on one
+machine with an NVIDIA driver that restart hung the panel until the next login, so logging out and
+in is the safe way. Other desktops have no panel yet; `allot status` shows the same jobs and
+`allot kill ID` stops one.
 
 The GNOME extension reaches allotd over the session bus, so it needs the allotd of the same
-release (0.6.0 or newer); upgrade both together. The KDE widget reaches it over HTTP on
+release (0.6.0 or newer); upgrade both together. `allot update` does. The KDE widget reaches it over HTTP on
 127.0.0.1. Both have a Settings window (⋯ > Settings on GNOME, ⋯ > Configure Allot… on KDE);
 `gnome-extensions prefs allot@mehran.tech` opens GNOME's too.
 
@@ -244,7 +250,8 @@ Download `allot-<version>.dmg` from the
 Applications. Then open Allot from Applications; from any other folder macOS runs a copy it
 moved aside, which cannot launch at login. The app is signed ad hoc, not with an Apple Developer
 ID, so macOS stops it once: it says Apple could not verify Allot, and System Settings > Privacy &
-Security then offers Open Anyway. A new version asks again.
+Security then offers Open Anyway. A new version from a DMG asks again; an update that Allot.app
+installs itself does not (see [Updating](#updating)).
 
 Allot.app carries `allot`, `allotd`, and `allot-mcp`. The first time a version of the app runs,
 it installs them when `~/.allot/bin` holds older ones or none, by running the `allot install`
@@ -323,9 +330,151 @@ Release packages carry the same scripts in `completions/` (`allot.bash`, `_allot
 `allot.fish`, and `allot.ps1` on Windows) and the man page as `allot.1`, for package managers
 to install. `allot man` prints the man page; `allot man | man -l -` reads it on Linux.
 
-## Upgrade
+## Updating
 
-Run the [install script](#the-install-script) again: it installs the latest release over the old
+From 0.7.0 on, an install updates itself from GitHub releases. Once a day allotd asks github.com
+whether a newer release exists. When one does, the tray app, the menu bar app, the GNOME
+extension and the KDE widget show "Allot \<version\> is available" with an Update button, each
+raises one notification for that version (the Update available switch on the Panel page of its
+Settings window turns it off), and `allot status` and `allot doctor` name the release. Nothing
+installs until you press Update or run `allot update`. Running jobs are not interrupted: allotd
+restarts on the new build and restores its active and queued leases.
+
+Every file is checked against the `.sha256` published beside it before it is used, and a file
+that does not match is deleted. The tray app, the GNOME extension and the KDE widget download
+nothing themselves: Update asks allotd to run `allot update`, whose output is in
+`~/.allot/logs/update.log`. The menu bar app updates itself (see
+[Updating on macOS](#updating-on-macos)).
+
+### The update command
+
+```bash
+allot update --check          # say whether a newer release exists; installs nothing
+allot update --check --json   # the same as JSON: the `update` object of `allot status --json`
+allot update                  # install the latest release
+allot update --version <version>
+allot update --version 0.7.0 --allow-downgrade
+```
+
+`--version` installs that release instead of the latest, with or without a leading `v`; one
+older than what is installed needs `--allow-downgrade` (see [Going back](#going-back)).
+`allot update` reads the version of `~/.allot/bin/allot` and has nothing to update when there is
+none: run the [install script](#the-install-script) first. It downloads into
+`~/.allot/updates/<version>/`, deletes that folder after a good update, and runs one at a time.
+It exits 0 when it updated, found nothing newer, or the Mac app took the update over, and
+`--check` exits 0 whatever it finds; any failure exits 1 with an `Error:` line.
+
+### Updating on Windows
+
+Press Update in the tray app, or run `allot update`. Either downloads
+`allot-<version>-setup.exe`, checks it, and runs it silently, as the install script does. The
+tray app quits for a few seconds and starts again, allotd restarts on the new build, and Apps &
+features shows the new version. The setup keeps your choices: Claude Code stays set up or left
+out as it was, and Launch at logon stays as you set it.
+
+### Updating on Linux
+
+Press Update in the GNOME extension or the KDE widget, or run `allot update`. It downloads the
+tarball for your machine, checks it, and runs the release's own `allot install` from it, which
+restarts allotd on the new build and keeps what the install had set up: the Claude Code
+integration and the systemd user unit.
+
+It also replaces a panel that came from a release, from that release's own file: the GNOME
+extension with `gnome-extensions install --force`, the KDE widget with
+`kpackagetool6 -t Plasma/Applet -u`. Neither desktop loads the replaced files before your next
+login, and Allot never restarts the desktop for you, so until then the old panel keeps running.
+`allot update` ends with "it loads at your next login" for each panel it replaced, and the panel
+shows the same line until it runs the new version. A panel that came from a store
+(extensions.gnome.org or the KDE Store) is left to it, and `allot update` says so. Where
+`gnome-extensions` or `kpackagetool6` is not installed, it says to install the file by hand.
+
+### Updating on macOS
+
+Press Update in the menu bar app, in its banner or in Settings > Service, or run `allot update`.
+The app updates itself and then the service: it downloads `allot-<version>-macos-app.zip`, checks
+it against its `.sha256`, checks the new app's signature, bundle id and version, swaps it in for
+the running app, and opens the new one a moment later. The new app's first run installs the
+service it carries, as in [The DMG](#the-dmg). The app clears the quarantine flag from the new
+copy, so macOS does not ask for Open Anyway again.
+
+If macOS refuses the swap, for example because the app belongs to another user, the app asks once
+for an administrator password and does the swap as root. If you cancel, or that fails too, the old
+app keeps running and says why, with Show in Finder (the checked new app), Release Page and, when
+the refusal was App Management, a button for System Settings > Privacy & Security. Quit Allot and
+drag the new app into Applications to finish by hand.
+
+`allot update` on a Mac with Allot.app in `/Applications` or `~/Applications` hands the update to
+the app by opening `tech.mehran.allot://update?version=<version>`, then waits up to 180 seconds
+for `~/.allot/bin` to reach that version. The app starts the update without a click only while an
+`allot update` run for that version is recorded in `~/.allot/update-install.json`; the link opened
+at any other time only opens the app. An Allot.app before 0.7.0 cannot take the link, so
+`allot update` then updates `~/.allot/bin` alone, leaves the app as it is, and says to update it
+from the DMG or with `brew upgrade --cask allot-app`. Without the app, `allot update` does what
+it does on Linux, without the panels.
+
+### Homebrew, npm and cargo
+
+`~/.allot/bin` is what Claude Code, allotd and the panels run, and it updates itself whichever
+way you installed Allot. The `allot` that Homebrew, npm or cargo put on your `PATH` is another
+copy, and it changes only when its package manager upgrades it. When it is the `allot` your shell
+runs and it is older than `~/.allot/bin`, `allot update` ends with a note and `allot doctor`
+warns, each naming the command:
+
+| Installed with | Upgrade command |
+|----------------|-----------------|
+| Homebrew | `brew upgrade allot` |
+| npm | `npm install -g @meh7an/allot@latest` |
+| cargo | `cargo install --locked allot-cli allotd allot-mcp` |
+
+The cask `allot-app` says `auto_updates true` from 0.7.0, so a plain `brew upgrade` leaves
+Allot.app to update itself.
+
+### Versions before 0.7.0
+
+0.6.0 and older have no `allot update`, no banner and no daily check, and a 0.6.x app cannot
+update itself. Update them once the old way, as [By hand](#by-hand) describes: the install
+script, the new setup or DMG, or `brew upgrade --cask allot-app` for the app from the cask,
+which a plain `brew upgrade` skips from 0.7.0 on. From then on they update themselves.
+
+### Turning the check off
+
+Turn off "Check for a newer release once a day" in Settings > Service > Updates of any panel, or
+put this in `config.toml`:
+
+```toml
+[update]
+check = false
+```
+
+Then allotd never contacts github.com and the panels show no update banner. `allot update` and
+`allot update --check` still work from a terminal. What the check sends is in the
+[runbook](runbook.md#updates).
+
+### Going back
+
+From 0.7.0 on, `allot install` refuses to replace a newer `~/.allot/bin` with an older release,
+whichever way it runs: from the setup, from the Mac app, from the install script, or from an
+older 0.7.x copy of `allot` that Homebrew, npm or cargo left on `PATH`. A 0.6.x `allot install`
+has no such check. Its error names what to run instead:
+`allot update` to reach the latest release, or `--allow-downgrade` on `allot install` or
+`allot update`, or `ALLOT_ALLOW_DOWNGRADE=1` in the environment, which also reaches the Windows
+setup, to install the older one anyway. Installing the same version again is fine. A
+`config.toml` that the newer version saved can hold settings the older one rejects, so check it
+after a downgrade.
+
+### Keeping your choices
+
+Over an install that is already there, `allot install --keep-setup` sets up only what that install
+had: the Claude Code integration (skill, MCP server, hooks and rule) and allotd's autostart (the
+systemd unit, the LaunchAgent, or the logon task). A first install sets up both, unless you pass
+`--no-claude` or `--no-autostart`, which still win. The menu bar app passes `--keep-setup` for
+every update, and `allot update` does the same job its own way, so an update never brings back
+what you left out.
+
+### By hand
+
+Updating by hand is installing the new release over the old one. Run the
+[install script](#the-install-script) again: it installs the latest release over the old
 one, the same way as below. With npm, update the package and install from it:
 
 ```bash
@@ -367,6 +516,9 @@ allot install
 brew upgrade --cask allot-app
 open /Applications/Allot.app
 ```
+
+From 0.7.0 on the cask is marked `auto_updates true`, so a plain `brew upgrade` skips it; naming
+it, as above, upgrades it.
 
 ## Uninstall
 

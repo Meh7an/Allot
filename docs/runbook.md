@@ -80,7 +80,8 @@ busctl --user introspect tech.mehran.Allot /tech/mehran/Allot
 | `version GLIBC_2.xx not found` | The system's glibc is older than 2.35. Build from source there. |
 | The GNOME extension is not listed after installing it | The shell only finds a new extension when it starts: log out and in, then `gnome-extensions enable allot@mehran.tech`. |
 | The GNOME extension shows an error | `gnome-extensions info allot@mehran.tech` shows its state, and `journalctl --user -b /usr/bin/gnome-shell \| grep -i allot` the reason. |
-| The KDE widget is not in Add Widgets, or does not change after an upgrade | Plasma reads packages when it starts: `systemctl --user restart plasma-plasmashell`. |
+| The KDE widget is not in Add Widgets, or does not change after an upgrade | Plasma reads packages when it starts, so a replaced widget loads at your next login: log out and in. `systemctl --user restart plasma-plasmashell` loads it sooner, but on one machine with an NVIDIA driver it hung the panel until the next login, which is why `allot update` never does it. |
+| After `allot update` the GNOME extension or KDE widget is still the old version | `allot update` said "it loads at your next login" for each panel it replaced: the shell cannot reload an extension and Plasma does not reload a widget. A panel that came from a store is left to the store, and `allot update` says so. |
 | The KDE widget misbehaves | `journalctl --user -b -u plasma-plasmashell \| grep -i allot`. |
 | The widget or its notifications have a generic icon | The `allot` icon comes from `allot install`. Install, then restart Plasma. |
 
@@ -113,7 +114,8 @@ launchctl kickstart "gui/$(id -u)/tech.mehran.allotd"
   menu bar app's Start Service uses the agent when it is there.
 - `allotd.log` is in `~/.allot/logs/`, the same as on Windows.
 - Homebrew's copy of the binaries is only what `allot install` copies from, so after
-  `brew upgrade allot` run `allot install`. Sessions run from `~/.allot/bin`.
+  `brew upgrade allot` run `allot install`, or run `allot update`, which brings `~/.allot/bin` to
+  the latest release without Homebrew. Sessions run from `~/.allot/bin`.
 
 While the kernel reports normal memory pressure, admission counts only wired memory as load, plus
 what leases reserved. macOS keeps memory full and compresses or swaps the rest on demand. At the
@@ -125,7 +127,9 @@ as reserved, so other leases wait more than they need to until it ends.
 | Symptom | Cause and fix |
 |---------|---------------|
 | `brew` refuses the tap, formula, or cask as untrusted | `brew trust --tap meh7an/allot`. |
-| "Apple could not verify Allot" | The app is signed ad hoc. System Settings > Privacy & Security > Open Anyway, once per version. |
+| "Apple could not verify Allot" | The app is signed ad hoc. System Settings > Privacy & Security > Open Anyway, once per version that came from a download; an update the app installs itself does not ask. |
+| The app says "Install Allot \<version\> by hand" | macOS refused the swap, and the administrator retry was cancelled or failed too. The old app keeps running; the banner and Settings > Service give the reason, Show in Finder (the checked new app), Release Page and, when App Management was the refusal, a button for Privacy & Security. Quit Allot, drag the new app into Applications, and open it. |
+| `allot update` ends with "Allot.app has not brought ... within 180 s" | The app took the hand-off but did not finish: an administrator prompt left unanswered, or its hand-over card is waiting for you. Open the app to see why. |
 | The app says to move it to Applications | It runs from a copy macOS moved aside, which cannot launch at login. Move it to `/Applications`. |
 | Login Items lists an unidentified `allotd` | That is the LaunchAgent. Turning it off stops allotd starting at login; clients still start it when needed. |
 | The app shows the service down right after installing | The app's first run installs the binaries it carries; see `~/.allot/logs/app-update.log`. An app older than 0.6.1 carries none: run `allot install`. |
@@ -323,6 +327,157 @@ same. Nothing is lost: SQLite runs in WAL mode, and on the next start allotd res
 and active leases it had, keeping their grant times. Leases whose holders are gone expire on
 the first sample. A run that spans a restart records no job history.
 
+## Updates
+
+allotd asks GitHub once a day whether a newer release exists, and `allot update` installs it. The
+daily request is the only thing Allot sends off the machine, and `update.check = false` stops it.
+Nothing installs by itself: a panel's Update button, or `allot update` in a terminal, starts the
+install. For what a user sees and runs, see [install.md](install.md#updating).
+
+### The daily check
+
+- **Schedule.** The first check comes 5 minutes after allotd starts, so a start at login does not
+  race the network coming up. After a check that worked the next is 24 hours away, after one that
+  failed 1 hour. allotd looks at the wall clock every 60 seconds, so a laptop that slept through
+  the day checks when it wakes. `POST /update/check` (below) or `allot update --check` asks at once.
+- **What it sends.** One `GET https://github.com/meh7an/allot/releases/latest`. The answer is a
+  redirect to `.../releases/tag/v<version>`, which is read and not followed. The request carries
+  the User-Agent `allot-updater/<version>`, no cookies, no body, and nothing that names the
+  machine, the user or what Allot did. GitHub sees the address the request comes from, as with
+  any request. allotd reads `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` from its own
+  environment; it does not read the Windows system proxy, so behind a proxy that is set only
+  there the check fails until the variable is set or checks are turned off.
+- **What counts as newer.** A stable release with a higher version than allotd's own. GitHub's
+  `latest` skips drafts and pre-releases, so they never count.
+- **A failed check** keeps the release found before, so a panel goes on offering it, and shows
+  "Could not check for updates" with the reason. A check that finds no stable release keeps what
+  was known.
+- **Off.** `[update] check = false` (Settings > Service > Updates) stops the schedule, answers
+  `POST /update/check` and `POST /update/start` with 409, and puts `update.state` at `disabled`.
+  `allot update` still works from a terminal. The setting is written only while it is off, so an older
+  allotd, which rejects keys it does not know, still reads the file.
+
+### The update itself
+
+A panel's Update calls `POST /update/start`, and allotd starts `~/.allot/bin/allot update` for the
+release the last check found. The run is detached from allotd, because the update restarts allotd
+and the supervisors allotd runs under end whatever it started:
+
+| OS | How the run is detached |
+|----|-------------------------|
+| Windows | A process of its own (`DETACHED_PROCESS`, a new process group) with no standard handle of allotd's; the logon task's job object lets it stay. |
+| Linux | A transient systemd user unit (`systemd-run --user --collect`); where no user manager runs, a process group of its own. |
+| macOS | A process group of its own, which launchd leaves alone when the job ends. |
+
+Its output goes to `logs\update.log`, made new for every run that allotd starts. The run records
+itself in `update-install.json`, and allotd reads that file for every `GET /ui/state`. A started
+run that records nothing within 90 seconds shows as an install failure, with the last `Error:`
+line of `update.log` as the reason. A record that says `installing` while its process is gone, or
+that began more than 2 hours ago, shows as an install failure too: "the update did not finish". A
+run that ended well still shows as installing for 2 minutes, while `allot install` restarts
+allotd.
+
+`allot update` downloads the release's archive and its `.sha256` from GitHub, checks the archive
+against the checksum, and unpacks it. Limits: 256 MiB for a file, 4 KiB for the checksum, 1 GiB
+and 1000 entries once unpacked, 5 redirects, 10 s to connect, 30 s without data, 20 s for a name
+lookup and 15 minutes for a download. An archive entry is refused when its path leaves the
+release's folder or appears twice, when a link points outside the folder, and when it is a device,
+a pipe or another kind that is not a file, folder or link. After that:
+
+- **Linux and macOS** run the release's own `allot install --from <folder>`, with `--no-claude`
+  and `--no-autostart` where the install had neither. Panels Allot owns on Linux are replaced
+  after it, and the desktop is never restarted.
+- **Windows** runs `allot-<version>-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-` with
+  `/MERGETASKS` set to `claude` or `!claude` as the install was, waits up to 20 minutes, and reads
+  `%LOCALAPPDATA%\Programs\Allot\install.log` for `Error:` lines.
+- **macOS with Allot.app** hands the update to the app through
+  `tech.mehran.allot://update?version=<version>` (found by reading the app's `Info.plist`, in
+  `/Applications` or `~/Applications`) and waits 180 seconds. The app downloads the same archive,
+  swaps its bundle, and installs its bundled service. An app from before 0.7.0 has no such URL;
+  `allot update` then updates `~/.allot/bin` alone and says to update the app from the DMG or
+  with `brew upgrade --cask allot-app`.
+
+When it ends well, the run writes `succeeded` with notes and removes `updates/<version>/`; the
+folders of other versions are removed when a run starts. A failed run leaves its folder until the
+next run.
+
+### Files
+
+All in `~/.allot`:
+
+| File | Written by | Holds |
+|------|------------|-------|
+| `update-check.json` | allotd | The last check: when it finished, the release found and its page, the error, and the newest version a panel announced. |
+| `update-install.json` | `allot update` | The last run that installed: `installing`, `succeeded` or `failed`, the version, the process id, start and end, the reason, and notes for panels. |
+| `updates\<version>\` | `allot update` | The download and what was unpacked. |
+| `updates\update.lock` | `allot update` | Held while a run is going, so a second run refuses with "another `allot update` is running". |
+| `logs\update.log` | allotd, for the run it starts | Output of that run. A run from a terminal prints to the terminal. |
+
+### Routes
+
+All with the bearer token, on the port of `daemon.port`. Linux also has the D-Bus methods of
+`tech.mehran.Allot1`, which take the same steps.
+
+| Route | D-Bus | Answer |
+|-------|-------|--------|
+| `POST /update/check` | `CheckUpdate()` | 202 with the status; the check runs on in the background and the status says `checking` until it ends. 409 while checks are off. |
+| `POST /update/start` | `StartUpdate()` | 202 with the status, which says `installing`. 409 when checks are off, a run is going, no newer release is known (the state must be `available` or `install_failed`), or `allot` is missing from `bin`. |
+| `POST /update/announced` | `UpdateAnnounced(s json)` | 200 with the status; the body is `{"version": "0.7.0"}`. 422 for a body that is not that or a version that is not a release. 409 before any check has found a release. |
+
+`GET /ui/state` carries the answer as `update`, which every panel, `allot status` and `allot
+doctor` read, so they agree:
+
+| Field | Meaning |
+|-------|---------|
+| `installed` | Version of the running allotd. |
+| `state` | `unchecked`, `checking`, `up_to_date`, `available`, `installing`, `check_failed`, `install_failed` or `disabled`. The set is frozen: panels reject a value they do not know, so a new case gets a new field. |
+| `latest`, `release_url` | The newest release any check has found. A failed check keeps them. |
+| `checked_at_ms` | When the last check finished, successful or not. |
+| `reason` | Why the last check or install failed. |
+| `notes` | Lines for a panel to show as given, such as that a Linux panel loads at the next login. |
+| `announce` | The release no panel has announced yet (see below). |
+
+### One notification per version
+
+When `announce` names a release, the first panel that sees it raises its notification, unless the
+Panel page's Update available switch (`notifications.update_available` in `tray.json`, on by
+default) is off, and tells allotd with `POST /update/announced`. `update-check.json` keeps the
+version, so no panel notifies again for it; a newer release notifies once more. Panels show the
+banner and the Settings card whether or not the notification is on.
+
+### Testing against a release of your own
+
+`ALLOT_UPDATE_BASE` replaces `https://github.com/meh7an/allot/releases`. `<base>/latest` has to
+redirect to `<base>/tag/v<version>`, and the files lie at `<base>/download/v<version>/<file>`. It
+must be `https`, or `http` for `localhost` and a loopback address only, with no credentials,
+query or fragment; anything else makes every check fail with that reason. allotd reads it once, at
+start, and Allot.app reads it from its own environment.
+
+`.cargo/config.toml` sets it to `http://127.0.0.1:9/releases`, a closed port, so `cargo test` and
+`cargo run` never reach github.com. `.github/scripts/serve-release.py <folder> <port> <tag>`
+serves a folder of that shape on a loopback port, and CI's `update` job uses it with
+`test-update.sh` (Linux and macOS) and `test-update.ps1` (Windows): the job installs an older
+release (0.6.0 unless `OLD_VERSION` says otherwise), starts allotd with a lease, updates it to
+this tree's build, and checks that the lease survived the restart. A wrong checksum is tried first and must change nothing. `test-update.ps1`
+writes the real PATH and logon task, so it is for CI's runners only.
+
+### Troubleshooting updates
+
+| Symptom | Cause and fix |
+|---------|---------------|
+| `allot update` says there is nothing to update | There is no `allot` in `~/.allot/bin`. Run `allot install` from a release folder, or the one-line install. |
+| "another `allot update` is running" | One holds `updates\update.lock`, a panel's included. Wait for it; a run that died frees the lock itself. |
+| "does not match its checksum" | The archive and its `.sha256` disagree. Nothing was installed. Run it again; if it persists, the release's assets are wrong, so report it. |
+| A panel says the update did not finish | Read `logs\update.log` and `update-install.json`, whose `reason` says where it stopped. `allot update` in a terminal tries again with its output on screen. |
+| Every check fails with a TLS or certificate error | The check trusts the operating system's certificates, not a list of its own. A minimal Linux image (a container) without the `ca-certificates` package has none, so install it. Behind a proxy that re-signs HTTPS, the proxy's certificate has to be in the system store. |
+| `allot status` has no update line | It speaks only when a release is available, an install runs or failed, or the last check failed. While the install is current, nothing has been checked yet, a check runs, or checks are off, it says nothing. An allotd from before 0.7.0 says nothing either. |
+| A panel says "the service is too old to check for updates" | allotd is older than the panel and answered 404 to the update routes. Run `allot install` from the same release. |
+| `allot update` notes "the GNOME extension was not updated: gnome-extensions is not installed here" (or the KDE widget and `kpackagetool6`) | The binaries are installed; that panel was left as it was. Install the tool, or install `allot-<version>-gnome-extension.zip` or `allot-<version>-kde-widget.plasmoid` from the release by hand. |
+| The GNOME or KDE panel is the old version after an update | Panels load at the next login, and one from a store is left to the store (see Linux). A panel the user never installed is not touched. |
+| The setup, run by hand, over a newer install changes nothing under `~/.allot` | `allot install` refuses to go back (see install.md, Going back). The setup still exits 0 and Apps & features lists the older version. Run the newer setup again. |
+| After a Mac update, the app says "Install Allot \<version\> by hand" or `allot update` times out | See macOS. |
+| allotd gets no CPU time under load, and the tray says the service is not answering (Windows) | A logon task from before 0.7.0 starts allotd below normal priority. `allot install` registers it again at normal priority. |
+
 ## Configuration
 
 `config.toml` is optional; each table overrides the defaults field by field, and unknown keys
@@ -343,7 +498,7 @@ are rejected. `allot classes` prints the classifier rules and class profiles in 
 | `retention.lease_days`, `history_days` | 30, 90 | Age at which ended leases and job runs are pruned (hourly). |
 | `retention.keep_runs_per_job`, `max_job_runs` | 20, 5000 | Runs kept per job regardless of age, and in total. |
 | `hook.fail_open` | true | See Fail-open behavior. |
-| `update.check` | true | Ask github.com once a day whether a newer release exists: one `GET` of `https://github.com/meh7an/allot/releases/latest` with the User-Agent `allot-updater/<version>`, no cookies and no machine identifiers. Off means allotd never contacts it. The Settings window writes the key only while it is off, so an older allotd, which rejects keys it does not know, still reads the file. |
+| `update.check` | true | Ask github.com once a day whether a newer release exists: one `GET` of `https://github.com/meh7an/allot/releases/latest` with the User-Agent `allot-updater/<version>`, no cookies and no machine identifiers. Off means allotd never contacts it. The Settings window writes the key only while it is off, so an older allotd, which rejects keys it does not know, still reads the file. See Updates. |
 | `linux.scopes` | true | Linux: run each lease's command in a systemd scope of its own (`allot-<id>-<grant time>-<tag>.scope`), which gives its exact CPU time and memory and a kill that ends it at once. Needs cgroup v2 and a systemd user session; without them leases follow their process tree. |
 | `linux.enforce_cpu` | false | Linux: cap a lease's scope at its reserved cores (`CPUQuota`). |
 | `linux.enforce_memory` | false | Linux: throttle a lease's scope above its reserved RAM (`MemoryHigh`); it is never killed for memory. |
@@ -437,7 +592,7 @@ Publishing the draft release is the one gate: nothing reaches a package manager 
 | Homebrew tap | `homebrew` | `TAP_DEPLOY_KEY`: private half of a write deploy key on `meh7an/homebrew-allot` |
 | winget (`Mehran.Allot`) | `winget` | `WINGET_TOKEN`: classic token of `meh7an` with `public_repo` and `workflow` |
 | npm (`@meh7an/allot` and its four platform packages) | `npm` | None; trusted publishing (OIDC), set on each package |
-| crates.io (`allot-cli`, `allotd`, `allot-mcp` and four library crates) | `crates` | None; trusted publishing (OIDC), set on each crate |
+| crates.io (`allot-cli`, `allotd`, `allot-mcp` and five library crates) | `crates` | None; trusted publishing (OIDC), set on each crate |
 | Manual stores issue | `checklist` | None; the job's own token |
 
 ### A pre-release
@@ -547,8 +702,8 @@ and disallow tokens" on each package leaves trusted publishing as the only way i
 ### The crates
 
 The `crates` job publishes `allot-shared`, `allot-core`, `allot-client`, `allot-sampler`,
-`allot-cli`, `allot-mcp` and `allotd` from the tag, in one `cargo publish`, with a token crates.io
-issues for that run alone. A published crate name and version can never be deleted; a yank only
+`allot-updater`, `allot-cli`, `allot-mcp` and `allotd` from the tag, in one `cargo publish`, with a
+token crates.io issues for that run alone. A published crate name and version can never be deleted; a yank only
 keeps new projects from picking a version. To package and build them without publishing:
 
 ```bash
@@ -558,11 +713,13 @@ gh workflow run distribute.yml -f tag=v0.5.0 -f channel=crates -f crates_dry_run
 A crate takes a trusted publisher only once it exists, so each one's first version went up by
 hand, with a token from crates.io's Account Settings (`publish-new` and `publish-update`, crates
 matching `allot*`, with an expiry). crates.io allows five new crates at once and then one per ten
-minutes, so the seven go in three steps:
+minutes, so the eight go in four steps:
 
 ```bash
 cargo login
-cargo publish --locked -p allot-shared -p allot-core -p allot-client -p allot-sampler -p allot-cli
+cargo publish --locked -p allot-shared -p allot-core -p allot-client -p allot-sampler -p allot-updater
+# ten minutes later
+cargo publish --locked -p allot-cli
 # ten minutes later
 cargo publish --locked -p allot-mcp
 # ten minutes later
@@ -571,3 +728,16 @@ cargo publish --locked -p allotd
 
 Then, on each crate's Settings, Trusted Publishing, add GitHub with owner `meh7an`, repository
 `allot`, workflow `distribute.yml` and no environment, and revoke the token.
+
+`allot-updater` first goes up with 0.7.0, so it is the one crate whose first version has not been
+published. The `crates` job cannot create it, because a trusted publisher needs the crate to
+exist. Before publishing the 0.7.0 draft, publish it by hand with the crate it depends on at that
+version, and give it its trusted publisher; the job then skips both and publishes the rest:
+
+```bash
+cargo login
+cargo publish --locked -p allot-shared -p allot-updater
+```
+
+A crate's name and version are final once published, so do this from the commit the 0.7.0 tag
+will point at, after CI is green on it.

@@ -41,7 +41,9 @@ None of the sessions can see the others.
 Allot gives them a shared view of the machine and a ledger of who is using what. A session
 reserves the cores, RAM, GPU, and VRAM a job needs before running it; when they are not free, it
 starts on fewer cores or waits in a queue and is told what is ahead and roughly how long. A job
-that ran before reserves what it used then, not what was guessed. Everything stays on your machine.
+that ran before reserves what it used then, not what was guessed. Everything stays on your
+machine, except one request a day to github.com that asks whether a newer release exists (see
+[Updating](#updating)).
 
 ## Install
 
@@ -60,7 +62,7 @@ irm https://raw.githubusercontent.com/meh7an/allot/main/install.ps1 | iex
 The script downloads the latest release for your machine, checks it against its `.sha256`, and
 runs `allot install`, which sets up Claude Code and starts allotd at login. Start a new Claude
 session afterwards; there is nothing else to set up. [docs/install.md](docs/install.md) has every
-option, including pinning a version, and upgrades, uninstalling, and building from source.
+option, including pinning a version, and updating, uninstalling, and building from source.
 
 ### Windows
 
@@ -102,6 +104,15 @@ On any of these machines, npm works too:
 npm install -g @meh7an/allot
 allot install
 ```
+
+### Updating
+
+allotd asks github.com once a day whether a newer release exists, and the panels and `allot status`
+say so when one does. Nothing installs until you press Update in a panel or run `allot update`
+(`allot update --check` only looks). Settings > Service > Updates, or `[update] check = false`,
+turns the daily request off. An older copy from Homebrew, npm or cargo that comes first on your
+PATH is updated by its own tool, and `allot update` names the command.
+[docs/install.md](docs/install.md#updating) has each case.
 
 ## What a session looks like
 
@@ -217,11 +228,12 @@ to the tray icon on whichever edge the taskbar is: bottom, top, left or right.
 | `allot kill ID` / `allot remove ID` | Stop a running job, or take a queued one out of the queue. |
 | `allot daemon start\|stop\|status` | Control allotd. `stop` keeps it stopped until a start; `status` never starts it. |
 | `allot doctor` | Check the install and say what to fix. Changes nothing. |
+| `allot update [--check]` | Install the latest release, or only say whether one exists. |
 
-`status`, `leases`, `history`, `kill`, `remove`, `daemon status` and `doctor` take `--json`; the
-shapes are the JSON Schemas in [`contract/`](contract/). Colour follows `--color`, `NO_COLOR` and
-`CLICOLOR_FORCE`, and is off when the output is piped. Shell completions and the man page:
-[docs/install.md](docs/install.md#shell-completions-and-the-man-page).
+`status`, `leases`, `history`, `kill`, `remove`, `daemon status`, `doctor` and `update --check` take
+`--json`; the shapes are the JSON Schemas in [`contract/`](contract/). Colour follows `--color`,
+`NO_COLOR` and `CLICOLOR_FORCE`, and is off when the output is piped. Shell completions and the
+man page: [docs/install.md](docs/install.md#shell-completions-and-the-man-page).
 
 ## Configuration
 
@@ -244,7 +256,7 @@ Every key, the class profiles, the classifier rules, and the Settings window are
 
 ## Learn more
 
-- [Install guide](docs/install.md): every option, upgrades, uninstalling, and building from source.
+- [Install guide](docs/install.md): every option, updating, uninstalling, and building from source.
 - [How it works](docs/how-it-works.md): the parts, admission, learned profiles, benchmarks, files,
   and platform support.
 - [Runbook](docs/runbook.md): health checks, stopping jobs, [admission](docs/runbook.md#admission)
