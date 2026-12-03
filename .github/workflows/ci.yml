@@ -268,7 +268,7 @@ jobs:
             .github/scripts/check-completions.sh .github/scripts/npm-packages.sh \
             .github/scripts/test-npm.sh .github/scripts/publish-crates.sh \
             .github/scripts/test-cargo-install.sh .github/scripts/test-binstall.sh \
-            .github/scripts/test-update.sh
+            .github/scripts/test-update.sh .github/scripts/build-next-version.sh
 
       - name: install.sh
         if: matrix.shell == 'sh'
@@ -281,8 +281,11 @@ jobs:
 
   # An older real release updates itself to this tree's build, served as a release on loopback
   # through ALLOT_UPDATE_BASE. The install, allotd's restart and a lease across it are checked,
-  # and a wrong checksum must change nothing. The allot built here runs the update, since the
-  # older release has no `allot update`. The Windows setup is built without the tray app.
+  # and a wrong checksum must change nothing. The allot built here runs that update, since the
+  # older release has no `allot update`. Then the allotd that update left, which has the update
+  # routes, updates itself once more through POST /update/check and /update/start to a second
+  # build of this tree one patch version higher (build-next-version.sh edits this checkout's
+  # manifests; nothing is committed). The Windows setup is built without the tray app.
   update:
     strategy:
       fail-fast: false
@@ -308,6 +311,10 @@ jobs:
 
       - name: Build
         run: cargo build --release --locked
+
+      - name: Build the next version
+        shell: bash
+        run: bash .github/scripts/build-next-version.sh
 
       - name: Update (Linux and macOS)
         if: runner.os != 'Windows'

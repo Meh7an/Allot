@@ -1,17 +1,22 @@
-# Tests `allot update` end to end on Windows: an older real release is installed with install.ps1
-# into a throwaway USERPROFILE and runs allotd with a lease, this tree's build is packed as a
-# setup and served as a release on a loopback port, and the allot.exe built from this tree
-# updates the install to it. A wrong checksum comes first and must change nothing. The setup
-# also writes the real user's PATH, Apps & features entry and logon task, so this is for CI's
-# throwaway runners, not a PC with an Allot install. Run from the workspace root after
-# `cargo build --release --locked`, with Inno Setup installed (install-inno-setup.ps1);
-# OLD_VERSION names the release to start from.
+# Tests `allot update` end to end on Windows, in two steps, in a throwaway USERPROFILE. First an
+# older real release is installed with install.ps1 and runs allotd with a lease, this tree's build
+# is packed as a setup and served as a release on a loopback port, and the allot.exe built from
+# this tree updates the install to it; a wrong checksum comes first and must change nothing. Then
+# the installed allotd, which has the update routes, is asked about a release one patch version
+# higher (a second build of this tree) and starts the update itself: POST /update/check,
+# POST /update/start, `allot.exe update` running detached from allotd, the silent setup, allotd's
+# restart. The setup also writes the real user's PATH, Apps & features entry and logon task, so
+# this is for CI's throwaway runners, not a PC with an Allot install. Run from the workspace root
+# after `cargo build --release --locked` and build-next-version.sh, which leaves the two builds
+# in target\update\tree and target\update\next, with Inno Setup installed
+# (install-inno-setup.ps1); OLD_VERSION names the release to start from.
 #   test-update.ps1
 $ErrorActionPreference = 'Stop'
 
 $old = if ($env:OLD_VERSION) { $env:OLD_VERSION } else { '0.6.0' }
 $root = (Get-Location).Path
-$tree = Join-Path $root 'target\release'
+$tree = if ($env:TREE_DIR) { $env:TREE_DIR } else { Join-Path $root 'target\update\tree' }
+$nextTree = if ($env:NEXT_DIR) { $env:NEXT_DIR } else { Join-Path $root 'target\update\next' }
 $allot = Join-Path $tree 'allot.exe'
 $work = Join-Path ([IO.Path]::GetTempPath()) "allot-update-$([guid]::NewGuid())"
 $userHome = Join-Path $work 'home'
@@ -19,6 +24,7 @@ $serverPort = 47933
 $daemonPort = 47934
 $api = "http://127.0.0.1:$daemonPort"
 $installed = Join-Path $userHome '.allot\bin\allot.exe'
+$outcomeFile = Join-Path $userHome '.allot\update-install.json'
 $failures = 0
 $started = @()
 
@@ -60,20 +66,112 @@ function Invoke-Program([string]$Exe, [string[]]$Arguments = @(), [int]$TimeoutS
 
 function Get-Health { Invoke-RestMethod -Uri "$api/health" }
 
-function Get-OutcomeState {
-    $file = Join-Path $userHome '.allot\update-install.json'
-    if (Test-Path $file) { (Get-Content -Raw $file | ConvertFrom-Json).state }
+function Get-Token { (Get-Content -Raw (Join-Path $userHome '.allot\token')).Trim() }
+
+# One call to allotd's token-protected routes; the answer is the status code and the JSON body.
+function Invoke-Api([string]$Path, [string]$Method = 'Get') {
+    $response = Invoke-WebRequest -Uri "$api$Path" -Method $Method -UseBasicParsing `
+        -Headers @{ Authorization = "Bearer $(Get-Token)" } -SkipHttpErrorCheck
+    [pscustomobject]@{
+        Code = [int]$response.StatusCode
+        Body = $response.Content | ConvertFrom-Json
+    }
+}
+
+function Get-UpdateStatus { (Invoke-Api '/ui/state').Body.update }
+
+# Runs $Condition until it is true, or until $Seconds have passed; an error counts as false.
+function Wait-Until([scriptblock]$Condition, [int]$Seconds) {
+    $end = (Get-Date).AddSeconds($Seconds)
+    while ($true) {
+        try {
+            if (& $Condition) { return $true }
+        } catch {
+            $null = $_
+        }
+        if ((Get-Date) -ge $end) { return $false }
+        Start-Sleep -Seconds 1
+    }
+}
+
+function Get-Outcome {
+    if (Test-Path $outcomeFile) { Get-Content -Raw $outcomeFile | ConvertFrom-Json }
+}
+
+function Get-OutcomeState { (Get-Outcome).state }
+
+# Packs the three exes of folder $Folder as a setup for $Version in the release folder, with its
+# .sha256, and returns the file names.
+function New-Release([string]$Folder, [string]$Version) {
+    $download = Join-Path $work "release\download\v$Version"
+    $payload = Join-Path $work "payload-$Version"
+    New-Item -ItemType Directory -Path $download, $payload | Out-Null
+    foreach ($exe in 'allot.exe', 'allotd.exe', 'allot-mcp.exe') {
+        Copy-Item (Join-Path $Folder $exe) $payload
+    }
+    & $iscc /Qp "/DAppVersion=$Version" "/DPayload=$payload" "/O$download" `
+        (Join-Path $root 'installer\allot.iss') | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "ISCC exited with $LASTEXITCODE" }
+    $setup = "allot-$Version-setup.exe"
+    $hash = (Get-FileHash (Join-Path $download $setup) -Algorithm SHA256).Hash.ToLower()
+    $good = "$hash  $setup"
+    $sumFile = Join-Path $download "$setup.sha256"
+    Set-Content -Path $sumFile -NoNewline -Value $good
+    [pscustomobject]@{ Setup = $setup; SumFile = $sumFile; GoodSum = $good }
+}
+
+# Takes a lease held by a process that outlives the update and returns its id. The holder is
+# the PowerShell that ran the probe and then sleeps: the probe's second ancestry line is its pid
+# and start time, the way the daemon identifies a session's process.
+function New-Lease([string]$Label) {
+    $report = Join-Path $work "holder-$Label.txt"
+    $holder = Start-Process (Join-Path $PSHOME 'pwsh.exe') -PassThru -WindowStyle Hidden `
+        -ArgumentList '-NoProfile', '-NonInteractive', '-Command',
+            "& '$allot' probe --out '$report'; Start-Sleep 3600"
+    $script:started += $holder
+    foreach ($attempt in 1..100) {
+        if ((Test-Path $report) -and (Get-Item $report).Length -gt 0) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    $lines = Get-Content $report
+    $header = 0..($lines.Count - 1) | Where-Object { $lines[$_] -like '-- ancestry*' } |
+        Select-Object -First 1
+    if ($null -eq $header) { throw "the probe report has no ancestry: $lines" }
+    $parent = $lines[$header + 2].Trim() -split '\s+'
+    if ([int]$parent[0] -ne $holder.Id) {
+        throw "the probe found holder $($parent[0]), not $($holder.Id): $lines"
+    }
+    $body = @{
+        holder = @{ session = $Label; pid = [int]$parent[0]; pid_start_time = [uint64]$parent[2] }
+        profile = @{ class = 'light' }
+        kind = 'normal'
+        label = $Label
+        wait_timeout_secs = 10
+    } | ConvertTo-Json -Depth 5
+    $response = Invoke-RestMethod -Uri "$api/leases" -Method Post -ContentType 'application/json' `
+        -Headers @{ Authorization = "Bearer $(Get-Token)" } -Body $body
+    if ($response.lease.state -ne 'active') { throw "the lease is not active: $response" }
+    $response.lease.id
+}
+
+function Test-LeaseActive([int]$Id) {
+    $leases = (Invoke-Program $installed @('leases', '--json')).Output | ConvertFrom-Json
+    @($leases | Where-Object { $_.id -eq $Id -and $_.state -eq 'active' }).Count -eq 1
 }
 
 try {
     New-Item -ItemType Directory -Path $userHome | Out-Null
-    foreach ($exe in 'allot.exe', 'allotd.exe', 'allot-mcp.exe') {
-        if (-not (Test-Path (Join-Path $tree $exe))) {
-            throw "$tree\$exe is missing: run cargo build --release --locked first"
+    foreach ($dir in $tree, $nextTree) {
+        foreach ($exe in 'allot.exe', 'allotd.exe', 'allot-mcp.exe') {
+            if (-not (Test-Path (Join-Path $dir $exe))) {
+                throw "$dir\$exe is missing: run cargo build --release --locked and build-next-version.sh first"
+            }
         }
     }
     $version = ((& $allot --version) -split ' ')[1]
+    $next = ((& (Join-Path $nextTree 'allot.exe') --version) -split ' ')[1]
     if ($version -eq $old) { throw "this tree is $version, the release to start from" }
+    if ($next -eq $version) { throw "the next build is $next, the same as this tree" }
 
     $iscc = Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 7\ISCC.exe'
 
@@ -86,21 +184,11 @@ try {
     $env:ALLOT_CLAUDE = Join-Path $userHome 'no-claude.exe'
     $env:ALLOT_UPDATE_BASE = "http://127.0.0.1:$serverPort/releases"
 
-    Write-Host "--- this tree as release $version"
-    $download = Join-Path $work "release\download\v$version"
-    $payload = Join-Path $work 'payload'
-    New-Item -ItemType Directory -Path $download, $payload | Out-Null
-    foreach ($exe in 'allot.exe', 'allotd.exe', 'allot-mcp.exe') {
-        Copy-Item (Join-Path $tree $exe) $payload
-    }
-    & $iscc /Qp "/DAppVersion=$version" "/DPayload=$payload" "/O$download" `
-        (Join-Path $root 'installer\allot.iss')
-    if ($LASTEXITCODE -ne 0) { throw "ISCC exited with $LASTEXITCODE" }
-    $setup = "allot-$version-setup.exe"
-    $sumFile = Join-Path $download "$setup.sha256"
-    $hash = (Get-FileHash (Join-Path $download $setup) -Algorithm SHA256).Hash.ToLower()
-    $goodSum = "$hash  $setup"
-    Set-Content -Path $sumFile -NoNewline -Value $goodSum
+    Write-Host "--- this tree as release $version, and the next build as $next"
+    $release = New-Release $tree $version
+    $setup = $release.Setup
+    $sumFile = $release.SumFile
+    $goodSum = $release.GoodSum
 
     $serverLog = Join-Path $work 'server.log'
     $server = Start-Process python -PassThru -NoNewWindow `
@@ -146,37 +234,7 @@ heartbeat_ttl_secs = 900
     Check "allotd $old runs, pid $($oldHealth.pid)"
 
     Write-Host '--- a lease, held by a process that outlives the update'
-    # The holder is the PowerShell that ran the probe and then sleeps: the probe's second
-    # ancestry line is its pid and start time, the way the daemon identifies a session's process.
-    $report = Join-Path $work 'holder.txt'
-    $holder = Start-Process (Join-Path $PSHOME 'pwsh.exe') -PassThru -WindowStyle Hidden `
-        -ArgumentList '-NoProfile', '-NonInteractive', '-Command',
-            "& '$allot' probe --out '$report'; Start-Sleep 3600"
-    $started += $holder
-    foreach ($attempt in 1..100) {
-        if ((Test-Path $report) -and (Get-Item $report).Length -gt 0) { break }
-        Start-Sleep -Milliseconds 100
-    }
-    $lines = Get-Content $report
-    $header = 0..($lines.Count - 1) | Where-Object { $lines[$_] -like '-- ancestry*' } |
-        Select-Object -First 1
-    if ($null -eq $header) { throw "the probe report has no ancestry: $lines" }
-    $parent = $lines[$header + 2].Trim() -split '\s+'
-    if ([int]$parent[0] -ne $holder.Id) {
-        throw "the probe found holder $($parent[0]), not $($holder.Id): $lines"
-    }
-    $body = @{
-        holder = @{ session = 'e2e-update'; pid = [int]$parent[0]; pid_start_time = [uint64]$parent[2] }
-        profile = @{ class = 'light' }
-        kind = 'normal'
-        label = 'e2e update'
-        wait_timeout_secs = 10
-    } | ConvertTo-Json -Depth 5
-    $token = (Get-Content -Raw (Join-Path $app 'token')).Trim()
-    $response = Invoke-RestMethod -Uri "$api/leases" -Method Post -ContentType 'application/json' `
-        -Headers @{ Authorization = "Bearer $token" } -Body $body
-    $lease = $response.lease.id
-    if ($response.lease.state -ne 'active') { throw "the lease is not active: $response" }
+    $lease = New-Lease 'e2e-update'
     Check "lease $lease is active"
 
     Write-Host '--- a wrong checksum changes nothing'
@@ -211,11 +269,10 @@ heartbeat_ttl_secs = 900
     } else {
         Problem "allotd did not restart on ${version}: $($health | ConvertTo-Json -Compress)"
     }
-    $leases = (Invoke-Program $installed @('leases', '--json')).Output | ConvertFrom-Json
-    if (@($leases | Where-Object { $_.id -eq $lease -and $_.state -eq 'active' }).Count -eq 1) {
+    if (Test-LeaseActive $lease) {
         Check "lease $lease is still active after the restart"
     } else {
-        Problem "lease $lease was not restored: $($leases | ConvertTo-Json -Compress)"
+        Problem "lease $lease was not restored"
     }
     if ((Get-OutcomeState) -ne 'succeeded') { Problem 'the update left no succeeded record' }
     if (-not $result.Output.Contains('restarted allotd on the new build')) {
@@ -230,14 +287,97 @@ heartbeat_ttl_secs = 900
     if (Test-Path (Join-Path $userHome ".allot\updates\$version")) {
         Problem 'the download folder was left behind'
     }
+
+    Write-Host "--- allotd updates $version to $next through its own routes"
+    # The allotd now running is this tree's, so it has the routes; it inherited ALLOT_UPDATE_BASE.
+    $null = New-Release $nextTree $next
+    Set-Content -Path (Join-Path $work 'release\latest.tag') -Value "v$next"
+    $routesLease = New-Lease 'e2e-update-routes'
+    Check "lease $routesLease is active"
+    $beforePid = (Get-Health).pid
+
+    $answer = Invoke-Api '/update/check' 'Post'
+    if ($answer.Code -ne 202) { throw "POST /update/check answered $($answer.Code)" }
+    $offered = Wait-Until {
+        $update = Get-UpdateStatus
+        $update.state -eq 'available' -and $update.latest -eq $next
+    } 60
+    if (-not $offered) {
+        throw "allotd does not offer ${next}: $(Get-UpdateStatus | ConvertTo-Json -Compress)"
+    }
+    Check "allotd offers $next after POST /update/check"
+
+    $answer = Invoke-Api '/update/start' 'Post'
+    if ($answer.Code -ne 202 -or $answer.Body.state -ne 'installing') {
+        throw "POST /update/start answered $($answer.Code): $($answer.Body | ConvertTo-Json -Compress)"
+    }
+    Check 'POST /update/start answered 202 installing'
+    $finished = Wait-Until {
+        $outcome = Get-Outcome
+        $null -ne $outcome -and "$($outcome.version)".TrimStart('v') -eq $next -and
+            $outcome.state -in 'succeeded', 'failed'
+    } 900
+    if (-not $finished) { throw 'the update the route started did not finish within 900 s' }
+    if ((Get-OutcomeState) -ne 'succeeded') {
+        Problem "the update the route started failed: $(Get-Content -Raw $outcomeFile)"
+    }
+    if (-not (Wait-Until { (Get-Health).version -eq $next } 120)) {
+        Problem "allotd is not ${next}"
+    }
+
+    $now = & $installed --version
+    if ($now -eq "allot $next") { Check "the install is $now" } else {
+        Problem "expected allot $next, got $now"
+    }
+    $afterPid = (Get-Health).pid
+    if ($afterPid -ne $beforePid) {
+        Check "allotd restarted: $next, pid $afterPid after pid $beforePid"
+    } else {
+        Problem "allotd kept pid $beforePid"
+    }
+    if (Test-LeaseActive $routesLease) {
+        Check "lease $routesLease is still active after the restart"
+    } else {
+        Problem "lease $routesLease was not restored"
+    }
+    $upToDate = Wait-Until {
+        $update = Get-UpdateStatus
+        $update.state -eq 'up_to_date' -and $update.installed -eq $next -and $update.latest -eq $next
+    } 30
+    if ($upToDate) { Check "allotd $next reports up_to_date" } else {
+        Problem "allotd $next does not report up_to_date: $(Get-UpdateStatus | ConvertTo-Json -Compress)"
+    }
+    if (-not (Test-Path $outcomeFile)) { Problem 'the run left no update-install.json' }
+    $updateLog = Join-Path $userHome '.allot\logs\update.log'
+    if ((Test-Path $updateLog) -and
+        (Get-Content -Raw $updateLog).Contains('restarted allotd on the new build')) {
+        Check 'logs\update.log holds the run'
+    } else {
+        Problem 'logs\update.log is missing or does not hold the run'
+    }
+    $displayed = (Get-ItemProperty $uninstall).DisplayVersion
+    if ($displayed -eq $next) { Check "Apps & features says $displayed" } else {
+        Problem "Apps & features says $displayed, not $next"
+    }
+    if (Test-Path (Join-Path $userHome ".allot\updates\$next")) {
+        Problem "the download folder of $next was left behind"
+    }
 } catch {
     Write-Host "error: $_"
     $failures++
 } finally {
     Stop-Started
-    if ($failures -and (Test-Path (Join-Path $work 'server.log'))) {
-        Write-Host '--- the release server log'
-        Get-Content (Join-Path $work 'server.log')
+    if ($failures) {
+        foreach ($log in @(
+            @('the release server log', (Join-Path $work 'server.log')),
+            @('the update log allotd wrote', (Join-Path $userHome '.allot\logs\update.log')),
+            @('the update record', $outcomeFile)
+        )) {
+            if (Test-Path $log[1]) {
+                Write-Host "--- $($log[0])"
+                Get-Content $log[1]
+            }
+        }
     }
     Remove-Item -Recurse -Force -Path $work -ErrorAction SilentlyContinue
 }

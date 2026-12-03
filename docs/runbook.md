@@ -458,8 +458,12 @@ start, and Allot.app reads it from its own environment.
 serves a folder of that shape on a loopback port, and CI's `update` job uses it with
 `test-update.sh` (Linux and macOS) and `test-update.ps1` (Windows): the job installs an older
 release (0.6.0 unless `OLD_VERSION` says otherwise), starts allotd with a lease, updates it to
-this tree's build, and checks that the lease survived the restart. A wrong checksum is tried first and must change nothing. `test-update.ps1`
-writes the real PATH and logon task, so it is for CI's runners only.
+this tree's build, and checks that the lease survived the restart. A wrong checksum is tried first
+and must change nothing. Then the allotd that update left, which has the routes above, updates
+itself once more through `POST /update/check` and `POST /update/start` to a second build of the
+tree one patch version higher: `build-next-version.sh` raises the version in the job's throwaway
+checkout, and nothing is committed. `test-update.ps1` writes the real PATH and logon task, so it
+is for CI's runners only.
 
 ### Troubleshooting updates
 
