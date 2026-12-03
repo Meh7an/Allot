@@ -3,9 +3,9 @@ import * as format from "./format.js";
 /** @import { ActiveJob, NoiseReport, Notice, RecentRun, UiSession } from "../contract.g.mjs" */
 /**
  * @typedef {"service-stopped" | "running-long" | "benchmark-finished" | "job-finished" |
- *   "killed-outside"} NotificationKind
+ *   "killed-outside" | "update-available"} NotificationKind
  */
-/** @typedef {"start-service" | "open-logs" | "show"} NotificationButton */
+/** @typedef {"start-service" | "open-logs" | "show" | "update"} NotificationButton */
 /**
  * One notification to show, in the extension's words.
  *
@@ -23,6 +23,8 @@ import * as format from "./format.js";
  */
 /** The one Service stopped notification, withdrawn once the service is back. */
 export const SERVICE_TAG = "service";
+/** The one notification of a newer release, withdrawn once the update starts or is done. */
+export const UPDATE_TAG = "update-available";
 /** The Recently finished card's row key. */
 export const RECENT_TARGET = "recent";
 /**
@@ -45,6 +47,20 @@ export function serviceStopped(sessions) {
         title: "Service stopped",
         body: `Heavy commands now run unchecked. ${connected(sessions)}`,
         buttons: ["start-service", "open-logs"],
+        target: null,
+    };
+}
+/**
+ * @param {string} version The newer release, without the leading `v`.
+ * @returns {NotificationMessage}
+ */
+export function updateAvailable(version) {
+    return {
+        kind: "update-available",
+        tag: UPDATE_TAG,
+        title: `Allot ${version} is available`,
+        body: "Running jobs are not interrupted. The service restarts for a few seconds.",
+        buttons: ["update"],
         target: null,
     };
 }

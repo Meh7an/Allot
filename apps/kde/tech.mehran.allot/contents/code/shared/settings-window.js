@@ -21,6 +21,8 @@ import { SERVICE_PAGE, restartNote, settingsBanners } from "./settings-banners.j
 import { SettingsAnnouncer, announcerView } from "./settings-announcer.js";
 import { SettingsSession } from "./settings-session.js";
 import { CONFIG_MISSING_TEXT, LOADING_TEXT, resetAllConfirmation, resetPageConfirmation, saveStatusText, } from "./settings-text.js";
+import { UpdateActions } from "./update-actions.js";
+import { UPDATE_HOLD_MS, UPDATING_TEXT, isUpdating, updateView } from "./update-view.js";
 /**
  * @import { PollResult } from "./results.js"
  * @import { DataPaths } from "./config.js"
@@ -32,6 +34,9 @@ import { CONFIG_MISSING_TEXT, LOADING_TEXT, resetAllConfirmation, resetPageConfi
  * @import { PageModel, SettingsClient } from "./settings-session.js"
  * @import { Confirmation } from "./settings-text.js"
  * @import { ValueModel } from "./setting-values.js"
+ * @import { UiState } from "../contract.g.mjs"
+ * @import { UpdateClient } from "./update-actions.js"
+ * @import { UpdateView } from "./update-view.js"
  */
 // The Settings window of the GNOME and KDE panels without its toolkit: the session with allotd,
 // what each page shows, the live sentences, and the service's Start, Stop and Restart. Each panel
@@ -73,11 +78,15 @@ export const TEST_COMMAND_HELP = "Shows how the hook would treat this command wi
 export const TEST_RULE_HELP = "Shows how the hook would treat this command with this rule.";
 const PORT_KEY = "daemon.port";
 const START_POLL_MS = 500;
+// How often the update card asks allotd while the window shows, and while an update is under way.
+const UPDATE_POLL_MS = 5000;
+const UPDATE_BUSY_POLL_MS = 1000;
+const RESTARTING_TEXT = "Updating… the service restarts for a few seconds.";
 /**
  * A part of an allotd page, in the order it shows.
  *
  * @typedef {(
- *   | { kind: "extra", id: "service_status" | "what_fits" | "files" }
+ *   | { kind: "extra", id: "service_status" | "update_card" | "what_fits" | "files" }
  *   | { kind: "settings", title: string, settings: ValueModel<unknown>[], live: string | null }
  *   | { kind: "sizes", title: string, table: SizeTableModel }
  *   | { kind: "rules", title: string, rules: RuleListModel }
@@ -113,6 +122,9 @@ export function pageSections(model) {
         }
         if (pageId === "admission" && group.spec.id === "learn") {
             sections.push({ kind: "extra", id: "what_fits" });
+        }
+        if (pageId === SERVICE_PAGE && group.spec.id === "updates") {
+            sections.push({ kind: "extra", id: "update_card" });
         }
     }
     if (pageId === SERVICE_PAGE) {
@@ -177,7 +189,7 @@ function settingsSection(title, settings, live) {
  */
 /**
  * @typedef {object} WindowOptions
- * @property {SettingsClient & RestartClient & {
+ * @property {SettingsClient & RestartClient & UpdateClient & {
  *   poll: () => Promise<PollResult>,
  *   shutdown: (options?: { record: boolean }) => Promise<string | null>,
  * }} client
@@ -195,6 +207,11 @@ function settingsSection(title, settings, live) {
  *   own way that its popup follows; `client.shutdown()` otherwise.
  * @property {() => Promise<string | null>} [start] Starts it likewise; `launcher.start()`
  *   otherwise.
+ * @property {UpdateActions} [updates] The panel's own Update and Check Now, which its popup
+ *   follows; the window makes its own without.
+ * @property {string | null} [ownVersion] The panel's own version; without it the card shows no
+ *   notes from `allot update`.
+ * @property {(ms: number) => string} [timeOfDay] A time as the user's short time of day.
  */
 /**
  * One Settings window's state: its session with allotd, the fit previews, and the service's
@@ -203,7 +220,7 @@ function settingsSection(title, settings, live) {
 export class SettingsWindowModel {
     /** @param {WindowOptions} options */
     constructor(options) {
-        var _a, _b, _c;
+        var _a, _b, _c, _d, _e, _f;
         /** Whether a GPU shares system memory, so the VRAM meter reads "GPU memory". */
         this.sharesMemory = false;
         /** @type {(() => void) | null} */
@@ -224,6 +241,18 @@ export class SettingsWindowModel {
         /** @type {unknown} */
         this._startTimer = null;
         this._disposed = false;
+        this._visible = false;
+        /**
+         * The newest state allotd served, which the update card reads.
+         *
+         * @type {UiState | null}
+         */
+        this._served = null;
+        /** @type {number | null} */
+        this._missedSince = null;
+        this._restarting = false;
+        /** @type {unknown} */
+        this._updateTimer = null;
         this._client = options.client;
         this._timers = options.timers;
         this._launcher = options.launcher;
@@ -234,6 +263,10 @@ export class SettingsWindowModel {
         this._start = (_c = options.start) !== null && _c !== void 0 ? _c : (() => options.launcher.start());
         this.number = options.number;
         this.paths = options.paths;
+        this._ownVersion = (_d = options.ownVersion) !== null && _d !== void 0 ? _d : null;
+        this._timeOfDay = (_e = options.timeOfDay) !== null && _e !== void 0 ? _e : ((ms) => new Date(ms).toLocaleTimeString());
+        this._updates = (_f = options.updates) !== null && _f !== void 0 ? _f : new UpdateActions(options.client, () => void this.pollUpdate(), () => this._host.now(), options.host.log);
+        this._updates.listen(() => this._changed());
         this.session = new SettingsSession(options.client, options.timers, {
             platform: "linux",
             readStopRecord: options.readStopRecord,
@@ -260,11 +293,17 @@ export class SettingsWindowModel {
      * @param {boolean} visible
      */
     setVisible(visible) {
+        this._visible = visible;
         this.session.setVisible(visible);
+        this._clearUpdateTimer();
+        if (visible) {
+            void this._tickUpdate();
+        }
     }
     /** Stops the timers; a change still pending was sent by `setVisible(false)`. */
     dispose() {
         this._disposed = true;
+        this._clearUpdateTimer();
         this.session.onChange = null;
         this.fits.onChange = null;
         this.fits.dispose();
@@ -332,7 +371,7 @@ export class SettingsWindowModel {
         const quiet = session.status !== "ready" && save.kind === "saved";
         const status = session.status === "loading" ? LOADING_TEXT : quiet ? "" : saveStatusText(save);
         return {
-            banners: settingsBanners(session, pageId, this._reach, this.number),
+            banners: this._banners(pageId),
             status,
             readOnly: session.readOnly,
         };
@@ -414,6 +453,9 @@ export class SettingsWindowModel {
     }
     /** @returns {ServiceRowView | null} `null` before allotd first answered. */
     get serviceRow() {
+        if (this._restarting) {
+            return { text: RESTARTING_TEXT, button: UPDATING_TEXT, canPress: false, opensLogs: false };
+        }
         const status = sessionServiceStatus(this.session.status, this._starting);
         if (status === null) {
             return null;
@@ -425,6 +467,106 @@ export class SettingsWindowModel {
             canPress: shown.button !== "starting",
             opensLogs: shown.opensLogs,
         };
+    }
+    /**
+     * What the Service page's update card says and offers.
+     *
+     * @returns {UpdateView}
+     */
+    get updateCard() {
+        var _a;
+        var _b;
+        return updateView(this._served === null ? "stopped" : "running", (_b = (_a = this._served) === null || _a === void 0 ? void 0 : _a.update) !== null && _b !== void 0 ? _b : null, this._updates.press, this._ownVersion, { nowMs: Date.now(), timeOfDay: this._timeOfDay });
+    }
+    /** Update on the card. */
+    pressUpdate() {
+        void this._updates.start();
+    }
+    /** Check Now on the card. */
+    pressCheck() {
+        void this._updates.check();
+    }
+    /**
+     * Asks allotd for its update status. While an update is under way allotd restarts, and not
+     * answering for a while is that restart rather than a stopped service.
+     *
+     * @returns {Promise<void>} Rejects only with an error that is not a cancel.
+     */
+    pollUpdate() {
+        return __awaiter(this, void 0, void 0, function* () {
+            let polled;
+            try {
+                polled = yield this._client.poll();
+            }
+            catch (error) {
+                if (error instanceof CancelledError) {
+                    return;
+                }
+                throw error;
+            }
+            if (this._disposed) {
+                return;
+            }
+            this._takeUpdate(polled);
+            this._changed();
+        });
+    }
+    /** @param {PollResult} polled */
+    _takeUpdate(polled) {
+        var _a;
+        if (polled.status === "running" && polled.state !== null) {
+            this._served = polled.state;
+            this._missedSince = null;
+            this._restarting = false;
+            this._updates.observe(polled.state.update);
+            return;
+        }
+        const isGap = polled.status === "stopped" || polled.status === "off_bus" || polled.status === "starting";
+        if (isGap && isUpdating(this._served)) {
+            const now = this._host.now();
+            const since = (_a = this._missedSince) !== null && _a !== void 0 ? _a : now;
+            this._missedSince = since;
+            if (now - since < UPDATE_HOLD_MS) {
+                this._restarting = true;
+                return;
+            }
+        }
+        this._served = null;
+        this._missedSince = null;
+        this._restarting = false;
+    }
+    _tickUpdate() {
+        return __awaiter(this, void 0, void 0, function* () {
+            var _a, _b;
+            this._updateTimer = null;
+            try {
+                yield this.pollUpdate();
+            }
+            catch (error) {
+                (_b = (_a = this._host).log) === null || _b === void 0 ? void 0 : _b.call(_a, `Allot: cannot read the update status: ${error}`);
+            }
+            if (!this._visible || this._disposed || this._updateTimer !== null) {
+                return;
+            }
+            const busy = this._restarting || isUpdating(this._served) || this._updates.press.pending !== "none";
+            this._updateTimer = this._timers.setTimeout(() => void this._tickUpdate(), busy ? UPDATE_BUSY_POLL_MS : UPDATE_POLL_MS);
+        });
+    }
+    _clearUpdateTimer() {
+        if (this._updateTimer !== null) {
+            this._timers.clearTimeout(this._updateTimer);
+            this._updateTimer = null;
+        }
+    }
+    /**
+     * The banners of a page. While an update restarts allotd they say nothing: the service is not
+     * missing.
+     *
+     * @param {string} pageId
+     * @returns {SettingsBanner[]}
+     */
+    _banners(pageId) {
+        return this._restarting ? [] : settingsBanners(this.session, pageId, this._reach, this.number);
     }
     /**
      * The changed settings Reset Page would reset; none while they cannot be changed.
@@ -535,7 +677,7 @@ export class SettingsWindowModel {
         if (this._shownPage === null) {
             return;
         }
-        const banners = settingsBanners(this.session, this._shownPage, this._reach, this.number);
+        const banners = this._banners(this._shownPage);
         const text = this._announcer.update(announcerView(this.session, banners, this.number));
         if (text !== "") {
             (_a = this.onAnnounce) === null || _a === void 0 ? void 0 : _a.call(this, text);

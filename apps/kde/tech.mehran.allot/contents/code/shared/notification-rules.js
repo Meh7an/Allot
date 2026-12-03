@@ -1,5 +1,6 @@
 // Generated from apps/gnome/allot@mehran.tech/lib/notification-rules.js by apps/kde/tools/emit.mjs (pnpm build); do not edit.
 import * as text from "./notification-text.js";
+import { isUpdating } from "./update-view.js";
 /** @import { ActiveJob, RecentRun, UiSession, UiState } from "../contract.g.mjs" */
 /** @import { ServiceStatus } from "./results.js" */
 /** @import { NotificationMessage } from "./notification-text.js" */
@@ -11,6 +12,8 @@ import * as text from "./notification-text.js";
  * @property {NotificationMessage[]} show
  *   New notifications, oldest event first.
  * @property {string[]} withdraw
+ * @property {string} [announce]
+ *   The release allotd is to record as announced, the same one until it no longer asks.
  */
 /**
  * @typedef {object} ObservedPoll
@@ -22,11 +25,11 @@ import * as text from "./notification-text.js";
  * @property {NotificationToggles} toggles
  * @property {boolean} popupOpen
  *   The popup is showing, so the user sees events already.
+ * @property {boolean} [notificationsOff]
+ *   The desktop shows none of this panel's notifications, so no release is announced.
  */
 /** A job is running long at this multiple of its estimate. */
 export const LONG_FACTOR = 1.5;
-/** A service stop seen on a single poll is a restart (`allot install`, for one), not a stop. */
-export const STOPPED_POLLS = 2;
 /** Finishes within this time of a window's first notification join it. */
 export const MERGE_WINDOW_MS = 60000;
 /** How long after the user chose Stop Service a stop counts as theirs. */
@@ -38,13 +41,15 @@ const SILENT = {
     benchmark_finished: false,
     job_finished: false,
     killed_outside_flyout: false,
+    update_available: false,
 };
 /**
  * Decides from each poll which notifications to show, as the Windows tray
- * app's `ToastRules` does. Everything is kept in memory: the first live state after the extension
- * starts is a baseline whose jobs, runs and notices never notify, so a restart repeats nothing,
- * and an event from while it was not running is not shown. An event that comes while its toggle
- * is off or the popup is open counts as seen without a notification.
+ * app's `ToastRules` does. A stop reaches it only once the poller has seen allotd miss
+ * `MISSES_UNTIL_STOPPED` polls in a row. Everything is kept in memory: the first live state after
+ * the extension starts is a baseline whose jobs, runs and notices never notify, so a restart
+ * repeats nothing, and an event from while it was not running is not shown. An event that comes
+ * while its toggle is off or the popup is open counts as seen without a notification.
  */
 export class NotificationRules {
     /** @param {() => number} [now] The local clock in milliseconds; the tests pass their own. */
@@ -64,8 +69,10 @@ export class NotificationRules {
         this._mergeWindows = 0;
         this._isBaselined = false;
         this._wasRunning = false;
-        this._stoppedPolls = 0;
         this._isStopShown = false;
+        this._isUpdateShown = false;
+        /** @type {string | null} */
+        this._raisedUpdate = null;
         /** @type {number | null} */
         this._stopChosenAt = null;
         this._now = now;
@@ -99,6 +106,7 @@ export class NotificationRules {
             else {
                 this._baseline(poll.live);
             }
+            this._observeUpdate(poll, poll.live, update);
         }
         return update;
     }
@@ -112,7 +120,6 @@ export class NotificationRules {
         var _b;
         if (poll.status === "running") {
             this._wasRunning = true;
-            this._stoppedPolls = 0;
             if (this._isStopShown) {
                 this._isStopShown = false;
                 update.withdraw.push(text.SERVICE_TAG);
@@ -123,18 +130,47 @@ export class NotificationRules {
         if (poll.status !== "stopped" || !this._wasRunning) {
             return;
         }
-        this._stoppedPolls += 1;
-        if (this._stoppedPolls < STOPPED_POLLS) {
-            return;
-        }
         this._wasRunning = false;
         const chosenAt = this._stopChosenAt;
         this._stopChosenAt = null;
         const chosen = chosenAt !== null && this._now() - chosenAt <= EXPECTED_STOP_WINDOW_MS;
-        if (!chosen && allowed.service_stopped) {
+        // An update stops allotd to replace it.
+        if (!chosen && !isUpdating(poll.lastKnown) && allowed.service_stopped) {
             update.show.push(text.serviceStopped((_b = (_a = poll.lastKnown) === null || _a === void 0 ? void 0 : _a.sessions.length) !== null && _b !== void 0 ? _b : 0));
             this._isStopShown = true;
         }
+    }
+    /**
+     * One notification per release, raised the first time allotd offers it, which the panel then
+     * records with allotd. The toggle or the desktop switching notifications off leaves the release
+     * unannounced, so another panel can raise it; an open popup announces it without a notification.
+     *
+     * @param {ObservedPoll} poll
+     * @param {UiState} live
+     * @param {NotificationUpdate} update
+     */
+    _observeUpdate(poll, live, update) {
+        const status = live.update;
+        if (status === null) {
+            return;
+        }
+        const isOver = status.state === "installing" || status.state === "up_to_date";
+        if (isOver && this._isUpdateShown) {
+            this._isUpdateShown = false;
+            update.withdraw.push(text.UPDATE_TAG);
+        }
+        const version = status.announce;
+        if (version === null || !poll.toggles.update_available || poll.notificationsOff === true) {
+            return;
+        }
+        if (this._raisedUpdate !== version) {
+            this._raisedUpdate = version;
+            if (!poll.popupOpen) {
+                this._isUpdateShown = true;
+                update.show.push(text.updateAvailable(version));
+            }
+        }
+        update.announce = version;
     }
     /** @param {UiState} live */
     _baseline(live) {

@@ -148,6 +148,7 @@ QQC2.ScrollView {
                             return resetPart;
                         default:
                             return slot.section.id === "service_status" ? servicePart
+                                : slot.section.id === "update_card" ? updatePart
                                 : slot.section.id === "what_fits" ? fitsPart : filesPart;
                         }
                     }
@@ -196,6 +197,14 @@ QQC2.ScrollView {
                     id: servicePart
 
                     ServiceStatus {
+                        host: page.host
+                    }
+                }
+
+                Component {
+                    id: updatePart
+
+                    UpdateCard {
                         host: page.host
                     }
                 }

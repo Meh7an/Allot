@@ -23,6 +23,7 @@ import { CancelledError } from "./lib/results.js";
 import { SystemdServiceLauncher } from "./lib/service-launcher.js";
 import { serviceMenuItem, stopConfirmation } from "./lib/service-menu.js";
 import { decodeSettings, encodeSettings } from "./lib/settings.js";
+import { UpdateActions } from "./lib/update-actions.js";
 import { PanelContextMenu } from "./menus.js";
 import { Notifier } from "./notifier.js";
 import { AllotPopup } from "./popup.js";
@@ -48,6 +49,9 @@ export default class AllotExtension extends Extension {
     this._showIdleId = 0;
     this._firstOpenWait = null;
     this._stopDialog = null;
+    this._updates = null;
+    this._client = null;
+    this._announcing = false;
     this._watchStartup();
     this._files = new Gio.Cancellable();
     const paths = dataPaths(GLib.get_home_dir());
@@ -58,6 +62,8 @@ export default class AllotExtension extends Extension {
     this._model.onChange = (change) => this._showChange(change);
     this._model.onStopAnswered = () => this._poller?.pollNow();
     this._model.timeOfDay = (ms) => formatTime(new Date(ms), { timeOnly: true });
+    // A copy that is not a release package has no version, and then shows no notes.
+    this._model.ownVersion = this.metadata["version-name"] ?? null;
     this._model.onSettingsChanged = (settings) => {
       writeTextFile(paths.settings, encodeSettings(settings)).catch((error) => {
         console.warn(`Allot: cannot save ${paths.settings}: ${error.message}`);
@@ -83,6 +89,8 @@ export default class AllotExtension extends Extension {
       },
       onChanged: () => this._showChange({ snapshot: true, indicator: true }),
       onStartService: () => this._startService(),
+      onUpdate: () => this._updates?.start(),
+      onCheckUpdate: () => this._updates?.check(),
       onSettings: () => this._openSettings(),
       onService: () => this._pressServiceItem(),
     });
@@ -135,6 +143,8 @@ export default class AllotExtension extends Extension {
     // Closing the popup cancels its confirms, which schedules a tick.
     this._clearTick();
     this._poller = null;
+    this._updates = null;
+    this._client = null;
     this._connection = null;
     this._files = null;
     this._notifier = null;
@@ -168,6 +178,19 @@ export default class AllotExtension extends Extension {
     const offBus = createOffBusProbe(paths.root, files);
     const client = connection.client(offBus);
     this._model.stopper = client;
+    this._client = client;
+    const updates = new UpdateActions(
+      client,
+      () => this._poller?.pollNow(),
+      () => GLib.get_monotonic_time() / 1000,
+      (text) => console.log(`Allot: ${text}`),
+    );
+    updates.listen(() => {
+      if (this._updates === updates) {
+        this._showChange(this._model.setUpdatePress(updates.press));
+      }
+    });
+    this._updates = updates;
     const launcher = new SystemdServiceLauncher(
       {
         home: GLib.get_home_dir(),
@@ -238,6 +261,7 @@ export default class AllotExtension extends Extension {
   /** @param {PollResult} result */
   _show(result) {
     const lastKnown = this._poller?.lastKnown ?? null;
+    this._updates?.observe(result.state?.update ?? null);
     this._showChange(this._model.apply(result, lastKnown, this._poller?.startProblem ?? null));
     this._notify(result, lastKnown);
     if (this._model.wantsFirstOpen && this._firstOpenWait === null) {
@@ -303,6 +327,35 @@ export default class AllotExtension extends Extension {
     }
     for (const tag of update.withdraw) {
       this._notifier.withdraw(tag);
+    }
+    if (update.announce !== undefined) {
+      this._announceUpdate(update.announce);
+    }
+  }
+
+  /**
+   * Tells allotd the release was announced, so no panel raises it again. allotd keeps offering it
+   * until it hears, so one call is in flight at a time.
+   *
+   * @param {string} version
+   */
+  async _announceUpdate(version) {
+    const client = this._client;
+    if (client === null || this._announcing) {
+      return;
+    }
+    this._announcing = true;
+    try {
+      const problem = await client.updateAnnounced(version);
+      if (problem !== null) {
+        console.warn(`Allot: cannot record the update notice: ${problem}`);
+      }
+    } catch (error) {
+      if (!(error instanceof CancelledError)) {
+        console.warn(`Allot: cannot record the update notice: ${error}`);
+      }
+    } finally {
+      this._announcing = false;
     }
   }
 
@@ -454,6 +507,10 @@ export default class AllotExtension extends Extension {
         break;
       case "open-logs":
         this._popup?.openLogs();
+        break;
+      case "update":
+        this._updates?.start();
+        this._showFromNotification(target);
         break;
       case "show":
         this._showFromNotification(target);

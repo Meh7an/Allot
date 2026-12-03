@@ -60,6 +60,8 @@ export const SHARED_MODULES = [
   "snapshot",
   "state-clock",
   "stop-result",
+  "update-actions",
+  "update-view",
 ];
 
 /**

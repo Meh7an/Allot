@@ -146,6 +146,12 @@
   color: #8a1e14;
 }
 
+.allot-update-banner {
+  background-color: rgba(28, 113, 216, 0.08);
+  border-color: rgba(28, 113, 216, 0.3);
+  color: #1a5fb4;
+}
+
 .allot-banner-button:hover,
 .allot-banner-button:focus {
   background-color: -st-accent-color;

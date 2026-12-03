@@ -76,6 +76,9 @@ const REQUEST_TIMEOUT_MS = 3000;
 // A kill ends a whole process tree, which takes longer than a read.
 const STOP_TIMEOUT_MS = 10_000;
 
+// Starting an update only spawns a process, but a check or a start may wait for a loaded machine.
+const UPDATE_TIMEOUT_MS = 10_000;
+
 /** @type {Readonly<Record<string, SettingsFailureKind>>} */
 const REFUSAL_KINDS = {
   Conflict: "conflict",
@@ -238,6 +241,54 @@ export class BusClient {
    */
   remove(lease) {
     return this.#stop("Remove", lease, (json) => stopResult.removed(decodeRemoveResponse(json)));
+  }
+
+  /**
+   * `CheckUpdate`: asks allotd to look for a newer release now; the result shows in the next
+   * poll.
+   *
+   * @returns {Promise<string | null>} `null` when allotd accepted, else why not. Rejects only
+   *   with `CancelledError`.
+   */
+  checkUpdate() {
+    return this.#updateCall("CheckUpdate");
+  }
+
+  /**
+   * `StartUpdate`: asks allotd to start `allot update` for the release it knows of.
+   *
+   * @returns {Promise<string | null>} `null` when allotd accepted, else why not. Rejects only
+   *   with `CancelledError`.
+   */
+  startUpdate() {
+    return this.#updateCall("StartUpdate");
+  }
+
+  /**
+   * `UpdateAnnounced`: this panel raised its notification for the release, so none does again.
+   *
+   * @param {string} version
+   * @returns {Promise<string | null>} `null` when allotd accepted, else why not. Rejects only
+   *   with `CancelledError`.
+   */
+  updateAnnounced(version) {
+    return this.#updateCall("UpdateAnnounced", "(s)", [JSON.stringify({ version })]);
+  }
+
+  /**
+   * @param {string} method
+   * @param {string | null} [signature]
+   * @param {unknown[]} [args]
+   * @returns {Promise<string | null>}
+   */
+  async #updateCall(method, signature = null, args = []) {
+    try {
+      await this.#call(method, signature, args, UPDATE_TIMEOUT_MS);
+      return null;
+    } catch (error) {
+      rethrowCancelled(error);
+      return stopRefusal(error, UPDATE_TIMEOUT_MS, NOT_ON_BUS);
+    }
   }
 
   /**

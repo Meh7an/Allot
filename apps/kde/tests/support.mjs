@@ -212,6 +212,7 @@ export class FakeRowModel {
  * @param {Record<string, string>} [options.files] Contents by absolute path.
  * @param {(request: SentRequest) => Answer | undefined} options.daemon
  * @param {() => number} [options.now]
+ * @param {string} [options.ownVersion] The widget's own version from its metadata.
  * @param {string} [options.desktopEntries] What the desktop entries command prints.
  * @param {string} [options.inhibited] What the Do Not Disturb command prints; it fails without.
  * @param {Record<string, { "exit code": number, stdout: string }>} [options.answers]
@@ -298,6 +299,7 @@ export function fakeHost(options) {
     timeOfDay: (ms) => `t${ms}`,
     log: (line) => lines.push(line),
     ...(options.now === undefined ? {} : { now: options.now }),
+    ...(options.ownVersion === undefined ? {} : { ownVersion: options.ownVersion }),
   };
   widget = new AllotWidget(host);
   return {

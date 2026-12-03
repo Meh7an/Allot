@@ -19,6 +19,8 @@ PlasmoidItem {
         drives: [], showsSeparator: false, allOff: false, showsLegend: false,
         showsSharedLegend: false, sharesMemory: false })
     property var banner: null
+    property var update: ({ title: "", detail: "", checked: "", updateText: "", canUpdate: false,
+        checkText: "", canCheck: false, banner: false, failed: false, notes: [] })
     property var settings: ({ meters: {}, notifications: {} })
     property var serviceItem: ({ title: "", action: "none" })
     property string stopQuestion: ""
@@ -59,6 +61,7 @@ PlasmoidItem {
         root.snapshot = model.snapshot;
         root.resources = model.resources;
         root.banner = model.banner;
+        root.update = model.update;
         root.settings = model.settings;
         root.doNotDisturb = model.doNotDisturb;
         root.serviceItem = root.widget.serviceItem;
@@ -126,6 +129,7 @@ PlasmoidItem {
         snapshot: root.snapshot
         resources: root.resources
         banner: root.banner
+        update: root.update
         stopQuestion: root.stopQuestion
         serviceItem: root.serviceItem
         keepOpen: root.keepOpen
@@ -240,6 +244,8 @@ PlasmoidItem {
             announce: (text) => root.fullRepresentationItem?.announce(text),
             timeOfDay: (ms) => Qt.formatTime(new Date(ms),
                 Qt.locale().timeFormat(Locale.ShortFormat)),
+            // Only a release package states its version, as the metadata of the plasmoid.
+            ownVersion: Plasmoid.metaData.version,
             log: (line) => console.log(line),
         });
         root.refresh();

@@ -338,3 +338,50 @@ test("the GDBus text does not reach a poll's detail or a settings failure", asyn
   });
   assert.equal((await slow.daemon.poll()).detail, "the service did not answer within 3 s");
 });
+
+test("the update calls send their method, and UpdateAnnounced the release as JSON", async () => {
+  const { daemon, fake } = client(() => "{}");
+
+  assert.equal(await daemon.checkUpdate(), null);
+  assert.equal(await daemon.startUpdate(), null);
+  assert.equal(await daemon.updateAnnounced("0.7.0"), null);
+
+  assert.deepEqual(
+    fake.calls.map((call) => [call.method, call.signature, call.args, call.timeoutMs]),
+    [
+      ["CheckUpdate", null, [], 10_000],
+      ["StartUpdate", null, [], 10_000],
+      ["UpdateAnnounced", "(s)", ['{"version":"0.7.0"}'], 10_000],
+    ],
+  );
+});
+
+test("an update call says why allotd refused, never the GDBus text", async () => {
+  const refused = client(() => {
+    throw new BusRefusal("Conflict", "an update is already running");
+  });
+  assert.equal(await refused.daemon.startUpdate(), "an update is already running");
+
+  const busy = client(() => {
+    throw new BusRefusal("Unavailable", "no machine sample yet");
+  });
+  assert.equal(await busy.daemon.checkUpdate(), "the service has just started; try again");
+
+  const gone = client(() => {
+    throw new Error(GDBUS_TEXT);
+  });
+  assert.equal(await gone.daemon.checkUpdate(), "the service is not on the session bus");
+
+  const slow = client(() => {
+    throw new TimeoutError();
+  });
+  assert.equal(
+    await slow.daemon.updateAnnounced("0.7.0"),
+    "the service did not answer within 10 s",
+  );
+
+  const cancelled = client(() => {
+    throw new CancelledError();
+  });
+  await assert.rejects(cancelled.daemon.startUpdate(), CancelledError);
+});

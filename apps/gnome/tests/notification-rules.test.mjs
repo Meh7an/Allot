@@ -19,6 +19,7 @@ const ALL_ON = {
   benchmark_finished: true,
   job_finished: true,
   killed_outside_flyout: true,
+  update_available: true,
 };
 
 class Harness {
@@ -29,6 +30,7 @@ class Harness {
   /** @type {NotificationToggles} */
   toggles = ALL_ON;
   popupOpen = false;
+  notificationsOff = false;
 
   /**
    * @param {ServiceStatus} status
@@ -44,6 +46,7 @@ class Harness {
       lastKnown: this.lastKnown,
       toggles: this.toggles,
       popupOpen: this.popupOpen,
+      notificationsOff: this.notificationsOff,
     });
   }
 }
@@ -289,14 +292,13 @@ test("the open popup stays quiet, and closing it brings nothing later", () => {
   assert.deepEqual(harness.poll("running", finished).show, []);
 });
 
-test("a stop needs two stopped polls, says the sessions, and goes when the service is back", () => {
+test("a stop says the sessions, and goes when the service is back", () => {
   const harness = new Harness();
   const live = state((json) => {
     json.sessions = scenarioJson("several").json.sessions;
   });
   harness.poll("running", live);
 
-  assert.deepEqual(harness.poll("stopped").show, []);
   const update = harness.poll("stopped");
   assert.equal(update.show[0]?.title, "Service stopped");
   assert.equal(
@@ -310,15 +312,10 @@ test("a stop needs two stopped polls, says the sessions, and goes when the servi
   assert.deepEqual(harness.poll("running", live).withdraw, []);
 });
 
-test("one stopped poll is a restart, and starting or incompatible are not stops", () => {
+test("starting or incompatible are not stops", () => {
   const harness = new Harness();
   harness.poll("running", state());
 
-  harness.poll("stopped");
-  harness.poll("running", state());
-  assert.deepEqual(harness.poll("stopped").show, []);
-
-  harness.poll("running", state());
   harness.poll("starting");
   harness.poll("incompatible");
   assert.deepEqual(harness.poll("starting").show, []);
@@ -327,7 +324,7 @@ test("one stopped poll is a restart, and starting or incompatible are not stops"
 test("a stopped service never seen running says nothing", () => {
   const harness = new Harness();
 
-  harness.poll("stopped");
+  assert.deepEqual(harness.poll("stopped").show, []);
   assert.deepEqual(harness.poll("stopped").show, []);
 });
 
@@ -335,14 +332,12 @@ test("a stop the user chose says nothing, unless it comes much later", () => {
   const chosen = new Harness();
   chosen.poll("running", state());
   chosen.rules.expectStop();
-  chosen.poll("stopped");
   assert.deepEqual(chosen.poll("stopped").show, []);
 
   const late = new Harness();
   late.poll("running", state());
   late.rules.expectStop();
   late.nowMs += EXPECTED_STOP_WINDOW_MS + 1;
-  late.poll("stopped");
   assert.equal(late.poll("stopped").show.length, 1);
 });
 
@@ -350,8 +345,135 @@ test("Service stopped follows its toggle", () => {
   const harness = new Harness();
   harness.toggles = { ...ALL_ON, service_stopped: false };
   harness.poll("running", state());
-  harness.poll("stopped");
 
   assert.deepEqual(harness.poll("stopped").show, []);
   assert.deepEqual(harness.poll("running", state()).withdraw, []);
+});
+
+/**
+ * @param {object} [fields]
+ * @returns {object}
+ */
+function updateStatus(fields = {}) {
+  return {
+    announce: null,
+    checked_at_ms: NOW_MS - 60_000,
+    installed: "0.6.1",
+    latest: "0.7.0",
+    notes: [],
+    reason: null,
+    release_url: "https://github.com/example/allot/releases/tag/v0.7.0",
+    state: "available",
+    ...fields,
+  };
+}
+
+/**
+ * @param {object} [fields]
+ * @returns {UiState}
+ */
+function updating(fields = {}) {
+  return state((json) => {
+    json.update = updateStatus(fields);
+  });
+}
+
+test("one notice per release, with an Update button, and the release is announced", () => {
+  const harness = new Harness();
+  harness.poll("running", state());
+
+  const first = harness.poll("running", updating({ announce: "0.7.0" }));
+  assert.deepEqual(
+    first.show.map((message) => [message.title, message.buttons]),
+    [["Allot 0.7.0 is available", ["update"]]],
+  );
+  assert.equal(first.announce, "0.7.0");
+
+  // allotd asks until it hears, which repeats nothing.
+  const again = harness.poll("running", updating({ announce: "0.7.0" }));
+  assert.deepEqual(again.show, []);
+  assert.equal(again.announce, "0.7.0");
+
+  const heard = harness.poll("running", updating({ announce: null }));
+  assert.deepEqual(heard, { show: [], withdraw: [] });
+
+  const newer = harness.poll("running", updating({ announce: "0.8.0", latest: "0.8.0" }));
+  assert.equal(newer.show[0]?.title, "Allot 0.8.0 is available");
+});
+
+test("the notice shows on the first state, since allotd remembers what it announced", () => {
+  const harness = new Harness();
+
+  const first = harness.poll("running", updating({ announce: "0.7.0" }));
+
+  assert.equal(first.show[0]?.title, "Allot 0.7.0 is available");
+  assert.equal(first.announce, "0.7.0");
+});
+
+test("an open popup announces the release without a notification", () => {
+  const harness = new Harness();
+  harness.poll("running", state());
+  harness.popupOpen = true;
+
+  const update = harness.poll("running", updating({ announce: "0.7.0" }));
+  assert.deepEqual(update.show, []);
+  assert.equal(update.announce, "0.7.0");
+
+  harness.popupOpen = false;
+  assert.deepEqual(harness.poll("running", updating({ announce: "0.7.0" })).show, []);
+});
+
+test("the toggle and notifications turned off leave the release for another panel", () => {
+  const off = new Harness();
+  off.toggles = { ...ALL_ON, update_available: false };
+  off.poll("running", state());
+  assert.deepEqual(off.poll("running", updating({ announce: "0.7.0" })), {
+    show: [],
+    withdraw: [],
+  });
+
+  const silenced = new Harness();
+  silenced.notificationsOff = true;
+  silenced.poll("running", state());
+  assert.deepEqual(silenced.poll("running", updating({ announce: "0.7.0" })), {
+    show: [],
+    withdraw: [],
+  });
+
+  silenced.notificationsOff = false;
+  assert.equal(silenced.poll("running", updating({ announce: "0.7.0" })).show.length, 1);
+});
+
+test("the notice goes when the update installs or the service is up to date", () => {
+  const installing = new Harness();
+  installing.poll("running", updating({ announce: "0.7.0" }));
+  assert.deepEqual(
+    installing.poll("running", updating({ state: "installing" })).withdraw,
+    ["update-available"],
+  );
+  assert.deepEqual(installing.poll("running", updating({ state: "installing" })).withdraw, []);
+
+  const current = new Harness();
+  current.poll("running", updating({ announce: "0.7.0" }));
+  assert.deepEqual(
+    current.poll("running", updating({ state: "up_to_date" })).withdraw,
+    ["update-available"],
+  );
+});
+
+test("a service that does not check for updates raises nothing", () => {
+  const harness = new Harness();
+
+  assert.deepEqual(harness.poll("running", state()), { show: [], withdraw: [] });
+});
+
+test("an update replacing the service is not a stop", () => {
+  const harness = new Harness();
+  harness.poll("running", updating({ state: "installing" }));
+
+  assert.deepEqual(harness.poll("stopped").show, []);
+
+  const stopped = new Harness();
+  stopped.poll("running", updating({ state: "available" }));
+  assert.equal(stopped.poll("stopped").show.length, 1);
 });

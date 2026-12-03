@@ -79,6 +79,9 @@ const REQUEST_TIMEOUT_SECS = 3;
 // period of the processes that ignore SIGTERM.
 const STOP_TIMEOUT_SECS = 10;
 
+// An update call answers at once, but allotd may be busy writing the release it found.
+const UPDATE_TIMEOUT_SECS = 10;
+
 /** @type {ShutdownRequest} */
 const PANEL_STOP = { by: "panel" };
 
@@ -187,6 +190,39 @@ export class DaemonClient {
       return "no token in ~/.allot/token";
     }
     return response.status === 202 ? null : `POST /shutdown answered ${response.status}`;
+  }
+
+  /**
+   * `POST /update/check`: allotd looks for a newer release now.
+   *
+   * @returns {Promise<string | null>} `null` when allotd accepted, else why not. Rejects only
+   *   with `CancelledError`.
+   */
+  checkUpdate() {
+    return this.#updateRoute("update/check", 202);
+  }
+
+  /**
+   * `POST /update/start`: allotd starts `allot update` for the release its last check found. The
+   * panel never downloads or runs anything itself.
+   *
+   * @returns {Promise<string | null>} `null` when allotd accepted, else why not. Rejects only
+   *   with `CancelledError`.
+   */
+  startUpdate() {
+    return this.#updateRoute("update/start", 202);
+  }
+
+  /**
+   * `POST /update/announced`: this panel raised the notification for `version`, so no other
+   * panel and no restart raises it again.
+   *
+   * @param {string} version
+   * @returns {Promise<string | null>} `null` when allotd recorded it, else why not. Rejects only
+   *   with `CancelledError`.
+   */
+  updateAnnounced(version) {
+    return this.#updateRoute("update/announced", 200, { version });
   }
 
   /**
@@ -300,6 +336,30 @@ export class DaemonClient {
   }
 
   /**
+   * The update routes refuse in plain text.
+   *
+   * @param {string} path
+   * @param {number} accepted The status of an accepted call.
+   * @param {object} [body] Sent as JSON.
+   * @returns {Promise<string | null>}
+   */
+  async #updateRoute(path, accepted, body) {
+    let response;
+    try {
+      response = await this.#sendWithToken(path, "POST", UPDATE_TIMEOUT_SECS, body);
+    } catch (error) {
+      rethrowCancelled(error);
+      return error instanceof TimeoutError
+        ? "the service did not answer"
+        : "the service is not running";
+    }
+    if (response === null) {
+      return "the service's token file is missing";
+    }
+    return response.status === accepted ? null : updateRefusal(response.status, response.body);
+  }
+
+  /**
    * @template T
    * @param {string} path
    * @param {HttpMethod} method
@@ -410,6 +470,23 @@ function stopRefusal(status, body) {
       return "the service refused the token";
     default:
       return `the service answered ${status}`;
+  }
+}
+
+/**
+ * @param {number} status
+ * @param {string} body
+ * @returns {string}
+ */
+function updateRefusal(status, body) {
+  const text = body.trim();
+  switch (status) {
+    case 404:
+      return "the service is too old to check for updates";
+    case 401:
+      return "the service refused the token";
+    default:
+      return text === "" ? `the service answered ${status}` : text;
   }
 }
 

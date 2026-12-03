@@ -82,7 +82,7 @@ const SHOW_BANNERS = "show-banners";
 export default class AllotPreferences extends ExtensionPreferences {
   /** @param {Adw.PreferencesWindow} window */
   fillPreferencesWindow(window) {
-    new SettingsWindow(window);
+    new SettingsWindow(window, this.metadata["version-name"] ?? null);
   }
 }
 
@@ -112,8 +112,11 @@ class SettingsWindow {
    */
   #disconnects = [];
 
-  /** @param {Adw.PreferencesWindow} window */
-  constructor(window) {
+  /**
+   * @param {Adw.PreferencesWindow} window
+   * @param {string | null} ownVersion This panel's version, which only a release package states.
+   */
+  constructor(window, ownVersion) {
     this.#window = window;
     this.#toaster = new Toaster(window);
     window.set_default_size(DEFAULT_WIDTH, DEFAULT_HEIGHT);
@@ -133,6 +136,7 @@ class SettingsWindow {
       paths: this.#paths,
       reach: { kind: "bus" },
       number: localeNumbers(),
+      ownVersion,
       readStopRecord: () => readTextFile(`${this.#paths.root}/stopped.json`, this.#cancellable),
       host: {
         confirm: (confirmation, onConfirm) => confirm(this.#window, confirmation, onConfirm),
@@ -267,6 +271,7 @@ class SettingsWindow {
       canResetAll: () => model.canResetAll,
       extras: {
         service_status: (page) => this.#serviceStatus(page),
+        update_card: (page) => this.#updateCard(page),
         what_fits: (page) => this.#whatFits(page),
         files: (page) => this.#files(page),
       },
@@ -337,6 +342,42 @@ class SettingsWindow {
       button.label = shown.button;
       button.sensitive = shown.canPress;
       logs.visible = shown.opensLogs;
+    };
+  }
+
+  /**
+   * The update card: the newest release, why a check or an update failed, what `allot update`
+   * had to say about this panel, and Update and Check Now. The panel never downloads or
+   * installs: it only asks allotd to.
+   *
+   * @param {Adw.PreferencesPage} page
+   * @returns {Sync}
+   */
+  #updateCard(page) {
+    const group = new Adw.PreferencesGroup({ title: "Update" });
+    const row = new Adw.ActionRow({ title_lines: 0, subtitle_lines: 0 });
+    const check = textButton("Check Now", () => this.#model.pressCheck());
+    const update = textButton("Update", () => this.#model.pressUpdate());
+    update.add_css_class("suggested-action");
+    row.add_suffix(check);
+    row.add_suffix(update);
+    group.add(row);
+    page.add(group);
+    return () => {
+      const view = this.#model.updateCard;
+      group.visible = view.title !== "";
+      if (!group.visible) {
+        return;
+      }
+      const lines = [view.detail, view.checked, ...view.notes].filter((line) => line !== "");
+      row.title = escaped(view.title);
+      row.subtitle = escaped(lines.join("\n"));
+      update.visible = view.updateText !== "";
+      update.label = view.updateText;
+      update.sensitive = view.canUpdate;
+      check.visible = view.checkText !== "";
+      check.label = view.checkText;
+      check.sensitive = view.canCheck;
     };
   }
 
@@ -485,8 +526,10 @@ class SettingsWindow {
  * @property {() => void} resetAll
  * @property {() => boolean} canResetPage
  * @property {() => boolean} canResetAll
- * @property {Record<"service_status" | "what_fits" | "files", (page: Adw.PreferencesPage) => Sync>}
- *   extras The groups a page adds to the spec's.
+ * @property {Record<
+ *   "service_status" | "update_card" | "what_fits" | "files",
+ *   (page: Adw.PreferencesPage) => Sync
+ * >} extras The groups a page adds to the spec's.
  */
 
 /**

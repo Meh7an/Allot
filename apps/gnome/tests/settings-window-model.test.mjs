@@ -28,6 +28,7 @@ import {
   testCommand,
 } from "../allot@mehran.tech/lib/settings-editors.js";
 import { LOADING_TEXT } from "../allot@mehran.tech/lib/settings-text.js";
+import { UPDATE_HOLD_MS } from "../allot@mehran.tech/lib/update-view.js";
 import {
   ALLOTD_PAGES,
   SettingsWindowModel,
@@ -58,8 +59,22 @@ class FakeDaemon extends FakeSettings {
   /** @type {PollResult} */
   pollAnswer = { status: "stopped", state: null, version: null, detail: null };
   version = /** @type {string | null} */ ("0.6.0");
+  /** @type {string[]} */
+  updateCalls = [];
+  /** @type {string | null} */
+  updateRefusal = null;
 
   poll = async () => this.pollAnswer;
+
+  checkUpdate = async () => {
+    this.updateCalls.push("check");
+    return this.updateRefusal;
+  };
+
+  startUpdate = async () => {
+    this.updateCalls.push("start");
+    return this.updateRefusal;
+  };
 
   /** @param {{ record: boolean }} [options] */
   shutdown = async (options) => {
@@ -73,7 +88,7 @@ class FakeDaemon extends FakeSettings {
 /**
  * A window model on fakes, loaded once from the settings-state fixture.
  *
- * @param {{ load: boolean, reach?: Reach }} [options]
+ * @param {{ load: boolean, reach?: Reach, ownVersion?: string }} [options]
  */
 async function windowModel(options = { load: true, reach: PORT_REACH }) {
   const client = new FakeDaemon();
@@ -107,6 +122,7 @@ async function windowModel(options = { load: true, reach: PORT_REACH }) {
     },
     paths: dataPaths("/home/u"),
     reach: options.reach ?? PORT_REACH,
+    ...(options.ownVersion === undefined ? {} : { ownVersion: options.ownVersion }),
     followPort: (port) => client.ports.push(port),
     number: english,
     readStopRecord: async () => null,
@@ -183,6 +199,7 @@ test("pages list their parts in the design's order, advanced keys last", async (
       "service_status",
       "Connection",
       "Updates (updates)",
+      "update_card",
       "Linux (linux)",
       "files",
       "Advanced: Connection (connection)",
@@ -563,4 +580,146 @@ test("a version that cannot be read is logged, not swallowed", async () => {
   await settleAll();
 
   assert.deepEqual(logged, ["Allot: cannot read the service version: Error: the bus dropped"]);
+});
+
+/**
+ * A poll of a running allotd whose update is in the given state.
+ *
+ * @param {object} [fields]
+ * @returns {PollResult}
+ */
+function updatePoll(fields = {}) {
+  return {
+    status: "running",
+    version: "0.6.1",
+    detail: null,
+    state: {
+      ...fixtureState("idle"),
+      update: {
+        announce: null,
+        checked_at_ms: null,
+        installed: "0.6.1",
+        latest: "0.7.0",
+        notes: [],
+        reason: null,
+        release_url: null,
+        state: "available",
+        ...fields,
+      },
+    },
+  };
+}
+
+test("the update card shows what allotd says, and nothing while allotd is away", async () => {
+  const { model, client } = await windowModel();
+
+  assert.equal(model.updateCard.title, "");
+
+  client.pollAnswer = updatePoll();
+  await model.pollUpdate();
+
+  assert.equal(model.updateCard.title, "Allot 0.7.0 is available");
+  assert.equal(model.updateCard.updateText, "Update");
+  assert.equal(model.updateCard.canUpdate, true);
+  assert.equal(model.updateCard.checkText, "Check Now");
+});
+
+test("Check Now and Update ask allotd", async () => {
+  const { model, client } = await windowModel();
+  client.pollAnswer = updatePoll();
+  await model.pollUpdate();
+
+  model.pressCheck();
+  await settleAll();
+  model.pressUpdate();
+  await settleAll();
+
+  assert.deepEqual(client.updateCalls, ["check", "start"]);
+  assert.equal(model.updateCard.updateText, "Updating…");
+  assert.equal(model.updateCard.canUpdate, false);
+});
+
+test("a refusal says why, and Update can be pressed again", async () => {
+  const { model, client } = await windowModel();
+  client.pollAnswer = updatePoll();
+  await model.pollUpdate();
+  client.updateRefusal = "an update is already running";
+
+  model.pressUpdate();
+  await settleAll();
+
+  assert.equal(model.updateCard.detail, "An update is already running.");
+  assert.equal(model.updateCard.canUpdate, true);
+});
+
+test("notes show until the panel is at the installed version", async () => {
+  const notes = ["Allot's GNOME panel loads at your next login."];
+  const { client, model: bare } = await windowModel();
+  client.pollAnswer = updatePoll({ state: "up_to_date", notes });
+  await bare.pollUpdate();
+  assert.deepEqual(bare.updateCard.notes, []);
+
+  const { model: older, client: olderClient } = await windowModel({
+    load: true,
+    reach: PORT_REACH,
+    ownVersion: "0.6.0",
+  });
+  olderClient.pollAnswer = updatePoll({ state: "up_to_date", notes });
+  await older.pollUpdate();
+  assert.deepEqual(older.updateCard.notes, notes);
+
+  const { model: current, client: currentClient } = await windowModel({
+    load: true,
+    reach: PORT_REACH,
+    ownVersion: "0.6.1",
+  });
+  currentClient.pollAnswer = updatePoll({ state: "up_to_date", notes });
+  await current.pollUpdate();
+  assert.deepEqual(current.updateCard.notes, []);
+});
+
+test("allotd restarting for an update is not a stopped service for two minutes", async () => {
+  const { model, client, advance } = await windowModel();
+  client.pollAnswer = updatePoll({ state: "installing" });
+  await model.pollUpdate();
+  assert.equal(model.updateCard.title, "Updating to 0.7.0…");
+
+  client.reads.push(failure("unreachable"));
+  await model.refresh();
+  await settleAll();
+  client.pollAnswer = { status: "stopped", state: null, version: null, detail: null };
+  advance(5000);
+  await model.pollUpdate();
+
+  assert.equal(model.serviceRow?.text, "Updating… the service restarts for a few seconds.");
+  assert.equal(model.serviceRow?.canPress, false);
+  assert.deepEqual(model.pageState("service").banners, []);
+  assert.equal(model.updateCard.title, "Updating to 0.7.0…");
+
+  advance(UPDATE_HOLD_MS);
+  await model.pollUpdate();
+
+  assert.notEqual(model.serviceRow?.text, "Updating… the service restarts for a few seconds.");
+  assert.ok(model.pageState("service").banners.length > 0);
+  assert.equal(model.updateCard.title, "");
+});
+
+test("a visible window asks about updates every 5 s, and every second during one", async () => {
+  const { model, client, timers } = await windowModel();
+  const before = timers.pending.size;
+  client.pollAnswer = updatePoll();
+
+  model.setVisible(true);
+  await settleAll();
+  assert.ok(timers.delays.includes(5000));
+  assert.equal(model.updateCard.title, "Allot 0.7.0 is available");
+
+  client.pollAnswer = updatePoll({ state: "installing" });
+  timers.fireAll();
+  await settleAll();
+  assert.ok(timers.delays.includes(1000));
+  assert.equal(model.updateCard.title, "Updating to 0.7.0…");
+
+  model.setVisible(false);
+  assert.equal(timers.pending.size, before);
 });

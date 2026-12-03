@@ -1,5 +1,6 @@
 import { CancelledError } from "./results.js";
-import { PollSchedule } from "./schedule.js";
+import { FIRST_RETRY_MS, PollSchedule } from "./schedule.js";
+import { UPDATE_HOLD_MS, isUpdating } from "./update-view.js";
 
 /** @import { PollResult } from "./results.js" */
 /** @import { UiState } from "../contract.g.mjs" */
@@ -34,9 +35,21 @@ import { PollSchedule } from "./schedule.js";
 export const START_TIMEOUT_MS = 10_000;
 
 /**
+ * A running allotd counts as stopped only after this many polls in a row found nothing, since a
+ * busy machine answers late; the polls before that report nothing.
+ */
+export const MISSES_UNTIL_STOPPED = 3;
+
+/** How long after Stop Service the first poll that finds nothing already counts. */
+export const CHOSEN_STOP_WINDOW_MS = 15_000;
+
+/**
  * Polls the daemon on the `PollSchedule` and keeps the last state it served, which the
  * service-down view shows dimmed. Start Service launches allotd and reports it as starting until
- * it answers or `START_TIMEOUT_MS` passes.
+ * it answers or `START_TIMEOUT_MS` passes. A running allotd counts as stopped only after
+ * `MISSES_UNTIL_STOPPED` polls in a row found nothing. While the last state said an update is
+ * installing, allotd restarts and is not stopped: nothing it does or does not answer for
+ * `UPDATE_HOLD_MS` is shown.
  */
 export class DaemonPoller {
   /**
@@ -83,6 +96,11 @@ export class DaemonPoller {
   #looping = false;
   #stopped = false;
   #wakePending = false;
+  #misses = 0;
+  /** @type {number | null} */
+  #missedSince = null;
+  /** @type {number | null} */
+  #stopChosenUntil = null;
   /** @type {string | null} */
   #reported = null;
   /** @type {unknown} */
@@ -144,6 +162,9 @@ export class DaemonPoller {
    */
   async stopService() {
     const problem = await this.#client.shutdown();
+    if (problem === null) {
+      this.#stopChosenUntil = this.#now() + CHOSEN_STOP_WINDOW_MS;
+    }
     this.pollNow();
     return problem;
   }
@@ -213,6 +234,9 @@ export class DaemonPoller {
       throw new CancelledError();
     }
     const result = this.#whileStarting(polled);
+    if (this.#isPassingMiss(result)) {
+      return FIRST_RETRY_MS;
+    }
     const delay = this.#schedule.next(this.#popupOpen, result.status);
     if (result.state !== null) {
       this.lastKnown = result.state;
@@ -220,6 +244,35 @@ export class DaemonPoller {
     this.latest = result;
     this.#publish(result);
     return delay;
+  }
+
+  /**
+   * Whether a poll that did not find a running allotd is a miss to wait out rather than show.
+   *
+   * @param {PollResult} result
+   * @returns {boolean}
+   */
+  #isPassingMiss(result) {
+    const wasRunning = this.latest?.status === "running";
+    const updating = isUpdating(this.lastKnown);
+    // An update stops allotd, which for a moment is off the bus or without its first sample too.
+    const isMiss =
+      result.status === "stopped" ||
+      (updating && (result.status === "off_bus" || result.status === "starting"));
+    if (!wasRunning || !isMiss) {
+      this.#misses = 0;
+      this.#missedSince = null;
+      return false;
+    }
+    const now = this.#now();
+    if (!updating && this.#stopChosenUntil !== null && now < this.#stopChosenUntil) {
+      this.#stopChosenUntil = null;
+      return false;
+    }
+    this.#misses += 1;
+    const since = this.#missedSince ?? now;
+    this.#missedSince = since;
+    return updating ? now - since < UPDATE_HOLD_MS : this.#misses < MISSES_UNTIL_STOPPED;
   }
 
   /** @param {PollResult} result */

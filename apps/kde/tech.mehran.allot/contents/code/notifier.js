@@ -10,6 +10,7 @@ export const BUTTON_LABELS = {
     "start-service": "Start Service",
     "open-logs": "Open Logs",
     show: "Show",
+    update: "Update",
 };
 /**
  * One notification Plasma holds for the widget.

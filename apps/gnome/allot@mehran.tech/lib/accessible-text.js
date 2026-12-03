@@ -1,5 +1,6 @@
 /** @import { DriveRow, MeterRow } from "./resources-view.js" */
 /** @import { JobRow, PanelSnapshot } from "./snapshot.js" */
+/** @import { UpdateView } from "./update-view.js" */
 
 // The Resources card's width for its label, bar and value columns, in CSS pixels: the popup's 360
 // less the card's margins, border, padding and the two gaps between the columns.
@@ -90,18 +91,34 @@ export function meterColumns(textScale) {
 
 /**
  * Decides what a screen reader announces as snapshots go by while the popup is open: the summary
- * when it changes, and each card's stop outcome once.
+ * when it changes, each card's stop outcome once, and the update banner when it changes.
  */
 export class Announcer {
   /** @type {string | null} */
   #summary = null;
+  /** @type {string | null} */
+  #update = null;
   /** @type {Map<number, string>} */
   #spoken = new Map();
 
   /** The popup opened: what it shows now is read by focus, not announced. */
   reset() {
     this.#summary = null;
+    this.#update = null;
     this.#spoken.clear();
+  }
+
+  /**
+   * @param {UpdateView} view
+   * @returns {string[]} The banner's line when it appears or changes while the popup is open.
+   */
+  observeUpdate(view) {
+    const parts = view.banner ? [view.title, view.detail] : [];
+    const line = parts.filter((part) => part !== "").join(" ");
+    const isFirst = this.#update === null;
+    const changed = !isFirst && line !== "" && line !== this.#update;
+    this.#update = line;
+    return changed ? [line] : [];
   }
 
   /**

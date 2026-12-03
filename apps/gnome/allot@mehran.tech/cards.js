@@ -11,6 +11,7 @@ import { DO_NOT_DISTURB_TEXT, WELCOME_BODY, WELCOME_TITLE } from "./lib/snapshot
 
 /** @import { JobCard } from "./lib/job-card.js" */
 /** @import { ServiceBanner } from "./lib/service-banner.js" */
+/** @import { UpdateView } from "./lib/update-view.js" */
 /** @import { JobGroup, JobRow, RecentLine, WelcomeCard } from "./lib/snapshot.js" */
 
 const GROUP_ICONS = {
@@ -644,6 +645,104 @@ export class ServiceBannerView {
     }
     reveal(this.actor, banner !== null, animate);
   }
+}
+
+/**
+ * The update banner under the header: a release is out, installing or not installed, with Update
+ * and Check Now, and what `allot update` left to say about this panel. It is quiet where the
+ * service banner is red, except for an update that did not finish.
+ */
+export class UpdateBannerView {
+  actor;
+  #banner;
+  #title;
+  #detail;
+  #update;
+  #check;
+  #notes;
+
+  /**
+   * @param {object} presses
+   * @param {() => void} presses.update Update was pressed.
+   * @param {() => void} presses.check Check Now was pressed.
+   */
+  constructor(presses) {
+    this.#title = wrapped("allot-banner-text", "");
+    this.#detail = wrapped("allot-banner-problem", "");
+    const lines = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL });
+    lines.add_child(this.#title);
+    lines.add_child(this.#detail);
+    this.#update = bannerButton(presses.update);
+    this.#check = bannerButton(presses.check);
+    const buttons = new St.BoxLayout({ style_class: "allot-update-buttons" });
+    buttons.add_child(this.#update);
+    buttons.add_child(this.#check);
+    this.#banner = new St.BoxLayout({
+      style_class: "allot-banner allot-update-banner",
+      orientation: Clutter.Orientation.VERTICAL,
+    });
+    this.#banner.add_child(lines);
+    this.#banner.add_child(buttons);
+    this.#notes = wrapped("allot-banner-caption", "");
+    this.actor = new St.BoxLayout({
+      style_class: "allot-banner-view",
+      orientation: Clutter.Orientation.VERTICAL,
+      clip_to_allocation: true,
+      visible: false,
+    });
+    this.actor.add_child(this.#banner);
+    this.actor.add_child(this.#notes);
+  }
+
+  /**
+   * @param {UpdateView} view
+   * @param {boolean} animate
+   */
+  update(view, animate) {
+    const show = view.banner || view.notes.length > 0;
+    if (show) {
+      this.#banner.visible = view.banner;
+      this.#title.text = view.title;
+      this.#detail.text = view.detail;
+      this.#detail.visible = view.detail !== "";
+      showButton(this.#update, view.updateText, view.canUpdate);
+      showButton(this.#check, view.checkText, view.canCheck);
+      setClass(this.#banner, "allot-update-banner", !view.failed);
+      this.#notes.text = view.notes.join("\n");
+      this.#notes.visible = view.notes.length > 0;
+    }
+    reveal(this.actor, show, animate);
+  }
+}
+
+/**
+ * @param {() => void} onPress
+ * @returns {St.Button}
+ */
+function bannerButton(onPress) {
+  const button = new St.Button({
+    style_class: "button allot-banner-button",
+    can_focus: true,
+    y_align: Clutter.ActorAlign.CENTER,
+  });
+  button.connect("clicked", () => onPress());
+  return button;
+}
+
+/**
+ * A banner button with its title, or hidden without one; it is muted and out of the focus order
+ * while it cannot be pressed.
+ *
+ * @param {St.Button} button
+ * @param {string} text
+ * @param {boolean} canPress
+ */
+function showButton(button, text, canPress) {
+  button.visible = text !== "";
+  button.label = text;
+  button.reactive = canPress;
+  button.can_focus = canPress;
+  setClass(button, "allot-banner-button-muted", !canPress);
 }
 
 /**

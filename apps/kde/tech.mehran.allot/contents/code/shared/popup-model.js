@@ -6,6 +6,7 @@ import { serviceBanner } from "./service-banner.js";
 import { defaultSettings } from "./settings.js";
 import { panelSnapshot } from "./snapshot.js";
 import { StateClock } from "./state-clock.js";
+import { HIDDEN_UPDATE, NO_PRESS, updateView } from "./update-view.js";
 /** @import { PollResult, ServiceStatus } from "./results.js" */
 /** @import { IndicatorStatus } from "./indicator-status.js" */
 /** @import { StopKind } from "./job-stops.js" */
@@ -14,6 +15,7 @@ import { StateClock } from "./state-clock.js";
 /** @import { TraySettings } from "./settings.js" */
 /** @import { PanelSnapshot } from "./snapshot.js" */
 /** @import { StopResult } from "./stop-result.js" */
+/** @import { UpdatePress, UpdateView } from "./update-view.js" */
 /** @import { UiState } from "../contract.g.mjs" */
 /**
  * How the popup behaves. GNOME keeps the shell's own UI above app windows, so Stay open and
@@ -30,7 +32,7 @@ import { StateClock } from "./state-clock.js";
  *
  * @typedef {object} ModelChange
  * @property {boolean} snapshot
- *   Anything the popup shows: the snapshot, the Resources card or the service banner.
+ *   Anything the popup shows: the snapshot, the Resources card or a banner.
  * @property {boolean} indicator
  */
 /**
@@ -59,6 +61,26 @@ export class PopupModel {
          * @type {ServiceBanner | null}
          */
         this.banner = null;
+        /**
+         * The update banner of the popup, hidden unless a release is out, installing or not installed,
+         * or `allot update` left a note for this panel.
+         *
+         * @type {UpdateView}
+         */
+        this.update = HIDDEN_UPDATE;
+        /**
+         * What a press of Update or Check Now is doing; set by whoever owns the `UpdateActions`.
+         *
+         * @type {UpdatePress}
+         */
+        this.updatePress = NO_PRESS;
+        /**
+         * This panel's own version, or `null` for a copy that does not know it. Its notes from
+         * `allot update` show only while it differs from the installed one.
+         *
+         * @type {string | null}
+         */
+        this.ownVersion = null;
         /** @type {TraySettings} */
         this.settings = defaultSettings();
         /** @type {PopupMode} */
@@ -150,6 +172,7 @@ export class PopupModel {
      * @returns {ModelChange}
      */
     refresh() {
+        var _a, _b;
         this._stops.expire();
         const shown = this._shown;
         const live = this._status === "running" && shown !== null;
@@ -157,6 +180,8 @@ export class PopupModel {
         this.snapshot = next;
         this.resources = resourcesView(this._status, shown, this.settings.meters, this.settings.resources_expanded);
         this.banner = serviceBanner(this._status, this._lastKnown, this._startProblem, this.timeOfDay);
+        // Without a live state there is no update to show, and so no moment to compare it with.
+        this.update = updateView(this._status, (_a = shown === null || shown === void 0 ? void 0 : shown.update) !== null && _a !== void 0 ? _a : null, this.updatePress, this.ownVersion, { nowMs: (_b = this._clock.nowMs) !== null && _b !== void 0 ? _b : 0, timeOfDay: this.timeOfDay });
         // Updating St actors for an unchanged state would churn for nothing.
         const snapshotKey = this._shownKey();
         if (snapshotKey === this._snapshotKey) {
@@ -217,6 +242,16 @@ export class PopupModel {
         return this.updateSettings((settings) => {
             settings.resources_expanded = !settings.resources_expanded;
         });
+    }
+    /**
+     * Shows what a press of Update or Check Now is doing.
+     *
+     * @param {UpdatePress} press
+     * @returns {ModelChange}
+     */
+    setUpdatePress(press) {
+        this.updatePress = press;
+        return this.refresh();
     }
     /**
      * The first-run card's Done.
@@ -367,7 +402,7 @@ export class PopupModel {
      * @returns {string}
      */
     _shownKey() {
-        return JSON.stringify([this.snapshot, this.resources, this.banner]);
+        return JSON.stringify([this.snapshot, this.resources, this.banner, this.update]);
     }
     /**
      * @param {number} lease

@@ -75,5 +75,7 @@
     "../gnome/allot@mehran.tech/lib/snapshot.js",
     "../gnome/allot@mehran.tech/lib/state-clock.js",
     "../gnome/allot@mehran.tech/lib/stop-result.js",
+    "../gnome/allot@mehran.tech/lib/update-actions.js",
+    "../gnome/allot@mehran.tech/lib/update-view.js",
   ],
 }

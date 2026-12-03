@@ -69,6 +69,12 @@ export function notificationToggles() {
       "killed_outside_flyout",
       "When a job is stopped by something other than this popup.",
     ),
+    toggle(
+      "Update available",
+      "notifications",
+      "update_available",
+      "When a newer version of Allot is released.",
+    ),
   ];
 }
 

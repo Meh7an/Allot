@@ -9,7 +9,8 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 import { CancelledError } from "./results.js";
-import { PollSchedule } from "./schedule.js";
+import { FIRST_RETRY_MS, PollSchedule } from "./schedule.js";
+import { UPDATE_HOLD_MS, isUpdating } from "./update-view.js";
 /** @import { PollResult } from "./results.js" */
 /** @import { UiState } from "../contract.g.mjs" */
 /**
@@ -38,9 +39,19 @@ import { PollSchedule } from "./schedule.js";
 /** How long Start Service reports `starting` before giving up. */
 export const START_TIMEOUT_MS = 10000;
 /**
+ * A running allotd counts as stopped only after this many polls in a row found nothing, since a
+ * busy machine answers late; the polls before that report nothing.
+ */
+export const MISSES_UNTIL_STOPPED = 3;
+/** How long after Stop Service the first poll that finds nothing already counts. */
+export const CHOSEN_STOP_WINDOW_MS = 15000;
+/**
  * Polls the daemon on the `PollSchedule` and keeps the last state it served, which the
  * service-down view shows dimmed. Start Service launches allotd and reports it as starting until
- * it answers or `START_TIMEOUT_MS` passes.
+ * it answers or `START_TIMEOUT_MS` passes. A running allotd counts as stopped only after
+ * `MISSES_UNTIL_STOPPED` polls in a row found nothing. While the last state said an update is
+ * installing, allotd restarts and is not stopped: nothing it does or does not answer for
+ * `UPDATE_HOLD_MS` is shown.
  */
 export class DaemonPoller {
     /**
@@ -88,6 +99,11 @@ export class DaemonPoller {
         this._looping = false;
         this._stopped = false;
         this._wakePending = false;
+        this._misses = 0;
+        /** @type {number | null} */
+        this._missedSince = null;
+        /** @type {number | null} */
+        this._stopChosenUntil = null;
         /** @type {string | null} */
         this._reported = null;
         /** @type {unknown} */
@@ -145,6 +161,9 @@ export class DaemonPoller {
     stopService() {
         return __awaiter(this, void 0, void 0, function* () {
             const problem = yield this._client.shutdown();
+            if (problem === null) {
+                this._stopChosenUntil = this._now() + CHOSEN_STOP_WINDOW_MS;
+            }
             this.pollNow();
             return problem;
         });
@@ -215,6 +234,9 @@ export class DaemonPoller {
                 throw new CancelledError();
             }
             const result = this._whileStarting(polled);
+            if (this._isPassingMiss(result)) {
+                return FIRST_RETRY_MS;
+            }
             const delay = this._schedule.next(this._popupOpen, result.status);
             if (result.state !== null) {
                 this.lastKnown = result.state;
@@ -223,6 +245,35 @@ export class DaemonPoller {
             this._publish(result);
             return delay;
         });
+    }
+    /**
+     * Whether a poll that did not find a running allotd is a miss to wait out rather than show.
+     *
+     * @param {PollResult} result
+     * @returns {boolean}
+     */
+    _isPassingMiss(result) {
+        var _a;
+        var _b;
+        const wasRunning = ((_a = this.latest) === null || _a === void 0 ? void 0 : _a.status) === "running";
+        const updating = isUpdating(this.lastKnown);
+        // An update stops allotd, which for a moment is off the bus or without its first sample too.
+        const isMiss = result.status === "stopped" ||
+            (updating && (result.status === "off_bus" || result.status === "starting"));
+        if (!wasRunning || !isMiss) {
+            this._misses = 0;
+            this._missedSince = null;
+            return false;
+        }
+        const now = this._now();
+        if (!updating && this._stopChosenUntil !== null && now < this._stopChosenUntil) {
+            this._stopChosenUntil = null;
+            return false;
+        }
+        this._misses += 1;
+        const since = (_b = this._missedSince) !== null && _b !== void 0 ? _b : now;
+        this._missedSince = since;
+        return updating ? now - since < UPDATE_HOLD_MS : this._misses < MISSES_UNTIL_STOPPED;
     }
     /** @param {PollResult} result */
     _publish(result) {

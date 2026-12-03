@@ -5,6 +5,7 @@ import {
   meterToggles,
   notificationToggles,
 } from "../../gnome/allot@mehran.tech/lib/panel-toggles.js";
+import { MISSES_UNTIL_STOPPED } from "../../gnome/allot@mehran.tech/lib/poller.js";
 import { FakeTimers, fixtureText, settle } from "../../gnome/tests/support.mjs";
 import { fileUrl } from "../src/io.js";
 import { fakeHost } from "./support.mjs";
@@ -15,7 +16,11 @@ const SETTINGS_FILE = `${HOME}/tray.json`;
 const CONFIG_HOME = "/home/user one/.config";
 const DAEMON_EXE = `${HOME}/bin/allotd`;
 const UNIT_FILE = `${CONFIG_HOME}/systemd/user/allotd.service`;
-const FIRST_RUN_SEEN = JSON.stringify({ first_run_shown: true });
+// The fixtures offer a release, which update.test.mjs covers; here its notice would only add noise.
+const FIRST_RUN_SEEN = JSON.stringify({
+  first_run_shown: true,
+  notifications: { update_available: false },
+});
 const SHUTDOWN_URL = "http://127.0.0.1:47823/shutdown";
 
 /**
@@ -81,11 +86,12 @@ function notificationToggle(key) {
   return toggle;
 }
 
-/** The daemon goes away and stays away for the two polls a stop takes. */
+/** The daemon goes away and stays away for the polls a stop takes. */
 async function stopFromOutside(/** @type {Awaited<ReturnType<typeof service>>} */ subject) {
   subject.daemon.up = false;
-  await subject.poll();
-  await subject.poll();
+  for (let miss = 0; miss < MISSES_UNTIL_STOPPED; miss += 1) {
+    await subject.poll();
+  }
 }
 
 test("starting copies the notifyrc to where Plasma looks for it", async () => {
@@ -104,7 +110,7 @@ test("starting copies the notifyrc to where Plasma looks for it", async () => {
 test("a notifyrc that cannot be copied is logged, and polling goes on", async () => {
   const subject = fakeHost({
     timers: new FakeTimers(),
-    files: { [TOKEN_FILE]: "t" },
+    files: { [TOKEN_FILE]: "t", [SETTINGS_FILE]: FIRST_RUN_SEEN },
     daemon: () => ({ status: 200, body: fixtureText("ui-state-busy.json") }),
     copyFails: true,
   });
@@ -181,8 +187,7 @@ test("a settings file that cannot be written is logged", async () => {
 
 test("while the service is down the banner offers Start Service and no card shows", async () => {
   const subject = await service();
-  subject.daemon.up = false;
-  await subject.poll();
+  await stopFromOutside(subject);
 
   assert.equal(subject.widget.model.banner?.button, "start");
   assert.ok(subject.widget.model.banner?.caption.startsWith("Last known · t"));
@@ -200,8 +205,7 @@ test("Start Service runs systemctl start and shows Starting", async () => {
       },
     },
   });
-  subject.daemon.up = false;
-  await subject.poll();
+  await stopFromOutside(subject);
 
   const starting = subject.widget.startService();
   assert.equal(subject.widget.model.banner?.button, "starting");
@@ -222,8 +226,7 @@ test("without a unit Start Service ends at once, naming allot install, and runs 
       },
     },
   });
-  subject.daemon.up = false;
-  await subject.poll();
+  await stopFromOutside(subject);
 
   await subject.widget.startService();
   await settle();
@@ -285,11 +288,13 @@ test("Stop Service with no jobs stops without asking", async () => {
   assert.deepEqual(subject.posts, [SHUTDOWN_URL]);
 });
 
-test("a stop from outside notifies after two polls and its buttons work", async () => {
+test("a stop from outside notifies after three polls and its buttons work", async () => {
   const subject = await service();
   subject.daemon.up = false;
   await subject.poll();
-  assert.deepEqual(subject.notifications, [], "one stopped poll may be a restart");
+  await subject.poll();
+  assert.deepEqual(subject.notifications, [], "two missed polls may be a restart");
+  assert.equal(subject.widget.model.status, "running");
   await subject.poll();
 
   const [sent] = subject.notifications;

@@ -7,12 +7,13 @@ import {
   encodeSettings,
 } from "../allot@mehran.tech/lib/settings.js";
 
-test("the defaults match the handoff: every meter on, three notifications on", () => {
+test("the defaults match the handoff: every meter on, four notifications on", () => {
   const settings = defaultSettings();
 
   assert.ok(Object.values(settings.meters).every((on) => on));
-  assert.equal(Object.values(settings.notifications).filter((on) => on).length, 3);
+  assert.equal(Object.values(settings.notifications).filter((on) => on).length, 4);
   assert.equal(settings.notifications.service_stopped, true);
+  assert.equal(settings.notifications.update_available, true);
   assert.equal(settings.notifications.killed_outside_flyout, false);
   assert.equal(settings.resources_expanded, false);
   assert.equal(settings.first_run_done, false);
@@ -41,6 +42,7 @@ test("the other apps' file reads key by key, and what it lacks keeps its default
   assert.equal(settings.notifications.job_finished, true);
   assert.equal(settings.notifications.killed_outside_flyout, true);
   assert.equal(settings.notifications.running_long, true);
+  assert.equal(settings.notifications.update_available, true);
   assert.equal(settings.resources_expanded, true);
   assert.equal(settings.first_run_shown, true);
   assert.equal(settings.first_run_done, false);
@@ -65,5 +67,6 @@ test("saving and reading gives the same settings, in the shared format", () => {
   assert.deepEqual(decodeSettings(text), settings);
   assert.ok(text.endsWith("\n"));
   assert.ok(text.includes('"killed_outside_flyout": false'));
+  assert.ok(text.includes('"update_available": true'));
   assert.ok(text.includes('"resources_expanded": false'));
 });

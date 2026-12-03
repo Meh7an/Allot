@@ -248,3 +248,74 @@ test("a Removed card no longer makes the panel icon queued", async () => {
 
   assert.equal(model.indicator.icon, "idle");
 });
+
+/**
+ * @param {Partial<import("../allot@mehran.tech/contract.g.mjs").UpdateStatus>} fields
+ * @returns {PollResult}
+ */
+function updatePoll(fields) {
+  const state = {
+    ...fixtureState("idle"),
+    update: {
+      announce: null,
+      checked_at_ms: null,
+      installed: "0.6.1",
+      latest: "0.7.0",
+      notes: [],
+      reason: null,
+      release_url: null,
+      state: /** @type {const} */ ("available"),
+      ...fields,
+    },
+  };
+  return poll("running", state);
+}
+
+test("the update banner follows what allotd says, and is hidden while allotd is away", () => {
+  const model = new PopupModel(new TestClock().now);
+  assert.equal(model.update.banner, false);
+
+  const available = updatePoll({});
+  assert.deepEqual(model.apply(available, available.state), { snapshot: true, indicator: true });
+  assert.equal(model.update.title, "Allot 0.7.0 is available");
+  assert.equal(model.update.banner, true);
+
+  model.apply(poll("stopped"), available.state);
+  assert.equal(model.update.banner, false);
+  assert.equal(model.update.title, "");
+});
+
+test("an update change shows, and a press shows until allotd moves on", () => {
+  const model = new PopupModel(new TestClock().now);
+  const available = updatePoll({});
+  model.apply(available, available.state);
+
+  const change = model.setUpdatePress({ pending: "starting", problem: null });
+  assert.equal(change.snapshot, true);
+  assert.equal(model.update.updateText, "Updating…");
+  assert.equal(model.update.canUpdate, false);
+
+  const installing = updatePoll({ state: "installing" });
+  assert.equal(model.apply(installing, installing.state).snapshot, true);
+  assert.equal(model.update.title, "Updating to 0.7.0…");
+});
+
+test("the notes show only for a panel older than the installed service", () => {
+  const notes = ["Allot's panel loads its new version at your next login."];
+  const result = updatePoll({ state: "up_to_date", notes });
+
+  const unknown = new PopupModel(new TestClock().now);
+  unknown.apply(result, result.state);
+  assert.deepEqual(unknown.update.notes, []);
+
+  const older = new PopupModel(new TestClock().now);
+  older.ownVersion = "0.6.0";
+  older.apply(result, result.state);
+  assert.deepEqual(older.update.notes, notes);
+  assert.equal(older.update.banner, false);
+
+  const current = new PopupModel(new TestClock().now);
+  current.ownVersion = "0.6.1";
+  current.apply(result, result.state);
+  assert.deepEqual(current.update.notes, []);
+});

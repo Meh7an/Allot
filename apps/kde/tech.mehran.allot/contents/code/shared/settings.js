@@ -12,8 +12,8 @@
  *   Read and write rates on the drive rows; disabled in the menu while Drives is off.
  */
 /**
- * The Panel page's Notifications switches. The last key keeps its Windows name, since every
- * app reads the same file.
+ * The Panel page's Notifications switches. `killed_outside_flyout` keeps its Windows name, since
+ * every app reads the same file.
  *
  * @typedef {object} NotificationToggles
  * @property {boolean} service_stopped
@@ -21,6 +21,7 @@
  * @property {boolean} benchmark_finished
  * @property {boolean} job_finished
  * @property {boolean} killed_outside_flyout
+ * @property {boolean} update_available
  */
 /**
  * What the popup remembers in `tray.json`, in the other apps' format.
@@ -45,6 +46,7 @@ export function defaultSettings() {
             benchmark_finished: true,
             job_finished: false,
             killed_outside_flyout: false,
+            update_available: true,
         },
         resources_expanded: false,
         first_run_done: false,

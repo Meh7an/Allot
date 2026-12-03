@@ -7,15 +7,18 @@ import org.kde.plasma.extras as PlasmaExtras
 
 import "../code/widget.mjs" as Allot
 
-// The popup: a header with the summary, Keep Open and More options; then the service banner and
-// the Stop question; the jobs grouped as Benchmark, Running and Waiting, the idle sessions, the
-// first-run card, then Recently finished or the empty line; then the docked Resources card.
+// The popup: a header with the summary, Keep Open and More options; then the Stop question, the
+// update banner and the service banner; the jobs grouped as Benchmark, Running and Waiting, the
+// idle sessions, the first-run card, then Recently finished or the empty line; then the docked
+// Resources card.
 PlasmaExtras.Representation {
     id: full
 
     property var snapshot: null
     property var resources: null
     property var banner: null
+    property var update: ({ title: "", detail: "", checked: "", updateText: "", canUpdate: false,
+        checkText: "", canCheck: false, banner: false, failed: false, notes: [] })
     property string stopQuestion: ""
     property var serviceItem: ({ title: "", action: "none" })
     property bool keepOpen: false
@@ -37,8 +40,8 @@ PlasmaExtras.Representation {
     readonly property real maximumHeight: Math.min(Kirigami.Units.gridUnit * 36,
         Screen.desktopAvailableHeight * 0.7)
     readonly property real bottomGap: Kirigami.Units.smallSpacing * 2
-    readonly property real blocksHeight: stopCard.implicitHeight + serviceBanner.implicitHeight
-        + resourcesCard.implicitHeight
+    readonly property real blocksHeight: stopCard.implicitHeight + updateBanner.implicitHeight
+        + serviceBanner.implicitHeight + resourcesCard.implicitHeight
     readonly property real wantedHeight: Math.min(full.header.implicitHeight + full.blocksHeight
         + list.implicitHeight + full.bottomGap, full.maximumHeight)
     // From the height the popup got, not the one asked for, which it reaches a frame later.
@@ -204,6 +207,15 @@ PlasmaExtras.Representation {
 
             width: parent.width
             question: full.stopQuestion
+            widget: full.widget
+        }
+
+        UpdateBanner {
+            id: updateBanner
+
+            width: parent.width
+            update: full.update
+            animate: full.animate
             widget: full.widget
         }
 

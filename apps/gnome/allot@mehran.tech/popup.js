@@ -17,6 +17,7 @@ import {
   JobCardView,
   RecentView,
   ServiceBannerView,
+  UpdateBannerView,
   WelcomeView,
   collapse,
   dimmedOpacity,
@@ -89,6 +90,7 @@ export class AllotPopup {
   #stayOpenIcon;
   #moreButton;
   #banner;
+  #update;
   #scroll;
   #list;
   #resources;
@@ -117,6 +119,8 @@ export class AllotPopup {
    * @param {(open: boolean) => void} options.onOpenChanged
    * @param {() => void} options.onChanged A press or Esc changed the model's stops.
    * @param {() => void} options.onStartService The banner's Start Service was pressed.
+   * @param {() => void} options.onUpdate The update banner's Update was pressed.
+   * @param {() => void} options.onCheckUpdate The update banner's Check Now was pressed.
    * @param {() => void} options.onSettings More options > Settings was pressed.
    * @param {() => void} options.onService More options > Stop or Start Service was pressed.
    */
@@ -191,6 +195,10 @@ export class AllotPopup {
     }
 
     this.#banner = new ServiceBannerView(options.onStartService);
+    this.#update = new UpdateBannerView({
+      update: options.onUpdate,
+      check: options.onCheckUpdate,
+    });
     this.#resources = new ResourcesCard({
       onToggle: () => {
         this.#model.toggleResources();
@@ -211,6 +219,7 @@ export class AllotPopup {
       child: this.#list,
     });
     this.#actor.add_child(this.#header);
+    this.#actor.add_child(this.#update.actor);
     this.#actor.add_child(this.#banner.actor);
     this.#actor.add_child(this.#scroll);
     this.#actor.add_child(this.#resources.actor);
@@ -331,6 +340,7 @@ export class AllotPopup {
     const { header, groups, idle, recent, showNothing, isLastKnown, welcome } =
       this.#model.snapshot;
     this.#banner.update(this.#model.banner, animate);
+    this.#update.update(this.#model.update, animate);
     this.#resources.update(this.#model.resources, animate);
     this.#more.sync();
     this.#summary.text = header.summary;
@@ -384,7 +394,11 @@ export class AllotPopup {
       this.#placeAnchored();
     }
     this.#moveFocusOffDeadControl();
-    for (const text of this.#announcer.observe(this.#model.snapshot)) {
+    const spoken = [
+      ...this.#announcer.observe(this.#model.snapshot),
+      ...this.#announcer.observeUpdate(this.#model.update),
+    ];
+    for (const text of spoken) {
       this.#actor.get_accessible()?.emit("notification", text, Atk.Live.POLITE);
     }
   }
@@ -569,7 +583,7 @@ export class AllotPopup {
     const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
     const [, width] = this.#actor.get_preferred_width(-1);
     let taken = this.#header.get_preferred_height(-1)[1];
-    for (const block of [this.#banner.actor, this.#resources.actor]) {
+    for (const block of [this.#update.actor, this.#banner.actor, this.#resources.actor]) {
       if (block.visible) {
         taken += block.get_preferred_height(width)[1] + BLOCK_GAP * scale;
       }

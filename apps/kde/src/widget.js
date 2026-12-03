@@ -18,6 +18,7 @@ import {
   WELCOME_BODY,
   WELCOME_TITLE,
 } from "../../gnome/allot@mehran.tech/lib/snapshot.js";
+import { UpdateActions } from "../../gnome/allot@mehran.tech/lib/update-actions.js";
 import { AppIcons } from "./app-icons.js";
 import { DEFAULT_PORT, portFromToml, tokenPath } from "./daemon-config.js";
 import { DaemonClient } from "./http-client.js";
@@ -120,6 +121,15 @@ const TICK_MS = 1000;
  * @property {(line: string) => void} log
  * @property {(ms: number) => string} [timeOfDay] A daemon time as the user's short time of day.
  * @property {() => number} [now] The clock that ticks times and stops; the tests pass their own.
+ * @property {string} [ownVersion] The widget's own version from its metadata, empty for a copy
+ *   that is not a release package.
+ */
+
+/**
+ * @typedef {object} Service
+ * @property {DaemonClient} client
+ * @property {SystemdServiceLauncher} launcher
+ * @property {UpdateActions} updates
  */
 
 /**
@@ -160,10 +170,11 @@ export class AllotWidget {
   #announcer = new Announcer();
   /** @type {DaemonPoller | null} */
   #poller = null;
-  /** @type {{ client: DaemonClient, launcher: SystemdServiceLauncher } | null} */
+  /** @type {Service | null} */
   #service = null;
   /** @type {Array<() => void>} */
   #waitingForService = [];
+  #announcing = false;
   /** @type {SettingsWindowModel | null} */
   #settingsWindow = null;
   /** @type {ServiceStatus | null} */
@@ -186,6 +197,10 @@ export class AllotWidget {
     if (host.timeOfDay !== undefined) {
       this.model.timeOfDay = host.timeOfDay;
     }
+    // A copy that is not a release package has no version, and then shows no notes.
+    this.model.ownVersion = host.ownVersion === undefined || host.ownVersion === ""
+      ? null
+      : host.ownVersion;
     this.paths = dataPaths(localPath(host.homeUrl));
     this.#configFolder = localPath(host.configUrl);
     this.#dataFolder = localPath(host.dataUrl);
@@ -249,7 +264,14 @@ export class AllotWidget {
     poller.onError = (error) => this.#host.log(`Allot: updating the widget failed: ${error}`);
     poller.setPopupOpen(this.#expanded);
     this.#poller = poller;
-    this.#service = { client, launcher };
+    const updates = new UpdateActions(
+      client,
+      () => this.#poller?.pollNow(),
+      this.#host.now ?? (() => Date.now()),
+      (text) => this.#host.log(`Allot: ${text}`),
+    );
+    updates.listen(() => this.#showChange(this.model.setUpdatePress(updates.press)));
+    this.#service = { client, launcher, updates };
     for (const resume of this.#waitingForService.splice(0)) {
       resume();
     }
@@ -289,6 +311,9 @@ export class AllotWidget {
         reach: { kind: "port", port: service.client.port },
         followPort: (port) => service.client.usePort(port),
         number,
+        updates: service.updates,
+        ownVersion: this.model.ownVersion,
+        ...(this.#host.timeOfDay === undefined ? {} : { timeOfDay: this.#host.timeOfDay }),
         readStopRecord: () => readTextFile(this.#runner, `${this.paths.root}/stopped.json`),
         host: {
           ...host,
@@ -333,7 +358,7 @@ export class AllotWidget {
     this.#showPress();
   }
 
-  /** @returns {Promise<{ client: DaemonClient, launcher: SystemdServiceLauncher }>} */
+  /** @returns {Promise<Service>} */
   #serviceReady() {
     return new Promise((resolve) => {
       this.#waitingForService.push(() => {
@@ -554,6 +579,7 @@ export class AllotWidget {
     }
     const lastKnown = this.#poller?.lastKnown ?? null;
     const startProblem = this.#poller?.startProblem ?? null;
+    this.#service?.updates.observe(result.state?.update ?? null);
     this.#showChange(this.model.apply(result, lastKnown, startProblem));
     this.#notify(result);
     if (this.model.wantsFirstOpen) {
@@ -570,6 +596,7 @@ export class AllotWidget {
       lastKnown: this.#poller?.lastKnown ?? null,
       toggles: this.model.settings.notifications,
       popupOpen: this.#expanded,
+      notificationsOff: this.notificationsOff,
     });
     for (const message of update.show) {
       this.#notifier.show(message, this.iconFile);
@@ -578,6 +605,54 @@ export class AllotWidget {
     for (const tag of update.withdraw) {
       this.#notifier.withdraw(tag);
     }
+    if (update.announce !== undefined) {
+      this.#announceUpdate(update.announce);
+    }
+  }
+
+  /**
+   * Tells allotd the release was announced, so no panel raises it again. allotd keeps offering it
+   * until it hears, so one call is in flight at a time.
+   *
+   * @param {string} version
+   * @returns {Promise<void>}
+   */
+  async #announceUpdate(version) {
+    const client = this.#service?.client;
+    if (client === undefined || this.#announcing) {
+      return;
+    }
+    this.#announcing = true;
+    try {
+      const problem = await client.updateAnnounced(version);
+      if (problem !== null) {
+        this.#host.log(`Allot: cannot record the update notice: ${problem}`);
+      }
+    } catch (error) {
+      // Only the widget going away cancels the request.
+      if (!this.#stopped) {
+        this.#host.log(`Allot: cannot record the update notice: ${error}`);
+      }
+    } finally {
+      this.#announcing = false;
+    }
+  }
+
+  /** The banner's Update, or Try Again after an update did not finish. */
+  pressUpdate() {
+    this.#press(this.#service?.updates.start());
+  }
+
+  /** The banner's Check Now. */
+  pressCheckUpdate() {
+    this.#press(this.#service?.updates.check());
+  }
+
+  /**
+   * @param {Promise<void> | undefined} press A press, which rejects only with an unexpected error.
+   */
+  #press(press) {
+    press?.catch((error) => this.#host.log(`Allot: update press failed: ${error}`));
   }
 
   /**
@@ -593,6 +668,10 @@ export class AllotWidget {
         this.openLogs();
         break;
       case "show":
+        this.#showRow(target);
+        break;
+      case "update":
+        this.pressUpdate();
         this.#showRow(target);
         break;
     }
@@ -659,6 +738,9 @@ export class AllotWidget {
     const rows = listRows(snapshot, this.#appIcons.icon, text, this.notificationsOff);
     this.#keeper.show(rows, animate, (data) => this.#host.showRows(data, animate));
     for (const spoken of this.#announcer.observe(snapshot)) {
+      this.#host.announce(spoken);
+    }
+    for (const spoken of this.#announcer.observeUpdate(this.model.update)) {
       this.#host.announce(spoken);
     }
   }

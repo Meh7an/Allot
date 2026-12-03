@@ -10,6 +10,7 @@ import {
   meterColumns,
   meterName,
 } from "../allot@mehran.tech/lib/accessible-text.js";
+import { HIDDEN_UPDATE } from "../allot@mehran.tech/lib/update-view.js";
 
 /** @import { JobCard } from "../allot@mehran.tech/lib/job-card.js" */
 /** @import { JobRow, PanelSnapshot } from "../allot@mehran.tech/lib/snapshot.js" */
@@ -139,4 +140,33 @@ test("opening again starts from what is shown then", () => {
     announcer.observe(snapshot("2 running", [row({ announcement: "Stopped cargo" })])),
     [],
   );
+});
+
+/**
+ * @param {Partial<import("../allot@mehran.tech/lib/update-view.js").UpdateView>} fields
+ * @returns {import("../allot@mehran.tech/lib/update-view.js").UpdateView}
+ */
+function banner(fields) {
+  return { ...HIDDEN_UPDATE, banner: true, ...fields };
+}
+
+test("the update banner is announced when it appears or changes, not as the popup opens", () => {
+  const announcer = new Announcer();
+
+  assert.deepEqual(announcer.observeUpdate(banner({ title: "Allot 0.7.0 is available" })), []);
+  assert.deepEqual(announcer.observeUpdate(banner({ title: "Allot 0.7.0 is available" })), []);
+  assert.deepEqual(
+    announcer.observeUpdate(banner({ title: "Updating to 0.7.0…" })),
+    ["Updating to 0.7.0…"],
+  );
+  assert.deepEqual(
+    announcer.observeUpdate(
+      banner({ title: "The update to 0.7.0 did not finish", detail: "The download was cut off." }),
+    ),
+    ["The update to 0.7.0 did not finish The download was cut off."],
+  );
+  assert.deepEqual(announcer.observeUpdate(HIDDEN_UPDATE), []);
+
+  announcer.reset();
+  assert.deepEqual(announcer.observeUpdate(banner({ title: "Allot 0.8.0 is available" })), []);
 });

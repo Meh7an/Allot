@@ -1,4 +1,5 @@
 import * as text from "./notification-text.js";
+import { isUpdating } from "./update-view.js";
 
 /** @import { ActiveJob, RecentRun, UiSession, UiState } from "../contract.g.mjs" */
 /** @import { ServiceStatus } from "./results.js" */
@@ -12,6 +13,8 @@ import * as text from "./notification-text.js";
  * @property {NotificationMessage[]} show
  *   New notifications, oldest event first.
  * @property {string[]} withdraw
+ * @property {string} [announce]
+ *   The release allotd is to record as announced, the same one until it no longer asks.
  */
 
 /**
@@ -24,13 +27,12 @@ import * as text from "./notification-text.js";
  * @property {NotificationToggles} toggles
  * @property {boolean} popupOpen
  *   The popup is showing, so the user sees events already.
+ * @property {boolean} [notificationsOff]
+ *   The desktop shows none of this panel's notifications, so no release is announced.
  */
 
 /** A job is running long at this multiple of its estimate. */
 export const LONG_FACTOR = 1.5;
-
-/** A service stop seen on a single poll is a restart (`allot install`, for one), not a stop. */
-export const STOPPED_POLLS = 2;
 
 /** Finishes within this time of a window's first notification join it. */
 export const MERGE_WINDOW_MS = 60_000;
@@ -45,14 +47,16 @@ const SILENT = {
   benchmark_finished: false,
   job_finished: false,
   killed_outside_flyout: false,
+  update_available: false,
 };
 
 /**
  * Decides from each poll which notifications to show, as the Windows tray
- * app's `ToastRules` does. Everything is kept in memory: the first live state after the extension
- * starts is a baseline whose jobs, runs and notices never notify, so a restart repeats nothing,
- * and an event from while it was not running is not shown. An event that comes while its toggle
- * is off or the popup is open counts as seen without a notification.
+ * app's `ToastRules` does. A stop reaches it only once the poller has seen allotd miss
+ * `MISSES_UNTIL_STOPPED` polls in a row. Everything is kept in memory: the first live state after
+ * the extension starts is a baseline whose jobs, runs and notices never notify, so a restart
+ * repeats nothing, and an event from while it was not running is not shown. An event that comes
+ * while its toggle is off or the popup is open counts as seen without a notification.
  */
 export class NotificationRules {
   #now;
@@ -71,8 +75,10 @@ export class NotificationRules {
   #mergeWindows = 0;
   #isBaselined = false;
   #wasRunning = false;
-  #stoppedPolls = 0;
   #isStopShown = false;
+  #isUpdateShown = false;
+  /** @type {string | null} */
+  #raisedUpdate = null;
   /** @type {number | null} */
   #stopChosenAt = null;
 
@@ -111,6 +117,7 @@ export class NotificationRules {
       } else {
         this.#baseline(poll.live);
       }
+      this.#observeUpdate(poll, poll.live, update);
     }
     return update;
   }
@@ -123,7 +130,6 @@ export class NotificationRules {
   #observeService(poll, allowed, update) {
     if (poll.status === "running") {
       this.#wasRunning = true;
-      this.#stoppedPolls = 0;
       if (this.#isStopShown) {
         this.#isStopShown = false;
         update.withdraw.push(text.SERVICE_TAG);
@@ -135,18 +141,48 @@ export class NotificationRules {
     if (poll.status !== "stopped" || !this.#wasRunning) {
       return;
     }
-    this.#stoppedPolls += 1;
-    if (this.#stoppedPolls < STOPPED_POLLS) {
-      return;
-    }
     this.#wasRunning = false;
     const chosenAt = this.#stopChosenAt;
     this.#stopChosenAt = null;
     const chosen = chosenAt !== null && this.#now() - chosenAt <= EXPECTED_STOP_WINDOW_MS;
-    if (!chosen && allowed.service_stopped) {
+    // An update stops allotd to replace it.
+    if (!chosen && !isUpdating(poll.lastKnown) && allowed.service_stopped) {
       update.show.push(text.serviceStopped(poll.lastKnown?.sessions.length ?? 0));
       this.#isStopShown = true;
     }
+  }
+
+  /**
+   * One notification per release, raised the first time allotd offers it, which the panel then
+   * records with allotd. The toggle or the desktop switching notifications off leaves the release
+   * unannounced, so another panel can raise it; an open popup announces it without a notification.
+   *
+   * @param {ObservedPoll} poll
+   * @param {UiState} live
+   * @param {NotificationUpdate} update
+   */
+  #observeUpdate(poll, live, update) {
+    const status = live.update;
+    if (status === null) {
+      return;
+    }
+    const isOver = status.state === "installing" || status.state === "up_to_date";
+    if (isOver && this.#isUpdateShown) {
+      this.#isUpdateShown = false;
+      update.withdraw.push(text.UPDATE_TAG);
+    }
+    const version = status.announce;
+    if (version === null || !poll.toggles.update_available || poll.notificationsOff === true) {
+      return;
+    }
+    if (this.#raisedUpdate !== version) {
+      this.#raisedUpdate = version;
+      if (!poll.popupOpen) {
+        this.#isUpdateShown = true;
+        update.show.push(text.updateAvailable(version));
+      }
+    }
+    update.announce = version;
   }
 
   /** @param {UiState} live */

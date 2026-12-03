@@ -5,6 +5,7 @@ import { serviceBanner } from "./service-banner.js";
 import { defaultSettings } from "./settings.js";
 import { panelSnapshot } from "./snapshot.js";
 import { StateClock } from "./state-clock.js";
+import { HIDDEN_UPDATE, NO_PRESS, updateView } from "./update-view.js";
 
 /** @import { PollResult, ServiceStatus } from "./results.js" */
 /** @import { IndicatorStatus } from "./indicator-status.js" */
@@ -14,6 +15,7 @@ import { StateClock } from "./state-clock.js";
 /** @import { TraySettings } from "./settings.js" */
 /** @import { PanelSnapshot } from "./snapshot.js" */
 /** @import { StopResult } from "./stop-result.js" */
+/** @import { UpdatePress, UpdateView } from "./update-view.js" */
 /** @import { UiState } from "../contract.g.mjs" */
 
 /**
@@ -32,7 +34,7 @@ import { StateClock } from "./state-clock.js";
  *
  * @typedef {object} ModelChange
  * @property {boolean} snapshot
- *   Anything the popup shows: the snapshot, the Resources card or the service banner.
+ *   Anything the popup shows: the snapshot, the Resources card or a banner.
  * @property {boolean} indicator
  */
 
@@ -65,6 +67,29 @@ export class PopupModel {
    * @type {ServiceBanner | null}
    */
   banner = null;
+
+  /**
+   * The update banner of the popup, hidden unless a release is out, installing or not installed,
+   * or `allot update` left a note for this panel.
+   *
+   * @type {UpdateView}
+   */
+  update = HIDDEN_UPDATE;
+
+  /**
+   * What a press of Update or Check Now is doing; set by whoever owns the `UpdateActions`.
+   *
+   * @type {UpdatePress}
+   */
+  updatePress = NO_PRESS;
+
+  /**
+   * This panel's own version, or `null` for a copy that does not know it. Its notes from
+   * `allot update` show only while it differs from the installed one.
+   *
+   * @type {string | null}
+   */
+  ownVersion = null;
 
   /** @type {TraySettings} */
   settings = defaultSettings();
@@ -200,6 +225,14 @@ export class PopupModel {
       this.#startProblem,
       this.timeOfDay,
     );
+    // Without a live state there is no update to show, and so no moment to compare it with.
+    this.update = updateView(
+      this.#status,
+      shown?.update ?? null,
+      this.updatePress,
+      this.ownVersion,
+      { nowMs: this.#clock.nowMs ?? 0, timeOfDay: this.timeOfDay },
+    );
     // Updating St actors for an unchanged state would churn for nothing.
     const snapshotKey = this.#shownKey();
     if (snapshotKey === this.#snapshotKey) {
@@ -264,6 +297,17 @@ export class PopupModel {
     return this.updateSettings((settings) => {
       settings.resources_expanded = !settings.resources_expanded;
     });
+  }
+
+  /**
+   * Shows what a press of Update or Check Now is doing.
+   *
+   * @param {UpdatePress} press
+   * @returns {ModelChange}
+   */
+  setUpdatePress(press) {
+    this.updatePress = press;
+    return this.refresh();
   }
 
   /**
@@ -431,7 +475,7 @@ export class PopupModel {
    * @returns {string}
    */
   #shownKey() {
-    return JSON.stringify([this.snapshot, this.resources, this.banner]);
+    return JSON.stringify([this.snapshot, this.resources, this.banner, this.update]);
   }
 
   /**

@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { BusClient } from "../allot@mehran.tech/lib/bus-client.js";
-import { DaemonPoller } from "../allot@mehran.tech/lib/poller.js";
+import { BusClient, BusRefusal } from "../allot@mehran.tech/lib/bus-client.js";
+import {
+  CHOSEN_STOP_WINDOW_MS,
+  DaemonPoller,
+  MISSES_UNTIL_STOPPED,
+} from "../allot@mehran.tech/lib/poller.js";
 import { CancelledError } from "../allot@mehran.tech/lib/results.js";
+import { UPDATE_HOLD_MS } from "../allot@mehran.tech/lib/update-view.js";
 import { FakeBus, FakeTimers, fixtureText, settle } from "./support.mjs";
 
 /**
@@ -43,12 +48,166 @@ test("a stopped daemon backs off and keeps the last known state", async () => {
   await subject.pollOnce();
 
   daemon.up = false;
-  const delays = [await subject.pollOnce(), await subject.pollOnce(), await subject.pollOnce()];
+  /** @type {number[]} */
+  const delays = [];
+  for (let poll = 0; poll < MISSES_UNTIL_STOPPED + 2; poll += 1) {
+    delays.push(await subject.pollOnce());
+  }
 
-  assert.deepEqual(delays, [1000, 2000, 4000]);
+  assert.deepEqual(delays, [1000, 1000, 1000, 2000, 4000]);
   assert.equal(subject.latest?.status, "stopped");
   assert.equal(subject.lastKnown?.sessions.length, 2);
   assert.deepEqual(updates, ["running", "stopped", "stopped", "stopped"]);
+});
+
+test("a stop is shown at the third missed poll, and fewer are a restart", async () => {
+  const daemon = { up: true };
+  const { poller: subject } = poller(daemon);
+  /** @type {string[]} */
+  const updates = [];
+  subject.onUpdate = (result) => updates.push(result.status);
+  await subject.pollOnce();
+
+  daemon.up = false;
+  await subject.pollOnce();
+  await subject.pollOnce();
+  assert.deepEqual(updates, ["running"]);
+  assert.equal(subject.latest?.status, "running");
+
+  daemon.up = true;
+  await subject.pollOnce();
+  daemon.up = false;
+  await subject.pollOnce();
+  await subject.pollOnce();
+  assert.deepEqual(updates, ["running", "running"]);
+
+  await subject.pollOnce();
+  assert.deepEqual(updates, ["running", "running", "stopped"]);
+});
+
+test("a stop the user chose is shown at once, but only within its window", async () => {
+  let nowMs = 0;
+  const daemon = { up: true };
+  const body = fixtureText("ui-state-idle.json");
+  const transport = new FakeBus((call) => {
+    if (call.method === "Shutdown") {
+      daemon.up = false;
+      return null;
+    }
+    if (!daemon.up) {
+      throw new Error("The name is not activatable");
+    }
+    return body;
+  });
+  const subject = new DaemonPoller(new BusClient(transport.bus()), new FakeTimers(), {
+    now: () => nowMs,
+  });
+  /** @type {string[]} */
+  const updates = [];
+  subject.onUpdate = (result) => updates.push(result.status);
+  await subject.pollOnce();
+
+  assert.equal(await subject.stopService(), null);
+  await subject.pollOnce();
+  assert.deepEqual(updates, ["running", "stopped"]);
+
+  daemon.up = true;
+  await subject.pollOnce();
+  assert.deepEqual(updates, ["running", "stopped", "running"]);
+
+  // The stop was chosen, but its window is over before the poll that sees it.
+  assert.equal(await subject.stopService(), null);
+  nowMs += CHOSEN_STOP_WINDOW_MS;
+  await subject.pollOnce();
+  assert.deepEqual(updates, ["running", "stopped", "running"]);
+});
+
+/** The idle fixture with an update that is installing. */
+function installingBody() {
+  const json = JSON.parse(fixtureText("ui-state-idle.json"));
+  json.update = {
+    announce: null,
+    checked_at_ms: null,
+    installed: "0.6.1",
+    latest: "0.7.0",
+    notes: [],
+    reason: null,
+    release_url: null,
+    state: "installing",
+  };
+  return JSON.stringify(json);
+}
+
+test("while an update installs, allotd not answering is its restart for two minutes", async () => {
+  let nowMs = 0;
+  const daemon = { up: true, starting: false };
+  const body = installingBody();
+  const transport = new FakeBus(() => {
+    if (daemon.starting) {
+      throw new BusRefusal("Unavailable", "no machine sample yet");
+    }
+    if (!daemon.up) {
+      throw new Error("The name is not activatable");
+    }
+    return body;
+  });
+  const subject = new DaemonPoller(new BusClient(transport.bus()), new FakeTimers(), {
+    now: () => nowMs,
+  });
+  /** @type {string[]} */
+  const updates = [];
+  subject.onUpdate = (result) => updates.push(result.status);
+  await subject.pollOnce();
+
+  daemon.up = false;
+  assert.equal(await subject.pollOnce(), 1000);
+  nowMs = 60_000;
+  daemon.up = true;
+  daemon.starting = true;
+  assert.equal(await subject.pollOnce(), 1000);
+  nowMs = UPDATE_HOLD_MS - 1;
+  daemon.starting = false;
+  daemon.up = false;
+  assert.equal(await subject.pollOnce(), 1000);
+  assert.deepEqual(updates, ["running"]);
+  assert.equal(subject.latest?.status, "running");
+
+  nowMs = UPDATE_HOLD_MS;
+  await subject.pollOnce();
+  assert.deepEqual(updates, ["running", "stopped"]);
+});
+
+test("allotd answering again ends the hold, and the next restart gets its own", async () => {
+  let nowMs = 0;
+  const daemon = { up: true };
+  const body = installingBody();
+  const transport = new FakeBus(() => {
+    if (!daemon.up) {
+      throw new Error("The name is not activatable");
+    }
+    return body;
+  });
+  const subject = new DaemonPoller(new BusClient(transport.bus()), new FakeTimers(), {
+    now: () => nowMs,
+  });
+  /** @type {string[]} */
+  const updates = [];
+  subject.onUpdate = (result) => updates.push(result.status);
+  await subject.pollOnce();
+
+  daemon.up = false;
+  nowMs = 100_000;
+  await subject.pollOnce();
+  daemon.up = true;
+  nowMs = 110_000;
+  await subject.pollOnce();
+  daemon.up = false;
+  nowMs = 200_000;
+  await subject.pollOnce();
+  nowMs = 300_000;
+  await subject.pollOnce();
+
+  assert.deepEqual(updates, ["running", "running"]);
 });
 
 test("opening the popup restarts the backoff", async () => {

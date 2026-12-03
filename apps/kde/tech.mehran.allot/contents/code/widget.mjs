@@ -20,6 +20,7 @@ import { STOP_CONFIRM_TITLE, serviceMenuItem, stopConfirmation, } from "./shared
 import { decodeSettings, encodeSettings } from "./shared/settings.js";
 import { SettingsWindowModel } from "./shared/settings-window.js";
 import { DO_NOT_DISTURB_TEXT, WELCOME_BODY, WELCOME_TITLE, } from "./shared/snapshot.js";
+import { UpdateActions } from "./shared/update-actions.js";
 import { AppIcons } from "./app-icons.js";
 import { DEFAULT_PORT, portFromToml, tokenPath } from "./daemon-config.js";
 import { DaemonClient } from "./http-client.js";
@@ -84,6 +85,14 @@ const TICK_MS = 1000;
  * @property {(line: string) => void} log
  * @property {(ms: number) => string} [timeOfDay] A daemon time as the user's short time of day.
  * @property {() => number} [now] The clock that ticks times and stops; the tests pass their own.
+ * @property {string} [ownVersion] The widget's own version from its metadata, empty for a copy
+ *   that is not a release package.
+ */
+/**
+ * @typedef {object} Service
+ * @property {DaemonClient} client
+ * @property {SystemdServiceLauncher} launcher
+ * @property {UpdateActions} updates
  */
 /**
  * The widget's state and polling. Plasma's own Keep Open pin is the popup's Stay open: the popup
@@ -108,10 +117,11 @@ export class AllotWidget {
         this._announcer = new Announcer();
         /** @type {DaemonPoller | null} */
         this._poller = null;
-        /** @type {{ client: DaemonClient, launcher: SystemdServiceLauncher } | null} */
+        /** @type {Service | null} */
         this._service = null;
         /** @type {Array<() => void>} */
         this._waitingForService = [];
+        this._announcing = false;
         /** @type {SettingsWindowModel | null} */
         this._settingsWindow = null;
         /** @type {ServiceStatus | null} */
@@ -131,6 +141,10 @@ export class AllotWidget {
         if (host.timeOfDay !== undefined) {
             this.model.timeOfDay = host.timeOfDay;
         }
+        // A copy that is not a release package has no version, and then shows no notes.
+        this.model.ownVersion = host.ownVersion === undefined || host.ownVersion === ""
+            ? null
+            : host.ownVersion;
         this.paths = dataPaths(localPath(host.homeUrl));
         this._configFolder = localPath(host.configUrl);
         this._dataFolder = localPath(host.dataUrl);
@@ -155,6 +169,7 @@ export class AllotWidget {
      */
     start() {
         return __awaiter(this, void 0, void 0, function* () {
+            var _a;
             const [toml, settings, notifyRc] = yield Promise.all([
                 readTextFile(this._runner, this.paths.config),
                 readTextFile(this._runner, this.paths.settings),
@@ -184,7 +199,9 @@ export class AllotWidget {
             poller.onError = (error) => this._host.log(`Allot: updating the widget failed: ${error}`);
             poller.setPopupOpen(this._expanded);
             this._poller = poller;
-            this._service = { client, launcher };
+            const updates = new UpdateActions(client, () => { var _a; return (_a = this._poller) === null || _a === void 0 ? void 0 : _a.pollNow(); }, (_a = this._host.now) !== null && _a !== void 0 ? _a : (() => Date.now()), (text) => this._host.log(`Allot: ${text}`));
+            updates.listen(() => this._showChange(this.model.setUpdatePress(updates.press)));
+            this._service = { client, launcher, updates };
             for (const resume of this._waitingForService.splice(0)) {
                 resume();
             }
@@ -219,19 +236,7 @@ export class AllotWidget {
             var _a;
             const service = (_a = this._service) !== null && _a !== void 0 ? _a : (yield this._serviceReady());
             if (this._settingsWindow === null) {
-                this._settingsWindow = new SettingsWindowModel({
-                    client: service.client,
-                    timers: this._host.timers,
-                    launcher: service.launcher,
-                    paths: this.paths,
-                    reach: { kind: "port", port: service.client.port },
-                    followPort: (port) => service.client.usePort(port),
-                    number,
-                    readStopRecord: () => readTextFile(this._runner, `${this.paths.root}/stopped.json`),
-                    host: Object.assign(Object.assign({}, host), { exists: (path) => fileExists(this._runner, path), log: (text) => this._host.log(text) }),
-                    stop: () => this._stopService(),
-                    start: () => this.startService(),
-                });
+                this._settingsWindow = new SettingsWindowModel(Object.assign(Object.assign({ client: service.client, timers: this._host.timers, launcher: service.launcher, paths: this.paths, reach: { kind: "port", port: service.client.port }, followPort: (port) => service.client.usePort(port), number, updates: service.updates, ownVersion: this.model.ownVersion }, (this._host.timeOfDay === undefined ? {} : { timeOfDay: this._host.timeOfDay })), { readStopRecord: () => readTextFile(this._runner, `${this.paths.root}/stopped.json`), host: Object.assign(Object.assign({}, host), { exists: (path) => fileExists(this._runner, path), log: (text) => this._host.log(text) }), stop: () => this._stopService(), start: () => this.startService() }));
             }
             return this._settingsWindow;
         });
@@ -266,7 +271,7 @@ export class AllotWidget {
         this.model.updateSettings((settings) => resetPanel(settings));
         this._showPress();
     }
-    /** @returns {Promise<{ client: DaemonClient, launcher: SystemdServiceLauncher }>} */
+    /** @returns {Promise<Service>} */
     _serviceReady() {
         return new Promise((resolve) => {
             this._waitingForService.push(() => {
@@ -467,15 +472,16 @@ export class AllotWidget {
     }
     /** @param {PollResult} result */
     _show(result) {
-        var _a, _b;
-        var _c, _d, _e, _f;
+        var _a, _b, _c, _d;
+        var _e, _f, _g, _h, _j;
         if (result.status !== this._lastStatus) {
             this._lastStatus = result.status;
-            const detail = (_d = (_c = result.version) !== null && _c !== void 0 ? _c : result.detail) !== null && _d !== void 0 ? _d : "";
+            const detail = (_f = (_e = result.version) !== null && _e !== void 0 ? _e : result.detail) !== null && _f !== void 0 ? _f : "";
             this._host.log(`Allot: service ${result.status}${detail === "" ? "" : `: ${detail}`}`);
         }
-        const lastKnown = (_e = (_a = this._poller) === null || _a === void 0 ? void 0 : _a.lastKnown) !== null && _e !== void 0 ? _e : null;
-        const startProblem = (_f = (_b = this._poller) === null || _b === void 0 ? void 0 : _b.startProblem) !== null && _f !== void 0 ? _f : null;
+        const lastKnown = (_g = (_a = this._poller) === null || _a === void 0 ? void 0 : _a.lastKnown) !== null && _g !== void 0 ? _g : null;
+        const startProblem = (_h = (_b = this._poller) === null || _b === void 0 ? void 0 : _b.startProblem) !== null && _h !== void 0 ? _h : null;
+        (_c = this._service) === null || _c === void 0 ? void 0 : _c.updates.observe((_j = (_d = result.state) === null || _d === void 0 ? void 0 : _d.update) !== null && _j !== void 0 ? _j : null);
         this._showChange(this.model.apply(result, lastKnown, startProblem));
         this._notify(result);
         if (this.model.wantsFirstOpen) {
@@ -493,6 +499,7 @@ export class AllotWidget {
             lastKnown: (_b = (_a = this._poller) === null || _a === void 0 ? void 0 : _a.lastKnown) !== null && _b !== void 0 ? _b : null,
             toggles: this.model.settings.notifications,
             popupOpen: this._expanded,
+            notificationsOff: this.notificationsOff,
         });
         for (const message of update.show) {
             this._notifier.show(message, this.iconFile);
@@ -501,6 +508,57 @@ export class AllotWidget {
         for (const tag of update.withdraw) {
             this._notifier.withdraw(tag);
         }
+        if (update.announce !== undefined) {
+            this._announceUpdate(update.announce);
+        }
+    }
+    /**
+     * Tells allotd the release was announced, so no panel raises it again. allotd keeps offering it
+     * until it hears, so one call is in flight at a time.
+     *
+     * @param {string} version
+     * @returns {Promise<void>}
+     */
+    _announceUpdate(version) {
+        return __awaiter(this, void 0, void 0, function* () {
+            var _a;
+            const client = (_a = this._service) === null || _a === void 0 ? void 0 : _a.client;
+            if (client === undefined || this._announcing) {
+                return;
+            }
+            this._announcing = true;
+            try {
+                const problem = yield client.updateAnnounced(version);
+                if (problem !== null) {
+                    this._host.log(`Allot: cannot record the update notice: ${problem}`);
+                }
+            }
+            catch (error) {
+                // Only the widget going away cancels the request.
+                if (!this._stopped) {
+                    this._host.log(`Allot: cannot record the update notice: ${error}`);
+                }
+            }
+            finally {
+                this._announcing = false;
+            }
+        });
+    }
+    /** The banner's Update, or Try Again after an update did not finish. */
+    pressUpdate() {
+        var _a;
+        this._press((_a = this._service) === null || _a === void 0 ? void 0 : _a.updates.start());
+    }
+    /** The banner's Check Now. */
+    pressCheckUpdate() {
+        var _a;
+        this._press((_a = this._service) === null || _a === void 0 ? void 0 : _a.updates.check());
+    }
+    /**
+     * @param {Promise<void> | undefined} press A press, which rejects only with an unexpected error.
+     */
+    _press(press) {
+        press === null || press === void 0 ? void 0 : press.catch((error) => this._host.log(`Allot: update press failed: ${error}`));
     }
     /**
      * @param {NotificationButton} button
@@ -515,6 +573,10 @@ export class AllotWidget {
                 this.openLogs();
                 break;
             case "show":
+                this._showRow(target);
+                break;
+            case "update":
+                this.pressUpdate();
                 this._showRow(target);
                 break;
         }
@@ -578,6 +640,9 @@ export class AllotWidget {
         const rows = listRows(snapshot, this._appIcons.icon, text, this.notificationsOff);
         this._keeper.show(rows, animate, (data) => this._host.showRows(data, animate));
         for (const spoken of this._announcer.observe(snapshot)) {
+            this._host.announce(spoken);
+        }
+        for (const spoken of this._announcer.observeUpdate(this.model.update)) {
             this._host.announce(spoken);
         }
     }

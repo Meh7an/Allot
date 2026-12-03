@@ -11,6 +11,8 @@ import { fakeHost } from "./support.mjs";
 const HOME = "/home/user one/.allot";
 const TOKEN_FILE = `${HOME}/token`;
 const CONFIG_FILE = `${HOME}/config.toml`;
+// The fixtures offer a release, which update.test.mjs covers; here its notice would only add noise.
+const QUIET_PANEL = '{"notifications":{"update_available":false}}';
 
 /**
  * A widget whose daemon serves `fixture` on the given port.
@@ -23,7 +25,7 @@ function started(options = {}) {
   const port = options.port ?? 47823;
   const host = fakeHost({
     timers,
-    files: options.files ?? { [TOKEN_FILE]: "t\n" },
+    files: options.files ?? { [TOKEN_FILE]: "t\n", [`${HOME}/tray.json`]: QUIET_PANEL },
     daemon: (request) => {
       if (!request.url.startsWith(`http://127.0.0.1:${port}/`)) {
         return null;
