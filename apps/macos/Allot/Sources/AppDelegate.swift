@@ -299,7 +299,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         appUpdater.onSwapped = {
             Self.log.info("app swapped; quitting for the new one to open")
-            NSApp.terminate(nil)
+            // From the run loop, not from the updater's task: terminate waits in a nested run
+            // loop for the reply applicationShouldTerminate sends from another task, which
+            // cannot run while this one is still on the main queue.
+            NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
         }
         self.appUpdater = appUpdater
         model.appVersion = app.version
