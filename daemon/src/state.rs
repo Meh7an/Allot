@@ -110,12 +110,19 @@ pub struct Shared {
     settings: RwLock<Arc<Settings>>,
     config_error: Mutex<Option<String>>,
     latest: RwLock<Option<Arc<Latest>>>,
-    sessions: Mutex<HashMap<SessionKey, Holder>>,
+    sessions: Mutex<HashMap<SessionKey, Registered>>,
     /// The request of each lease acquired since the daemon started, until its release. Kept
     /// in memory only: a lease restored across a restart has none.
     requests: Mutex<HashMap<LeaseId, Requested>>,
     /// Whether this run already recorded a first session, which spares a write per acquire.
     first_session_noted: AtomicBool,
+}
+
+/// A session's holder and when the daemon last heard from it.
+#[derive(Debug)]
+struct Registered {
+    holder: Holder,
+    at_ms: i64,
 }
 
 /// Where the daemon's configuration comes from and how it is served.
@@ -303,10 +310,14 @@ impl Shared {
 
     /// Adds or refreshes a session.
     pub fn register(&self, holder: Holder) {
+        let registered = Registered {
+            holder,
+            at_ms: now_ms(),
+        };
         self.sessions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(holder.session.clone(), holder);
+            .insert(registered.holder.session.clone(), registered);
     }
 
     /// The PIDs of every registered session's holder.
@@ -315,15 +326,21 @@ impl Shared {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .values()
-            .map(|holder| holder.pid)
+            .map(|registered| registered.holder.pid)
             .collect()
     }
 
-    /// Forgets sessions whose holder is gone and returns the rest.
+    /// Forgets sessions whose holder is gone and returns the rest. A holder that registered
+    /// after `processes` was read stays: that sample cannot show a process that started since.
     pub fn live_sessions(&self, processes: &ProcessTable) -> Vec<Holder> {
         let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-        sessions.retain(|_, holder| processes.is_alive(holder));
-        sessions.values().cloned().collect()
+        sessions.retain(|_, registered| {
+            processes.is_alive(&registered.holder) || !processes.covers(registered.at_ms)
+        });
+        sessions
+            .values()
+            .map(|registered| registered.holder.clone())
+            .collect()
     }
 
     /// Keeps the request of lease `id`, and forgets those of leases no longer in `tracked`,

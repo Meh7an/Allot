@@ -7,10 +7,18 @@ use allot_shared::types::Holder;
 
 use crate::{ancestry::ProcessNode, ledger::ProcessLiveness, sampler::RawProcess};
 
+/// How long before its time stamp a sample's process list may have been read. A sampler stamps a
+/// sample once it has also read memory, drives and GPUs, so the list can be older than its stamp
+/// by as long as those reads took.
+pub const READ_SKEW_MS: i64 = 1_000;
+
 /// Every process of one sample by PID, with its parent, name, exe path, and start time.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProcessTable {
     nodes: HashMap<u32, ProcessNode>,
+    /// When the sample was stamped, in milliseconds since the Unix epoch; `None` for a table
+    /// that does not say, which is taken to be current.
+    taken_at_ms: Option<i64>,
 }
 
 impl ProcessTable {
@@ -30,7 +38,29 @@ impl ProcessTable {
                     (process.pid, node)
                 })
                 .collect(),
+            taken_at_ms: None,
         }
+    }
+
+    /// The table of a sample stamped `taken_at_ms`, which [`ProcessTable::covers`] reads.
+    pub fn at(processes: &[RawProcess], taken_at_ms: i64) -> Self {
+        Self {
+            taken_at_ms: Some(taken_at_ms),
+            ..Self::new(processes)
+        }
+    }
+
+    /// Whether the sample was read after `at_ms`, so that a process which was running at
+    /// `at_ms` and still runs is in it. A sample read before says nothing about a process that
+    /// started since.
+    ///
+    /// The comparison is between two readings of this machine's clock, so its resolution and
+    /// its offset to the processes' own start times do not matter. A clock stepped back only
+    /// holds the verdict off until the clock passes `at_ms` again, as a heartbeat deadline
+    /// would be.
+    pub fn covers(&self, at_ms: i64) -> bool {
+        self.taken_at_ms
+            .is_none_or(|taken| taken.saturating_sub(READ_SKEW_MS) >= at_ms)
     }
 
     /// The process with `pid`, if it was running.
@@ -84,6 +114,10 @@ impl ProcessTable {
 impl ProcessLiveness for ProcessTable {
     fn is_alive(&self, holder: &Holder) -> bool {
         self.is_running(holder.pid, holder.pid_start_time)
+    }
+
+    fn covers(&self, at_ms: i64) -> bool {
+        ProcessTable::covers(self, at_ms)
     }
 }
 
@@ -139,6 +173,23 @@ mod tests {
         };
         assert!(table.is_alive(&holder(70)));
         assert!(!table.is_alive(&holder(69)));
+    }
+
+    #[test]
+    fn test_process_table_covers_only_what_was_read_after_the_time_asked() {
+        let table = ProcessTable::at(&[process(7, None, 70)], 10_000);
+        // The list may be read up to READ_SKEW_MS before its stamp.
+        assert!(table.covers(10_000 - READ_SKEW_MS));
+        assert!(!table.covers(10_000 - READ_SKEW_MS + 1));
+        assert!(!table.covers(10_000));
+        assert!(table.covers(0));
+    }
+
+    #[test]
+    fn test_process_table_without_a_stamp_covers_every_time() {
+        let table = ProcessTable::new(&[process(7, None, 70)]);
+        assert!(table.covers(i64::MAX));
+        assert!(ProcessTable::default().covers(i64::MAX));
     }
 
     #[test]

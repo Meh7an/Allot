@@ -44,6 +44,11 @@ cleanup() {
             echo '--- the update record' >&2
             cat "$home/.allot/update-install.json" >&2
         fi
+        # Why a lease ended is only here: each transition is logged with its reason.
+        if [[ -f $home/.allot/logs/allotd.log ]]; then
+            echo '--- the last lines of the allotd log' >&2
+            tail -n 60 "$home/.allot/logs/allotd.log" >&2
+        fi
     fi
     # The throwaway install's allotd, then what this script started.
     in_home "$home/.allot/bin/allot" uninstall --purge >/dev/null 2>&1 || true
@@ -136,7 +141,8 @@ take_lease() {
     response=$(curl -fsS -X POST -H "$(authorization)" \
         -H 'Content-Type: application/json' -d "$body" "$api/leases")
     lease=$(jq -r .lease.id <<<"$response")
-    [[ $(jq -r .lease.state <<<"$response") == active ]] || die "the lease is not active: $response"
+    [[ $(jq -r .lease.state <<<"$response") == active ]] ||
+        die "the lease is not active (the allotd log below says why): $response"
 }
 
 lease_is_active() {

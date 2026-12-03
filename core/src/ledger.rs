@@ -69,6 +69,14 @@ fn secs_to_ms(secs: u64) -> i64 {
 pub trait ProcessLiveness {
     /// `true` when a process with the holder's PID and start time exists.
     fn is_alive(&self, holder: &Holder) -> bool;
+
+    /// Whether what [`ProcessLiveness::is_alive`] reads was taken after `at_ms`. A holder was
+    /// running when it made its request, so a reading from before the request cannot show it
+    /// has exited: it may only predate the holder. Always `true` unless the reading is dated.
+    fn covers(&self, at_ms: i64) -> bool {
+        let _ = at_ms;
+        true
+    }
 }
 
 /// A state change the caller must persist.
@@ -589,7 +597,8 @@ impl Ledger {
         let ttl_secs = self.settings.heartbeat_ttl_ms / 1_000;
         let mut transitions = Vec::new();
         self.leases.retain(|lease| {
-            let reason = if !liveness.is_alive(&lease.holder) {
+            let gone = !liveness.is_alive(&lease.holder) && liveness.covers(lease.requested_at_ms);
+            let reason = if gone {
                 "holder process exited".to_owned()
             } else if now_ms >= lease.expires_at_ms {
                 format!("no heartbeat for {ttl_secs}s")
@@ -997,6 +1006,22 @@ mod tests {
 
     fn alive() -> Dead {
         Dead(HashSet::new())
+    }
+
+    /// A reading taken at `taken_at_ms` that lists no process of the given PIDs.
+    struct Reading {
+        missing: HashSet<u32>,
+        taken_at_ms: i64,
+    }
+
+    impl ProcessLiveness for Reading {
+        fn is_alive(&self, holder: &Holder) -> bool {
+            !self.missing.contains(&holder.pid)
+        }
+
+        fn covers(&self, at_ms: i64) -> bool {
+            self.taken_at_ms >= at_ms
+        }
     }
 
     fn idle() -> Snapshot {
@@ -1740,6 +1765,37 @@ mod tests {
         };
         assert_eq!(transitions[0], reaped);
         assert_eq!(granted(&transitions), [2]);
+    }
+
+    #[test]
+    fn test_holder_a_reading_from_before_its_request_lacks_is_not_reaped() {
+        let mut ledger = Ledger::new(settings());
+        let lease = queued_lease(1, "fresh", profile(1.0, 100), LeaseKind::Normal, 5_000);
+        let fresh = holder("fresh").pid;
+        ledger.enqueue(lease).unwrap();
+
+        // The reading was taken before the holder asked, so it only predates the holder.
+        let before = Reading {
+            missing: HashSet::from([fresh]),
+            taken_at_ms: 4_000,
+        };
+        let transitions = ledger.tick(5_100, &idle(), &before);
+        assert_eq!(granted(&transitions), [1]);
+        assert!(
+            transitions
+                .iter()
+                .all(|transition| transition.to != LeaseState::Expired),
+            "{transitions:?}"
+        );
+
+        // Once a reading taken after the request still lacks it, the holder has exited.
+        let after = Reading {
+            missing: HashSet::from([fresh]),
+            taken_at_ms: 6_000,
+        };
+        let transitions = ledger.tick(6_100, &idle(), &after);
+        assert_eq!(transitions[0].to, LeaseState::Expired);
+        assert_eq!(transitions[0].reason, "holder process exited");
     }
 
     #[test]

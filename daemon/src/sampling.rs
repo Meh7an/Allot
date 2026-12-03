@@ -102,7 +102,7 @@ async fn ingest(
     idle: &mut IdleWatch,
     raw: RawSample,
 ) -> Vec<Holder> {
-    let processes = ProcessTable::new(&raw.processes);
+    let processes = ProcessTable::at(&raw.processes, raw.taken_at_ms);
     let sessions = state.live_sessions(&processes);
     let snapshot = builder.build(raw, &sessions);
     if cpu_history.len() == CPU_HISTORY {

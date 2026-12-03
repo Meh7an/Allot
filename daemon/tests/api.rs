@@ -33,7 +33,9 @@ use allotd::db::{
     open_pool,
     repo::{self, LeaseDraft},
 };
-use common::{ALICE_PID, BOB_PID, Daemon, TOKEN, alice, bob, eventually, holder, process, send};
+use common::{
+    ALICE_PID, BOB_PID, CAROL_PID, Daemon, TOKEN, alice, bob, eventually, holder, process, send,
+};
 use diesel::sqlite::SqliteConnection;
 use reqwest::{RequestBuilder, Response, StatusCode};
 use serde_json::Value;
@@ -249,6 +251,32 @@ async fn test_snapshot_lists_registered_live_sessions_only() {
 }
 
 #[tokio::test]
+async fn test_session_registered_after_the_last_sample_stays_until_a_later_one_lacks_it() {
+    let daemon = Daemon::start().await;
+    let request = RegisterSessionRequest {
+        holder: holder("carol", CAROL_PID, 300),
+    };
+    let response = send(daemon.post("/sessions").json(&request)).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    // Samples arrive every 20 ms, but none read after the registration can list a process that
+    // is not on the machine, so the session is not judged gone yet.
+    let carol_listed = || async {
+        let sessions: SessionsResponse = daemon.get("/sessions").await.json().await.unwrap();
+        sessions
+            .sessions
+            .iter()
+            .any(|s| s.holder.session.0 == "carol")
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(carol_listed().await, "carol was forgotten at once");
+
+    // A sample read after it did, and still lacking the process, ends the session.
+    eventually("carol to be forgotten", || async { !carol_listed().await }).await;
+    daemon.stop().await;
+}
+
+#[tokio::test]
 async fn test_acquire_on_idle_machine_is_granted_at_once() {
     let daemon = Daemon::start().await;
     let acquired = daemon.acquire_build(alice(), 0).await;
@@ -432,6 +460,45 @@ async fn test_lease_of_a_dead_holder_expires() {
     .await;
     let expired = daemon.leases("?state=expired").await;
     assert_eq!(expired[0].id, lease.id);
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn test_lease_of_a_holder_the_last_sample_does_not_list_yet_is_not_expired() {
+    // A script that starts its holder and asks for a lease at once meets a sample that was read
+    // before the holder existed. The holder is alive, since it just made the request.
+    let daemon = Daemon::start().await;
+    let carol = holder("carol", CAROL_PID, 300);
+
+    let lease = daemon.acquire_build(carol, 0).await.lease;
+    assert_ne!(lease.state, LeaseState::Expired, "{lease:?}");
+
+    // The samples from here on list it, and hold the lease whatever came before.
+    daemon
+        .machine
+        .lock()
+        .unwrap()
+        .processes
+        .push(process(CAROL_PID, 300));
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!(
+        daemon.heartbeat_state(lease.id, "carol").await,
+        LeaseState::Active
+    );
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn test_lease_of_a_holder_the_samples_never_list_expires() {
+    // The same start, but the process is gone: a sample read after the request lacks it.
+    let daemon = Daemon::start().await;
+    let carol = holder("carol", CAROL_PID, 300);
+
+    let lease = daemon.acquire_build(carol, 0).await.lease;
+    eventually("the lease to expire", || async {
+        daemon.heartbeat_state(lease.id, "carol").await == LeaseState::Expired
+    })
+    .await;
     daemon.stop().await;
 }
 

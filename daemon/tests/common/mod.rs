@@ -31,6 +31,8 @@ use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
 pub const TOKEN: &str = "test-token";
 pub const ALICE_PID: u32 = 4_242;
 pub const BOB_PID: u32 = 5_353;
+/// A holder no machine in these tests lists until a test adds it.
+pub const CAROL_PID: u32 = 6_464;
 
 pub struct FakeSampler(Arc<Mutex<RawSample>>);
 

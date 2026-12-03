@@ -378,6 +378,12 @@ heartbeat_ttl_secs = 900
                 Get-Content $log[1]
             }
         }
+        # Why a lease ended is only here: each transition is logged with its reason.
+        $daemonLog = Join-Path $userHome '.allot\logs\allotd.log'
+        if (Test-Path $daemonLog) {
+            Write-Host '--- the last lines of the allotd log'
+            Get-Content $daemonLog -Tail 60
+        }
     }
     Remove-Item -Recurse -Force -Path $work -ErrorAction SilentlyContinue
 }
