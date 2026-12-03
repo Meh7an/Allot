@@ -86,10 +86,12 @@ done
 
 echo "--- release $old, installed with install.sh into a throwaway HOME"
 mkdir -p "$home/.local/bin" "$home/.allot"
-# A port of its own, and a heartbeat timeout longer than this script, since nothing here sends
-# heartbeats.
-printf '[daemon]\nport = %s\n\n[leases]\nheartbeat_ttl_secs = 900\n' "$daemon_port" \
-    >"$home/.allot/config.toml"
+# A port of its own; a heartbeat timeout longer than this script, since nothing here sends
+# heartbeats; and no headroom. allotd keeps 15% of the cores out of every grant, and a busy
+# runner (right after the build, the 10 s load average still holds its tail) can use up the
+# other 85% by itself, which leaves nothing for any lease, however small.
+printf '[daemon]\nport = %s\n\n[leases]\nheartbeat_ttl_secs = 900\n\n[admission]\nheadroom_pct = 0\n' \
+    "$daemon_port" >"$home/.allot/config.toml"
 in_home sh "$root/install.sh" --version "$old" --no-claude --no-autostart
 installed=$("$home/.allot/bin/allot" --version)
 [[ $installed == "allot $old" ]] || die "expected allot $old, got $installed"
@@ -113,8 +115,12 @@ read -r holder_pid holder_start < <(
 ) || die "the probe report has no ancestry: $(cat "$report")"
 [[ $holder_pid == "$holder" ]] ||
     die "the probe found holder $holder_pid, not $holder: $(cat "$report")"
-body=$(printf '{"holder":{"session":"e2e-update","pid":%s,"pid_start_time":%s},"profile":{"class":"light"},"kind":"normal","label":"e2e update","wait_timeout_secs":10}' \
-    "$holder_pid" "$holder_start")
+# The lease reserves nothing, so no machine load can keep it queued: what this test checks is
+# that a lease outlives the restart, not what it asks for. With no headroom (above) the free
+# cores are never below zero, so a request for zero always fits.
+profile='{"custom":{"cores":0,"ram_mb":0,"gpu_pct":0,"vram_mb":0,"est_secs":30}}'
+body=$(printf '{"holder":{"session":"e2e-update","pid":%s,"pid_start_time":%s},"profile":%s,"kind":"normal","label":"e2e update","wait_timeout_secs":10}' \
+    "$holder_pid" "$holder_start" "$profile")
 response=$(curl -fsS -X POST -H "Authorization: Bearer $(cat "$home/.allot/token")" \
     -H 'Content-Type: application/json' -d "$body" "$api/leases")
 lease=$(jq -r .lease.id <<<"$response")
