@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-04
+
 ### Added
 
 - `allot update` installs the latest release: it downloads the archive (on Windows the setup),
@@ -40,6 +42,12 @@ All notable changes to this project are documented in this file. The format foll
   `GET /ui/state`, with their schemas in `contract/`.
 - `allot-updater`, a new crate that finds, downloads and checks releases. It is internal to
   Allot and has no stable API.
+- macOS: `allot-<version>.dmg`, a window to drag Allot onto Applications. Allot.app now carries
+  `allot`, `allotd` and `allot-mcp`. The first run of a new app version installs them with its
+  own `allot install` when `~/.allot/bin` holds older ones or none, which restarts allotd
+  through its LaunchAgent and sets up Claude Code, and a notification says so. A later run that
+  finds an older allotd offers Update Service in the panel and in Settings. The app never
+  replaces a newer allotd.
 
 ### Changed
 
@@ -50,6 +58,8 @@ All notable changes to this project are documented in this file. The format foll
 - Windows: the logon task starts allotd at normal priority. Task Scheduler's default is below
   normal, where allotd got no CPU time while other work kept every core busy and stopped
   answering. A task from an earlier install is registered again at normal priority.
+- `allot install` on macOS clears the quarantine flag of the binaries it copies, so Gatekeeper
+  does not stop a copy that came from a downloaded DMG or archive.
 
 ### Fixed
 
@@ -57,28 +67,13 @@ All notable changes to this project are documented in this file. The format foll
   app again, instead of leaving no icon until the next sign-in.
 - Windows: a tray app file that an install cannot replace keeps its name, instead of staying
   renamed aside and missing from the tray app.
-
-## [0.6.1] - 2026-11-21
-
-### Added
-
-- macOS: `allot-<version>.dmg`, a window to drag Allot onto Applications. Allot.app now carries
-  `allot`, `allotd` and `allot-mcp`. The first run of a new app version installs them with its
-  own `allot install` when `~/.allot/bin` holds older ones or none, which restarts allotd
-  through its LaunchAgent and sets up Claude Code, and a notification says so. A later run that
-  finds an older allotd offers Update Service in the panel and in Settings. The app never
-  replaces a newer allotd.
-
-### Changed
-
-- `allot install` on macOS clears the quarantine flag of the binaries it copies, so Gatekeeper
-  does not stop a copy that came from a downloaded DMG or archive.
-
-### Fixed
-
 - Settings in every panel say plainly when the service running is older than the panel and has
   no settings routes, with Restart Service and Open Logs, instead of reporting an answer
   Settings can't use. Reasons from allotd start with a capital letter in every banner.
+- A lease no longer expires as "holder process exited" when its holder started after the sample
+  allotd checks it against, which is up to a second old. A script that started its holder and
+  asked for a lease at once, or right after allotd restarted, could lose it. A holder that exits
+  right after it asks is now noticed up to a second later.
 
 ## [0.6.0] - 2026-11-21
 
@@ -413,8 +408,8 @@ First public release.
 - A logon task for autostart, and a runbook for health checks, troubleshooting, and
   configuration.
 
-[Unreleased]: https://github.com/meh7an/allot/compare/v0.6.1...HEAD
-[0.6.1]: https://github.com/meh7an/allot/compare/v0.6.0...v0.6.1
+[Unreleased]: https://github.com/meh7an/allot/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/meh7an/allot/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/meh7an/allot/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/meh7an/allot/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/meh7an/allot/compare/v0.3.0...v0.4.0

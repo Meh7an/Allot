@@ -168,7 +168,7 @@ No root needed. Linux packages are published from v0.3.0 on.
 The [install script](#the-install-script) does this for you. By hand:
 
 ```bash
-version=0.6.1
+version=0.7.0
 target=x86_64-unknown-linux-gnu    # or aarch64-unknown-linux-gnu
 base=https://github.com/meh7an/allot/releases/download/v$version
 curl -fLO "$base/allot-$version-$target.tar.gz"
@@ -241,7 +241,7 @@ folder first; `kpackagetool6 -i apps/kde/tech.mehran.allot` takes the folder as 
 ## macOS
 
 Needs Apple Silicon, macOS 14 or newer, and Claude Code. No admin rights. macOS packages are
-published from v0.3.0 on, and the DMG from v0.6.1 on.
+published from v0.3.0 on, and the DMG from v0.7.0 on.
 
 ### The DMG
 
