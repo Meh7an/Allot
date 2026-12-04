@@ -59,6 +59,7 @@ pub(crate) fn sample_session_usage() -> SessionUsage {
             exe: Some(r"C:\Users\dev\.cargo\bin\cargo.exe".into()),
             usage: cargo,
         }],
+        gaps: Vec::new(),
     }
 }
 

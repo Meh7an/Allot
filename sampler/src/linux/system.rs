@@ -138,6 +138,8 @@ impl Sampler for SystemSampler {
                         gpu_pct: process_gpu.gpu_pct,
                         vram_mb: process_gpu.vram_mb,
                     },
+                    job: None,
+                    session_id: process.session_id().map(Pid::as_u32),
                 }
             })
             .collect();

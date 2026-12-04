@@ -35,14 +35,16 @@ public sealed class SettingsSessionTests
     }
 
     [TestMethod]
-    public async Task TheLinuxGroupShowsOnlyOnLinux()
+    public async Task TheLinuxAndWindowsGroupsShowOnlyOnTheirPlatform()
     {
         var linux = await LoadAsync(Platform.Linux);
         var windows = await LoadAsync(Platform.Windows);
 
         CollectionAssert.AreEqual(Strings("connection", "updates", "linux"), GroupIds(linux.Session));
-        CollectionAssert.AreEqual(Strings("connection", "updates"), GroupIds(windows.Session));
+        CollectionAssert.AreEqual(
+            Strings("connection", "updates", "windows"), GroupIds(windows.Session));
         Assert.IsNull(windows.Session.Setting("linux.scopes"));
+        Assert.IsNull(linux.Session.Setting("windows.strict_jobs"));
     }
 
     [TestMethod]

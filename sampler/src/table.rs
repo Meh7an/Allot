@@ -69,6 +69,16 @@ fn all_processes() -> System {
     system
 }
 
+/// The Unix session `process` belongs to. On Windows sysinfo reports the logon session under
+/// the same name, which ties nothing to a Claude session.
+fn unix_session(process: &Process) -> Option<u32> {
+    if cfg!(unix) {
+        process.session_id().map(Pid::as_u32)
+    } else {
+        None
+    }
+}
+
 fn to_raw(process: &Process) -> RawProcess {
     RawProcess {
         pid: process.pid().as_u32(),
@@ -77,6 +87,8 @@ fn to_raw(process: &Process) -> RawProcess {
         exe: None,
         start_time: process.start_time(),
         usage: ResourceUsage::default(),
+        job: None,
+        session_id: unix_session(process),
     }
 }
 
@@ -121,6 +133,18 @@ mod tests {
         let own = table.get(std::process::id()).unwrap();
         assert!(own.start_time > 0);
         assert!(own.parent_pid.is_some());
+    }
+
+    #[test]
+    fn test_raw_processes_carry_the_session_id_on_unix_only() {
+        let system = all_processes();
+        let own = system.process(Pid::from_u32(std::process::id())).unwrap();
+        let session_id = to_raw(own).session_id;
+        if cfg!(unix) {
+            assert!(session_id.is_some());
+        } else {
+            assert_eq!(session_id, None);
+        }
     }
 
     #[test]

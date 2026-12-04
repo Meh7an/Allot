@@ -815,8 +815,9 @@ pub(crate) async fn kill(
     }))
 }
 
-/// The kills of the trees bound to `lease` as the latest sample shows them, sparing every
-/// session the daemon knows of and the daemon itself. A tree the plan refuses is left alone;
+/// The kills of the trees bound to `lease` as the latest sample shows them, and of what its
+/// commands moved out of their trees, sparing every session the daemon knows of and the daemon
+/// itself. A tree the plan refuses is left alone;
 /// the refusal is returned only when no tree can be killed, a hard one before one that only
 /// says no tree runs.
 fn plan_kills(
@@ -833,6 +834,8 @@ fn plan_kills(
     let mut plans = Vec::new();
     let mut hard = None;
     let mut soft = KillRefusal::NotBound;
+    let detached = KillPlan::detached(lease, ledger.leases(), &latest.processes, protected.clone());
+    plans.extend(detached);
     for binding in &lease.bindings {
         match KillPlan::new(binding, &latest.processes, protected.clone()) {
             Ok(plan) => plans.push(plan),

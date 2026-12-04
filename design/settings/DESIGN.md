@@ -65,6 +65,7 @@ lists all have exactly one home:
 | `retention.lease_days`, `history_days`, `keep_runs_per_job`, `max_job_runs` | Leases | History (Advanced) |
 | `daemon.port`, `hook.fail_open` | Service | Connection (port under Advanced) |
 | `linux.scopes`, `enforce_cpu`, `enforce_memory` | Service | Linux |
+| `windows.strict_jobs` | Service | Windows |
 
 The Linux group shows only on GNOME and KDE. M1.1's spec carries a `platforms` field so the
 panels hide it without hard-coding.
@@ -319,6 +320,12 @@ buttons **Stop service** and **Cancel**. (M2.1 keeps it stopped.)
 | `linux.scopes` | Run each lease in its own systemd scope | Gives exact CPU and memory use, and a kill that ends every process at once. Needs cgroup v2 and a systemd user session. | On/off | On |
 | `linux.enforce_cpu` | Cap jobs at their reserved cores | A job that outgrows its lease is slowed down, not stopped. | On/off; disabled with "Needs systemd scopes." while scopes are off | Off |
 | `linux.enforce_memory` | Slow down jobs above their reserved memory | Memory above the reservation is throttled. A job is never stopped for memory. | On/off; same | Off |
+
+**Windows** (tray only; Long-Running Jobs M2.3)
+
+| Key | Label | Help | Control | Default |
+|-----|-------|------|---------|---------|
+| `windows.strict_jobs` | Count processes that leave a command's process tree | Keeps every process a session starts in its job, so scripts and launchers still count in the session. A program that insists on leaving the job fails to start; turn this off if one does. Applies to sessions that start afterwards. | On/off | On |
 
 **Files**: a row "Config file" with the path (`~/.allot/config.toml` in the platform's form) and
 **Open file** plus **Show in folder** (Windows: Show in File Explorer; macOS: Show in Finder).

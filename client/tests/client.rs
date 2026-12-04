@@ -56,6 +56,8 @@ fn machine() -> RawSample {
             exe: None,
             start_time: 100,
             usage: ResourceUsage::default(),
+            job: None,
+            session_id: None,
         }],
         gpus: vec![],
         drives: vec![],

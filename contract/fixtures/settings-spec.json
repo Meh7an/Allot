@@ -964,6 +964,26 @@
               }
             }
           ]
+        },
+        {
+          "id": "windows",
+          "label": "Windows",
+          "settings": [
+            {
+              "key": "windows.strict_jobs",
+              "label": "Count processes that leave a command's process tree",
+              "help": "Keeps every process a session starts in its job, so scripts and launchers still count in the session. A program that insists on leaving the job fails to start; turn this off if one does. Applies to sessions that start afterwards.",
+              "control": {
+                "kind": "switch",
+                "default": true
+              },
+              "advanced": false,
+              "needs_restart": false,
+              "platforms": [
+                "windows"
+              ]
+            }
+          ]
         }
       ]
     }

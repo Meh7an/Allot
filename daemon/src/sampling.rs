@@ -1,20 +1,21 @@
 //! The sampling thread and the task that turns its samples into snapshots and ledger ticks.
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     thread,
     time::{Duration, Instant},
 };
 
 use allot_core::{
     binding::{self, BindOutcome},
+    gaps,
     idle::{IdleWatch, QUICK_OVERRUN_MS, quick_overruns},
     ledger::Ledger,
     process::ProcessTable,
     sampler::{RawSample, Sampler, SnapshotBuilder},
 };
 use allot_shared::types::{
-    BoundProcess, EndCause, Holder, JobRun, Lease, LeaseBinding, LeaseId, LeaseState,
+    BoundProcess, EndCause, Holder, JobRun, Lease, LeaseBinding, LeaseId, LeaseState, SessionKey,
 };
 use anyhow::Context;
 use tokio::sync::{mpsc, watch};
@@ -28,6 +29,29 @@ use crate::{
 /// Once-a-second CPU loads the flyout's sparkline shows.
 const CPU_HISTORY: usize = 24;
 
+/// Whether the sampler measures sessions through holder jobs, so a holder outside a strict
+/// job leaves its session's measurement incomplete.
+const HOLDER_JOBS: bool = cfg!(windows);
+
+/// What the sampling thread tells the sampler before each sample.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tracked {
+    /// The live sessions' holders.
+    pub holders: Vec<Holder>,
+    /// `windows.strict_jobs`: whether holders tracked from now on get a strict job.
+    pub strict_jobs: bool,
+}
+
+impl Tracked {
+    /// No holders yet, with the strictness `state`'s settings ask for.
+    pub fn initial(state: &AppState) -> Self {
+        Self {
+            holders: Vec::new(),
+            strict_jobs: state.settings().config.windows.strict_jobs,
+        }
+    }
+}
+
 /// Creates the sampler on the sampling thread. The Windows sampler holds PDH handles that
 /// cannot move between threads, so it must be built where it is used.
 pub type SamplerFactory = Box<dyn FnOnce() -> allot_shared::Result<Box<dyn Sampler>> + Send>;
@@ -35,7 +59,7 @@ pub type SamplerFactory = Box<dyn FnOnce() -> allot_shared::Result<Box<dyn Sampl
 type SampleResult = allot_shared::Result<RawSample>;
 
 /// Starts the sampling thread. It samples every `interval` until the receiver is dropped, and
-/// before each sample hands the sampler the latest `holders`.
+/// before each sample hands the sampler the latest `tracked` holders and job strictness.
 ///
 /// # Errors
 ///
@@ -43,7 +67,7 @@ type SampleResult = allot_shared::Result<RawSample>;
 pub fn spawn_sampler(
     factory: SamplerFactory,
     interval: Duration,
-    holders: watch::Receiver<Vec<Holder>>,
+    tracked: watch::Receiver<Tracked>,
 ) -> anyhow::Result<mpsc::Receiver<SampleResult>> {
     let (sender, receiver) = mpsc::channel(4);
     thread::Builder::new()
@@ -61,8 +85,9 @@ pub fn spawn_sampler(
             loop {
                 next += interval;
                 thread::sleep(next.saturating_duration_since(Instant::now()));
-                let tracked = holders.borrow().clone();
-                sampler.track_holders(&tracked);
+                let latest = tracked.borrow().clone();
+                sampler.set_strict_jobs(latest.strict_jobs);
+                sampler.track_holders(&latest.holders);
                 if sender.blocking_send(sampler.sample()).is_err() {
                     return;
                 }
@@ -74,11 +99,11 @@ pub fn spawn_sampler(
 
 /// Folds samples into snapshots, ticks the ledger, finds the processes of bound commands, and
 /// ends leases their holder forgot after each one, until the sampling thread stops. Sends the
-/// live sessions' holders to the sampling thread through `holders`.
+/// live sessions' holders and the job strictness to the sampling thread through `tracked`.
 pub async fn run(
     state: AppState,
     mut samples: mpsc::Receiver<SampleResult>,
-    holders: watch::Sender<Vec<Holder>>,
+    tracked: watch::Sender<Tracked>,
 ) {
     let mut builder = SnapshotBuilder::new();
     let mut cpu_history = VecDeque::with_capacity(CPU_HISTORY);
@@ -86,8 +111,11 @@ pub async fn run(
     while let Some(sample) = samples.recv().await {
         match sample {
             Ok(raw) => {
-                let sessions = ingest(&state, &mut builder, &mut cpu_history, &mut idle, raw).await;
-                holders.send_replace(sessions);
+                let holders = ingest(&state, &mut builder, &mut cpu_history, &mut idle, raw).await;
+                tracked.send_replace(Tracked {
+                    holders,
+                    strict_jobs: state.settings().config.windows.strict_jobs,
+                });
             }
             Err(error) => tracing::warn!("sampling failed: {error}"),
         }
@@ -104,7 +132,19 @@ async fn ingest(
 ) -> Vec<Holder> {
     let processes = ProcessTable::at(&raw.processes, raw.taken_at_ms);
     let sessions = state.live_sessions(&processes);
-    let snapshot = builder.build(raw, &sessions);
+    let snapshot = {
+        let ledger = state.ledger.lock().await;
+        let scoped = scoped_sessions(ledger.leases(), state.scopes.members());
+        let mut snapshot = builder.build_scoped(raw, &sessions, scoped);
+        gaps::fill_gaps(
+            &mut snapshot.sessions,
+            ledger.leases(),
+            &processes,
+            now_ms(),
+            HOLDER_JOBS,
+        );
+        snapshot
+    };
     if cpu_history.len() == CPU_HISTORY {
         cpu_history.pop_front();
     }
@@ -140,6 +180,21 @@ async fn ingest(
         routes::store_job_run(state, run).await;
     }
     sessions
+}
+
+/// The session of each process in a lease's scope, from `members` by lease.
+fn scoped_sessions(
+    leases: &[Lease],
+    members: Vec<(LeaseId, Vec<u32>)>,
+) -> HashMap<u32, SessionKey> {
+    members
+        .into_iter()
+        .filter_map(|(id, pids)| {
+            let lease = leases.iter().find(|lease| lease.id == id)?;
+            Some((lease.holder.session.clone(), pids))
+        })
+        .flat_map(|(session, pids)| pids.into_iter().map(move |pid| (pid, session.clone())))
+        .collect()
 }
 
 /// Ends, as expired, the active leases whose command has ended and whose holder's session
@@ -316,6 +371,8 @@ mod tests {
             exe: None,
             start_time,
             usage: ResourceUsage::default(),
+            job: None,
+            session_id: None,
         }
     }
 
@@ -372,6 +429,15 @@ mod tests {
             declared_cores: None,
             isolation: None,
         }
+    }
+
+    #[test]
+    fn test_scoped_sessions_names_the_holder_of_each_scope() {
+        let leases = [lease(1, Vec::new())];
+        let members = vec![(LeaseId(1), vec![300, 301]), (LeaseId(9), vec![400])];
+        let scoped = scoped_sessions(&leases, members);
+        assert_eq!(scoped.len(), 2);
+        assert_eq!(scoped[&301], leases[0].holder.session);
     }
 
     #[test]

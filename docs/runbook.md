@@ -170,6 +170,20 @@ before it moved into the scope. A scope that holds a nested Claude session or an
 left to the tree kill, which spares them. Releasing a lease never ends what still runs in its
 scope, such as a job started in the background.
 
+On Windows with `windows.strict_jobs` on, Kill also ends what a command moved out of its tree:
+processes in the session's job whose parent exited, such as the script of `bash script.sh`
+(Git Bash's runtime cuts it from the tree) or a `start` launch, that started after the lease's
+first report. One that started while a command of another lease of the same session ran may be
+that lease's, so it is left running.
+
+Each session in `GET /snapshot` lists `gaps` while a bound command runs and allotd knows the
+measurement may miss load: `no_holder_job` (Windows, the session runs without a strict job),
+`left_job` (Windows, a process of the command runs outside the job, as the Microsoft Store
+`pwsh.exe` does), or `launcher` (`wsl`, `docker`, `podman`, `schtasks`, `systemd-run`,
+`launchctl` and similar run load where no session's processes are). On Linux and macOS a process
+whose parent exited still counts in its session through the Unix session ID of the call's shell,
+and on Linux through the lease's scope.
+
 Remove (`allot remove <id>`) ends a queued lease before it starts. Either way the session gets
 a notice through its next hook call or MCP tool result, and Claude tells you and asks whether
 to retry or skip. The notice is delivered once.
@@ -506,6 +520,7 @@ are rejected. `allot classes` prints the classifier rules and class profiles in 
 | `linux.scopes` | true | Linux: run each lease's command in a systemd scope of its own (`allot-<id>-<grant time>-<tag>.scope`), which gives its exact CPU time and memory and a kill that ends it at once. Needs cgroup v2 and a systemd user session; without them leases follow their process tree. |
 | `linux.enforce_cpu` | false | Linux: cap a lease's scope at its reserved cores (`CPUQuota`). |
 | `linux.enforce_memory` | false | Linux: throttle a lease's scope above its reserved RAM (`MemoryHigh`); it is never killed for memory. |
+| `windows.strict_jobs` | true | Windows: put each session's `claude.exe` in a job its processes cannot leave, so load a command moves out of its process tree (the script tree of `bash script.sh`, `start`, `Start-Process`) still counts in the session, and Kill ends it. A program that asks to leave the job fails to start ("access denied"); turn this off if one does. Off lets processes leave, as before, and marks a running command's measurement incomplete. Applies to sessions allotd starts tracking afterwards. The Microsoft Store `pwsh.exe` always runs outside the job; while it runs under a bound command the measurement is incomplete. |
 | `[classes.<class>]` | built in | Profiles of `light`, `cpu_heavy`, `gpu_heavy`, `mixed`: `cores` (0 to 4096), `ram_mb`, `gpu_pct`, `vram_mb`, `est_secs`, and `min_cores` (see Minimum cores). A table changes only the keys it names; without `min_cores`, the minimum follows `cores`. |
 | `[presets.<name>]` | built in | `cpu_small`, `cpu_medium`, `gpu_small`, `quick`, `low_impact`, with the same keys as a class. A new name adds a preset, which needs at least `cores` and `ram_mb` (GPU and VRAM default to 0, the run time to 300 s). |
 | `[[classifier.rules]]` | built in | Heavy-command rules. A list here replaces the default list. |

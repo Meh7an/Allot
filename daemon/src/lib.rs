@@ -97,9 +97,9 @@ pub async fn serve(
     ));
     restore_leftovers(&state).await?;
     adopt_scopes(&state).await;
-    let (holders, tracked) = watch::channel(Vec::new());
+    let (tracking, tracked) = watch::channel(sampling::Tracked::initial(&state));
     let samples = sampling::spawn_sampler(options.sampler, options.sample_interval, tracked)?;
-    let sampling = tokio::spawn(sampling::run(state.clone(), samples, holders));
+    let sampling = tokio::spawn(sampling::run(state.clone(), samples, tracking));
     let upkeep = tokio::spawn(maintenance::run(state.clone(), options.maintenance));
     let updating = tokio::spawn(updates::run(state.clone()));
 

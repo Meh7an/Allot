@@ -543,6 +543,7 @@ mod tests {
                 },
                 cores_10s: 2.3,
                 processes: vec![],
+                gaps: Vec::new(),
             }],
             unattributed: ResourceUsage::default(),
             drives: Vec::new(),

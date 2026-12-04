@@ -30,6 +30,11 @@ pub trait Sampler {
     /// count a holder's descendants more exactly than per process may do so for them. A
     /// holder left out of a later call is no longer tracked. The default does nothing.
     fn track_holders(&mut self, _holders: &[Holder]) {}
+
+    /// Whether a sampler that tracks holders in jobs makes the jobs of holders it starts
+    /// tracking from now on refuse breakaway, and reports their members. The default does
+    /// nothing.
+    fn set_strict_jobs(&mut self, _strict: bool) {}
 }
 
 /// One reading of the machine, before averaging and session attribution.
@@ -66,6 +71,25 @@ pub struct RawProcess {
     pub start_time: u64,
     /// Resources the process uses.
     pub usage: ResourceUsage,
+    /// Windows: the holder, by PID and start time, whose strict job the process runs in. A
+    /// process cannot leave a job, so this ties it to the session wherever it moved in the
+    /// tree.
+    pub job: Option<(u32, u64)>,
+    /// Unix: the ID of the session the process belongs to (`getsid`), which it keeps when its
+    /// parent exits and it is re-parented.
+    pub session_id: Option<u32>,
+}
+
+/// What ties a process to a session when its parent chain no longer reaches the session's
+/// holder: its parent exited, or a command moved it out of the tree.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ties {
+    /// Unix sessions a process of a session's tree started, such as each shell Claude Code
+    /// runs a command in, by session ID. Orphans keep their session ID unless they start a
+    /// session of their own.
+    pub unix_sessions: HashMap<u32, SessionKey>,
+    /// Linux: the processes in a lease's cgroup scope, by the session holding the lease.
+    pub scoped: HashMap<u32, SessionKey>,
 }
 
 /// One GPU adapter in a [`RawSample`].
@@ -179,6 +203,8 @@ pub struct SnapshotBuilder {
     cpu: RollingWindow,
     gpus: HashMap<String, EngineWindows>,
     sessions: HashMap<SessionKey, RollingWindow>,
+    /// Unix sessions started inside a session's tree, remembered while any member runs.
+    unix_sessions: HashMap<u32, SessionKey>,
 }
 
 impl SnapshotBuilder {
@@ -189,10 +215,26 @@ impl SnapshotBuilder {
 
     /// Folds `raw` into the rolling windows and attributes its processes to `sessions`.
     pub fn build(&mut self, raw: RawSample, sessions: &[Holder]) -> Snapshot {
+        self.build_scoped(raw, sessions, HashMap::new())
+    }
+
+    /// [`Self::build`], with the processes `scoped` names counted in their lease's session
+    /// wherever they run.
+    pub fn build_scoped(
+        &mut self,
+        raw: RawSample,
+        sessions: &[Holder],
+        scoped: HashMap<u32, SessionKey>,
+    ) -> Snapshot {
         self.cpu.push(raw.cpu_total_pct);
         self.gpus
             .retain(|luid, _| raw.gpus.iter().any(|gpu| &gpu.luid == luid));
-        let (mut sessions, mut unattributed) = attribute(&raw.processes, sessions);
+        self.remember_unix_sessions(&raw.processes, sessions);
+        let ties = Ties {
+            unix_sessions: self.unix_sessions.clone(),
+            scoped,
+        };
+        let (mut sessions, mut unattributed) = attribute(&raw.processes, sessions, &ties);
         reconcile_gpu(&raw.gpus, &mut sessions, &mut unattributed);
         self.roll_sessions(&mut sessions);
         let gpus = raw
@@ -230,6 +272,33 @@ impl SnapshotBuilder {
         }
     }
 
+    /// Remembers the Unix sessions that processes of a session's tree lead, apart from the
+    /// holder's own, and forgets those no process belongs to any more. The kernel keeps a
+    /// session's ID from being reused while a member runs.
+    fn remember_unix_sessions(&mut self, processes: &[RawProcess], sessions: &[Holder]) {
+        let live: HashSet<u32> = processes
+            .iter()
+            .filter_map(|process| process.session_id)
+            .collect();
+        self.unix_sessions.retain(|id, _| live.contains(id));
+        let table = process_table(processes);
+        let roots = live_roots(&table, sessions);
+        for leader in processes
+            .iter()
+            .filter(|process| process.session_id == Some(process.pid))
+        {
+            let Some(index) = owning_session(leader, &table, &roots) else {
+                continue;
+            };
+            let holder = &sessions[index];
+            let holder_session = table.get(&holder.pid).and_then(|root| root.session_id);
+            if holder_session != Some(leader.pid) {
+                self.unix_sessions
+                    .insert(leader.pid, holder.session.clone());
+            }
+        }
+    }
+
     /// Folds each session's CPU load into its own window and fills in its 10 s average. A
     /// session left out of a sample loses its window.
     fn roll_sessions(&mut self, sessions: &mut [SessionUsage]) {
@@ -253,25 +322,22 @@ impl SnapshotBuilder {
 ///
 /// A process belongs to the session whose root is its nearest ancestor (or itself). Roots
 /// are matched on PID and start time, and the walk up stops at a parent that started after
-/// its child: Windows reuses PIDs, so such a parent is an unrelated process. A session whose
-/// root is not running is still listed, with zero usage.
+/// its child: Windows reuses PIDs, so such a parent is an unrelated process. A process the
+/// walk leaves out still belongs to a session through its holder's job, a Unix session of
+/// `ties`, or a lease scope of `ties`, in that order. A session whose root is not running is
+/// still listed, with zero usage.
 pub fn attribute(
     processes: &[RawProcess],
     sessions: &[Holder],
+    ties: &Ties,
 ) -> (Vec<SessionUsage>, ResourceUsage) {
-    let table: HashMap<u32, &RawProcess> = processes
-        .iter()
-        .map(|process| (process.pid, process))
-        .collect();
-    let roots: HashMap<u32, usize> = sessions
+    let table = process_table(processes);
+    let roots = live_roots(&table, sessions);
+    let by_key: HashMap<&SessionKey, usize> = sessions
         .iter()
         .enumerate()
-        .filter(|(_, holder)| {
-            table
-                .get(&holder.pid)
-                .is_some_and(|root| root.start_time == holder.pid_start_time)
-        })
-        .map(|(index, holder)| (holder.pid, index))
+        .filter(|(_, holder)| roots.contains_key(&holder.pid))
+        .map(|(index, holder)| (&holder.session, index))
         .collect();
 
     let mut usages: Vec<SessionUsage> = sessions
@@ -281,11 +347,14 @@ pub fn attribute(
             usage: ResourceUsage::default(),
             cores_10s: 0.0,
             processes: Vec::new(),
+            gaps: Vec::new(),
         })
         .collect();
     let mut unattributed = ResourceUsage::default();
     for process in processes {
-        match owning_session(process, &table, &roots) {
+        let owner = owning_session(process, &table, &roots)
+            .or_else(|| tied_session(process, sessions, &roots, &by_key, ties));
+        match owner {
             Some(index) => {
                 let session = &mut usages[index];
                 session.usage += process.usage;
@@ -329,6 +398,50 @@ fn reconcile_gpu(gpus: &[RawGpu], sessions: &mut [SessionUsage], unattributed: &
     }
     unattributed.vram_mb = vram_used_mb.saturating_sub(session_vram_mb);
     unattributed.gpu_pct = (busiest_pct - session_gpu_pct).max(0.0);
+}
+
+fn process_table(processes: &[RawProcess]) -> HashMap<u32, &RawProcess> {
+    processes
+        .iter()
+        .map(|process| (process.pid, process))
+        .collect()
+}
+
+/// The index in `sessions` of each holder that runs, by its PID.
+fn live_roots(table: &HashMap<u32, &RawProcess>, sessions: &[Holder]) -> HashMap<u32, usize> {
+    sessions
+        .iter()
+        .enumerate()
+        .filter(|(_, holder)| {
+            table
+                .get(&holder.pid)
+                .is_some_and(|root| root.start_time == holder.pid_start_time)
+        })
+        .map(|(index, holder)| (holder.pid, index))
+        .collect()
+}
+
+/// The session a process outside every tree still belongs to, if any.
+fn tied_session(
+    process: &RawProcess,
+    sessions: &[Holder],
+    roots: &HashMap<u32, usize>,
+    by_key: &HashMap<&SessionKey, usize>,
+    ties: &Ties,
+) -> Option<usize> {
+    let in_job = process.job.and_then(|(pid, start_time)| {
+        roots
+            .get(&pid)
+            .copied()
+            .filter(|&index| sessions[index].pid_start_time == start_time)
+    });
+    in_job.or_else(|| {
+        process
+            .session_id
+            .and_then(|id| ties.unix_sessions.get(&id))
+            .or_else(|| ties.scoped.get(&process.pid))
+            .and_then(|session| by_key.get(session).copied())
+    })
 }
 
 fn owning_session(
@@ -375,6 +488,8 @@ mod tests {
             exe: Some(format!(r"C:\bin\p{pid}.exe")),
             start_time,
             usage: usage(cores, 100),
+            job: None,
+            session_id: None,
         }
     }
 
@@ -482,7 +597,7 @@ mod tests {
             process(300, Some(1), 30, 4.0),
         ];
         let sessions = [holder("a", 100, 10), holder("b", 200, 20)];
-        let (usages, unattributed) = attribute(&processes, &sessions);
+        let (usages, unattributed) = attribute(&processes, &sessions, &Ties::default());
 
         assert_eq!(pids(&usages[0]), [102, 101, 100]);
         assert_eq!(usages[0].usage, usage(5.5, 300));
@@ -499,7 +614,7 @@ mod tests {
             process(151, Some(150), 16, 1.0),
         ];
         let sessions = [holder("outer", 100, 10), holder("inner", 150, 15)];
-        let (usages, _) = attribute(&processes, &sessions);
+        let (usages, _) = attribute(&processes, &sessions, &Ties::default());
         assert_eq!(pids(&usages[0]), [100]);
         assert_eq!(pids(&usages[1]), [150, 151]);
     }
@@ -510,7 +625,8 @@ mod tests {
             process(100, None, 99, 1.0),
             process(101, Some(100), 100, 1.0),
         ];
-        let (usages, unattributed) = attribute(&processes, &[holder("a", 100, 10)]);
+        let (usages, unattributed) =
+            attribute(&processes, &[holder("a", 100, 10)], &Ties::default());
         assert!(usages[0].processes.is_empty());
         assert_eq!(usages[0].usage, ResourceUsage::default());
         assert_eq!(unattributed, usage(2.0, 200));
@@ -519,7 +635,8 @@ mod tests {
     #[test]
     fn test_attribute_parent_younger_than_child_stops_walk() {
         let processes = [process(100, None, 10, 1.0), process(5, Some(100), 5, 1.0)];
-        let (usages, unattributed) = attribute(&processes, &[holder("a", 100, 10)]);
+        let (usages, unattributed) =
+            attribute(&processes, &[holder("a", 100, 10)], &Ties::default());
         assert_eq!(pids(&usages[0]), [100]);
         assert_eq!(unattributed, usage(1.0, 100));
     }
@@ -527,9 +644,121 @@ mod tests {
     #[test]
     fn test_attribute_parent_cycle_terminates() {
         let processes = [process(1, Some(2), 10, 1.0), process(2, Some(1), 10, 1.0)];
-        let (usages, unattributed) = attribute(&processes, &[holder("a", 9, 9)]);
+        let (usages, unattributed) = attribute(&processes, &[holder("a", 9, 9)], &Ties::default());
         assert!(usages[0].processes.is_empty());
         assert_eq!(unattributed, usage(2.0, 200));
+    }
+
+    fn in_job(pid: u32, start_time: u64, job: (u32, u64)) -> RawProcess {
+        RawProcess {
+            job: Some(job),
+            // The parent exited: the tree walk cannot reach the holder.
+            ..process(pid, Some(99), start_time, 1.0)
+        }
+    }
+
+    fn in_session(pid: u32, parent_pid: Option<u32>, start_time: u64, sid: u32) -> RawProcess {
+        RawProcess {
+            session_id: Some(sid),
+            ..process(pid, parent_pid, start_time, 1.0)
+        }
+    }
+
+    #[test]
+    fn test_attribute_counts_a_cut_process_in_its_holders_job() {
+        let processes = [
+            in_job(100, 10, (100, 10)),
+            in_job(300, 30, (100, 10)),
+            in_job(301, 31, (100, 9)),
+        ];
+        let (usages, unattributed) =
+            attribute(&processes, &[holder("a", 100, 10)], &Ties::default());
+        assert_eq!(pids(&usages[0]), [100, 300]);
+        // A job of an earlier holder with the same PID is not this session's.
+        assert_eq!(unattributed, usage(1.0, 100));
+    }
+
+    #[test]
+    fn test_attribute_prefers_the_tree_over_the_job() {
+        let processes = [
+            process(100, None, 10, 0.1),
+            process(200, None, 20, 0.1),
+            RawProcess {
+                job: Some((100, 10)),
+                ..process(201, Some(200), 21, 1.0)
+            },
+        ];
+        let sessions = [holder("a", 100, 10), holder("b", 200, 20)];
+        let (usages, _) = attribute(&processes, &sessions, &Ties::default());
+        assert_eq!(pids(&usages[1]), [201, 200]);
+    }
+
+    #[test]
+    fn test_attribute_counts_unix_session_and_scope_members() {
+        let processes = [
+            process(100, None, 10, 0.1),
+            in_session(300, Some(1), 30, 250),
+            process(400, Some(1), 40, 2.0),
+            process(500, Some(1), 50, 4.0),
+        ];
+        let ties = Ties {
+            unix_sessions: HashMap::from([(250, SessionKey("a".into()))]),
+            scoped: HashMap::from([
+                (400, SessionKey("a".into())),
+                (500, SessionKey("gone".into())),
+            ]),
+        };
+        let (usages, unattributed) = attribute(&processes, &[holder("a", 100, 10)], &ties);
+        assert_eq!(pids(&usages[0]), [400, 300, 100]);
+        assert_eq!(unattributed, usage(4.0, 100));
+    }
+
+    #[test]
+    fn test_snapshot_builder_keeps_a_shells_unix_session_after_the_shell_exits() {
+        let holder_sid = 1;
+        let sample = |processes: Vec<RawProcess>| RawSample {
+            processes,
+            ..raw(0.0, vec![])
+        };
+        let session = [holder("a", 100, 10)];
+        let mut builder = SnapshotBuilder::new();
+        // The holder shares its terminal's session; its shell 200 leads session 200, and the
+        // MCP server 150 stays in the holder's.
+        builder.build(
+            sample(vec![
+                in_session(100, Some(1), 10, holder_sid),
+                in_session(150, Some(100), 15, holder_sid),
+                in_session(200, Some(100), 20, 200),
+                in_session(201, Some(200), 21, 200),
+            ]),
+            &session,
+        );
+        // The shell exited and its `nohup` child was re-parented to init; an unrelated
+        // process in the terminal's session stays out.
+        let after = builder.build(
+            sample(vec![
+                in_session(100, Some(1), 10, holder_sid),
+                in_session(201, Some(1), 21, 200),
+                in_session(400, Some(1), 40, holder_sid),
+            ]),
+            &session,
+        );
+        assert_eq!(after.sessions[0].processes.len(), 2);
+        assert_eq!(after.unattributed.cores, 1.0);
+
+        // Once no process is in it, the session is forgotten.
+        builder.build(
+            sample(vec![in_session(100, Some(1), 10, holder_sid)]),
+            &session,
+        );
+        let reused = builder.build(
+            sample(vec![
+                in_session(100, Some(1), 10, holder_sid),
+                in_session(200, Some(1), 60, 200),
+            ]),
+            &session,
+        );
+        assert_eq!(reused.sessions[0].processes.len(), 1);
     }
 
     #[test]

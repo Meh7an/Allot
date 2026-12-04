@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use allot_shared::{
     platform::{ALLOT_BINARIES, SESSION_ROOTS},
-    types::{Holder, LeaseBinding},
+    types::{Holder, Lease, LeaseBinding, LeaseState},
 };
 
 use crate::{
@@ -232,6 +232,83 @@ impl KillPlan {
         Ok(plan)
     }
 
+    /// Plans the kill of what `lease`'s commands moved out of the process tree (Windows): the
+    /// members of its holder's strict job that the holder's tree no longer reaches, started
+    /// after the lease's first report, and everything below them. A member that started while
+    /// a command of another lease of the session ran may be that lease's, so it is left alone.
+    /// `None` when there is no such process.
+    pub fn detached(
+        lease: &Lease,
+        leases: &[Lease],
+        table: &ProcessTable,
+        protected: Protected,
+    ) -> Option<Self> {
+        let holder = &lease.holder;
+        let job = (holder.pid, holder.pid_start_time);
+        let first_report_ms = lease
+            .bindings
+            .iter()
+            .map(|binding| binding.bound_at_ms)
+            .min()?;
+        let others: Vec<&LeaseBinding> = leases
+            .iter()
+            .filter(|other| {
+                other.id != lease.id
+                    && other.state == LeaseState::Active
+                    && other.holder.session == holder.session
+            })
+            .flat_map(|other| &other.bindings)
+            .filter(|binding| {
+                binding
+                    .root
+                    .is_some_and(|root| table.is_running(root.pid, root.start_time))
+            })
+            .collect();
+        let reaches_holder = |node: &ProcessNode| {
+            ancestry(node.pid, |pid| table.get(pid).cloned())
+                .iter()
+                .any(|ancestor| key(ancestor) == job)
+        };
+        let candidates: HashSet<ProcessKey> = table
+            .iter()
+            .filter(|node| table.job_of(node.pid) == Some(job))
+            .filter(|node| !started_before(node, first_report_ms) && !protected.covers(node))
+            .filter(|node| {
+                others
+                    .iter()
+                    .all(|other| started_before(node, other.bound_at_ms))
+            })
+            .filter(|node| !reaches_holder(node))
+            .map(key)
+            .collect();
+        // The topmost candidates; growing the plan adds the rest below them.
+        let mut tops: Vec<&ProcessNode> = table
+            .iter()
+            .filter(|node| candidates.contains(&key(node)))
+            .filter(|node| {
+                !node
+                    .parent_pid
+                    .and_then(|pid| table.get(pid))
+                    .filter(|parent| parent.start_time <= node.start_time)
+                    .is_some_and(|parent| candidates.contains(&key(parent)))
+            })
+            .collect();
+        if tops.is_empty() {
+            return None;
+        }
+        tops.sort_by_key(|node| (node.start_time, node.pid));
+        let mut plan = Self {
+            bound_at_ms: first_report_ms,
+            protected,
+            planned: tops.into_iter().map(|node| target(node, 0)).collect(),
+            spared: Vec::new(),
+            spared_keys: HashSet::new(),
+            session_leaders: HashMap::new(),
+        };
+        plan.grow(table);
+        Some(plan)
+    }
+
     /// Every process planned so far.
     pub fn planned(&self) -> &[KillTarget] {
         &self.planned
@@ -404,7 +481,10 @@ mod tests {
     };
 
     use super::*;
-    use crate::{sampler::RawProcess, test_support::raw_process};
+    use crate::{
+        sampler::RawProcess,
+        test_support::{active_lease, profile, raw_process},
+    };
 
     /// The command was reported at 100.5 s.
     const REPORT_MS: i64 = 100_500;
@@ -620,6 +700,88 @@ mod tests {
         let plan_b = KillPlan::new(&binding(61, 101), &table, protected_b).unwrap();
         assert_eq!(pids(plan_a.planned()), [20, 21, 22, 23, 24, 25]);
         assert_eq!(pids(plan_b.planned()), [61, 62, 63]);
+    }
+
+    /// `process` in the strict job of session A's holder (PID 10).
+    fn in_job(process: RawProcess) -> RawProcess {
+        RawProcess {
+            job: Some((10, 50)),
+            ..process
+        }
+    }
+
+    /// A lease of session A with the commands `bindings`.
+    fn lease_of_a(id: i64, bindings: Vec<LeaseBinding>) -> Lease {
+        Lease {
+            holder: holder(10, 50),
+            bindings,
+            ..active_lease(id, "s10", profile(4.0, 1_024))
+        }
+    }
+
+    /// The Bash call's root (PID 20) in the job, the script's tree cut from it under a dead
+    /// parent (30, 31), a member older than the report (40), a process outside the job (50),
+    /// the holder's own child (23), and `extra`.
+    fn cut_tree(extra: &[RawProcess]) -> ProcessTable {
+        let mut processes = base();
+        processes[2].job = Some((10, 50));
+        processes.extend([
+            in_job(raw_process(20, Some(10), "bash.exe", 101)),
+            in_job(raw_process(23, Some(20), "sleep.exe", 102)),
+            in_job(raw_process(30, Some(29), "bash.exe", 101)),
+            in_job(raw_process(31, Some(30), "python.exe", 102)),
+            in_job(raw_process(40, Some(39), "node.exe", 60)),
+            raw_process(50, Some(49), "python.exe", 102),
+        ]);
+        processes.extend_from_slice(extra);
+        ProcessTable::new(&processes)
+    }
+
+    #[test]
+    fn test_detached_plans_the_cut_tree_in_the_holders_job() {
+        let table = cut_tree(&[]);
+        let lease = lease_of_a(1, vec![binding(20, 101)]);
+        let plan = KillPlan::detached(
+            &lease,
+            std::slice::from_ref(&lease),
+            &table,
+            protected(&table, &[]),
+        )
+        .unwrap();
+        assert_eq!(pids(plan.planned()), [30, 31]);
+        assert_eq!(plan.planned()[1].depth, 1);
+    }
+
+    #[test]
+    fn test_detached_leaves_what_another_running_lease_may_have_started() {
+        let table = cut_tree(&[in_job(raw_process(60, Some(10), "cmd.exe", 101))]);
+        let lease = lease_of_a(1, vec![binding(20, 101)]);
+        let report = |bound_at_ms| LeaseBinding {
+            bound_at_ms,
+            ..binding(60, 101)
+        };
+
+        // The other lease's command was reported before the script's tree started.
+        let other = lease_of_a(2, vec![report(101_000)]);
+        let leases = [lease.clone(), other];
+        assert!(KillPlan::detached(&lease, &leases, &table, protected(&table, &[])).is_none());
+
+        // It was reported after: the tree can only be this lease's.
+        let other = lease_of_a(2, vec![report(103_500)]);
+        let leases = [lease.clone(), other];
+        let plan = KillPlan::detached(&lease, &leases, &table, protected(&table, &[])).unwrap();
+        assert_eq!(pids(plan.planned()), [30, 31]);
+    }
+
+    #[test]
+    fn test_detached_is_none_without_a_report_or_job_members() {
+        let table = cut_tree(&[]);
+        let unbound = lease_of_a(1, Vec::new());
+        assert!(KillPlan::detached(&unbound, &[], &table, protected(&table, &[])).is_none());
+
+        let table = with(&bash_command());
+        let lease = lease_of_a(1, vec![binding(20, 101)]);
+        assert!(KillPlan::detached(&lease, &[], &table, protected(&table, &[])).is_none());
     }
 
     #[test]

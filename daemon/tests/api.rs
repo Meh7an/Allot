@@ -24,8 +24,8 @@ use allot_shared::{
     },
     config::Config,
     types::{
-        BoundProcess, EndCause, Holder, JobClass, JobProfile, Lease, LeaseBinding, LeaseId,
-        LeaseKind, LeaseState, ResourceUsage, Snapshot,
+        BoundProcess, EndCause, GapCause, Holder, JobClass, JobProfile, Lease, LeaseBinding,
+        LeaseId, LeaseKind, LeaseState, ResourceUsage, Snapshot,
     },
     ui::{Notice, UiState},
 };
@@ -1542,6 +1542,78 @@ async fn test_kill_terminates_the_tree_of_every_call_bound_to_the_lease() {
     assert_eq!(killed.untouched_reason, None);
     let notices = daemon.notices("alice").await;
     assert_eq!(notices[0].tool_use_id.as_deref(), Some("toolu_tail"));
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn test_kill_also_ends_what_the_command_moved_out_of_its_tree() {
+    let daemon = Daemon::start().await;
+    let lease = daemon.acquire_build(alice(), 0).await.lease;
+    let bound = daemon.bind(lease.id, "alice", "toolu_script").await;
+    assert_eq!(bound.status(), StatusCode::NO_CONTENT);
+    let mut command = Helper::spawn();
+    daemon.add_process(command.as_child_of(ALICE_PID));
+    // The script's tree: its parent exited, but it runs in alice's strict job.
+    let mut cut = Helper::spawn();
+    let holder = alice();
+    daemon.add_process(RawProcess {
+        job: Some((holder.pid, holder.pid_start_time)),
+        ..cut.as_child_of(999_999)
+    });
+    eventually("the command's process to be bound", || async {
+        let state = daemon.ui_state().await;
+        state.active[0]
+            .process
+            .as_ref()
+            .is_some_and(|process| process.bound && process.pid == command.pid())
+    })
+    .await;
+    let alice_usage = || async {
+        let snapshot: Snapshot = daemon.get("/snapshot").await.json().await.unwrap();
+        snapshot
+            .sessions
+            .into_iter()
+            .find(|session| session.holder == holder)
+            .unwrap()
+    };
+    // The cut tree counts in the session.
+    eventually("the cut process in alice's session", || async {
+        alice_usage()
+            .await
+            .processes
+            .iter()
+            .any(|process| process.pid == cut.pid())
+    })
+    .await;
+    let alice_usage = alice_usage().await;
+    // The fake holder runs in no job, so a Windows allotd cannot see what leaves its tree.
+    let causes: Vec<GapCause> = alice_usage.gaps.iter().map(|gap| gap.cause).collect();
+    let expected = if cfg!(windows) {
+        vec![GapCause::NoHolderJob]
+    } else {
+        Vec::new()
+    };
+    assert_eq!(causes, expected);
+
+    let response = daemon.kill(lease.id).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let killed: KillResponse = response.json().await.unwrap();
+    let mut terminated: Vec<u32> = killed
+        .terminated
+        .iter()
+        .map(|process| process.pid)
+        .collect();
+    terminated.sort_unstable();
+    let mut expected = vec![command.pid(), cut.pid()];
+    expected.sort_unstable();
+    assert_eq!(terminated, expected);
+    for helper in [&mut command, &mut cut] {
+        let status = helper.exit_status();
+        #[cfg(windows)]
+        assert_eq!(status.code(), Some(-1));
+        #[cfg(unix)]
+        assert_eq!(status.signal(), Some(15));
+    }
     daemon.stop().await;
 }
 

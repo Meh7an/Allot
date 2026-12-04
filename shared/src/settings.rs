@@ -828,6 +828,22 @@ fn service(config: &Config) -> SettingsPageSpec {
                     .requires(SCOPES_KEY, SCOPES_NOTE),
                 ],
             ),
+            group(
+                "windows",
+                "Windows",
+                vec![
+                    setting(
+                        "windows.strict_jobs",
+                        "Count processes that leave a command's process tree",
+                        "Keeps every process a session starts in its job, so scripts and \
+                         launchers still count in the session. A program that insists on \
+                         leaving the job fails to start; turn this off if one does. Applies to \
+                         sessions that start afterwards.",
+                        switch(config.windows.strict_jobs),
+                    )
+                    .on(Platform::Windows),
+                ],
+            ),
         ],
     )
 }

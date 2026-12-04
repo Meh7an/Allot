@@ -58,15 +58,16 @@ test("the fixture loads every setting with its view model", async () => {
   assert.deepEqual(session.saveStatus, { kind: "saved" });
 });
 
-test("the Linux group shows only on Linux", async () => {
+test("the Linux and Windows groups show only on their platform", async () => {
   const linux = await loaded({ platform: "linux" });
   const windows = await loaded({ platform: "windows" });
 
   const groups = (/** @type {SettingsSession} */ session) =>
     session.pages.find((page) => page.spec.id === "service")?.groups.map((group) => group.spec.id);
   assert.deepEqual(groups(linux.session), ["connection", "updates", "linux"]);
-  assert.deepEqual(groups(windows.session), ["connection", "updates"]);
+  assert.deepEqual(groups(windows.session), ["connection", "updates", "windows"]);
   assert.equal(windows.session.setting("linux.scopes"), undefined);
+  assert.equal(linux.session.setting("windows.strict_jobs"), undefined);
 });
 
 test("reset shows only for values that differ from the default", async () => {

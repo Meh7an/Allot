@@ -21,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use allot_core::sampler::{Sampler, attribute};
+use allot_core::sampler::{Sampler, Ties, attribute};
 use allot_shared::types::{Holder, SessionKey};
 use windows::{
     Win32::{
@@ -111,7 +111,11 @@ impl Attributed {
 
     fn sample(&mut self, holder: &Holder, job: HANDLE) {
         let raw = self.sampler.sample().unwrap();
-        let (sessions, _) = attribute(&raw.processes, std::slice::from_ref(holder));
+        let (sessions, _) = attribute(
+            &raw.processes,
+            std::slice::from_ref(holder),
+            &Ties::default(),
+        );
         if let Some(at) = self.previous_at_ms {
             let interval_ms = (raw.taken_at_ms - at) as f64;
             self.total_ms += f64::from(sessions[0].usage.cores) * interval_ms;

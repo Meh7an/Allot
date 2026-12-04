@@ -16,6 +16,8 @@ pub const READ_SKEW_MS: i64 = 1_000;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProcessTable {
     nodes: HashMap<u32, ProcessNode>,
+    /// The holder, by PID and start time, whose strict job each process runs in (Windows).
+    jobs: HashMap<u32, (u32, u64)>,
     /// When the sample was stamped, in milliseconds since the Unix epoch; `None` for a table
     /// that does not say, which is taken to be current.
     taken_at_ms: Option<i64>,
@@ -37,6 +39,10 @@ impl ProcessTable {
                     };
                     (process.pid, node)
                 })
+                .collect(),
+            jobs: processes
+                .iter()
+                .filter_map(|process| Some((process.pid, process.job?)))
                 .collect(),
             taken_at_ms: None,
         }
@@ -66,6 +72,11 @@ impl ProcessTable {
     /// The process with `pid`, if it was running.
     pub fn get(&self, pid: u32) -> Option<&ProcessNode> {
         self.nodes.get(&pid)
+    }
+
+    /// The holder, by PID and start time, whose strict job `pid` runs in.
+    pub fn job_of(&self, pid: u32) -> Option<(u32, u64)> {
+        self.jobs.get(&pid).copied()
     }
 
     /// Whether `pid` was running and started at `start_time`, which rules out a reused PID.
@@ -135,6 +146,8 @@ mod tests {
             exe: Some(format!(r"C:\bin\p{pid}.exe")),
             start_time,
             usage: ResourceUsage::default(),
+            job: None,
+            session_id: None,
         }
     }
 

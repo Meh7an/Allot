@@ -56,6 +56,8 @@ pub struct SystemSampler {
     start_times: HashMap<u32, u64>,
     /// Holder jobs, whose exited members' CPU time is added to the holder's own load.
     jobs: HolderJobs,
+    /// The holder whose strict job each process runs in, by PID, as of the last refresh.
+    job_members: HashMap<u32, (u32, u64)>,
 }
 
 #[derive(Debug)]
@@ -116,6 +118,7 @@ impl SystemSampler {
             exe_paths: ExeCache::default(),
             start_times: HashMap::new(),
             jobs: HolderJobs::default(),
+            job_members: HashMap::new(),
         };
         sampler.refresh()?;
         Ok(sampler)
@@ -160,6 +163,9 @@ impl SystemSampler {
         let now = Instant::now();
         let logical_cores = self.system.cpus().len().max(1) as f32;
         self.process_cores = self.cpu_times.update(now, &times, logical_cores);
+        self.job_members = self
+            .jobs
+            .members(times.iter().map(|time| (time.pid, time.start_time)));
         let credits = self
             .jobs
             .unseen_cores(self.cpu_times.interval_ms(), &self.process_cores);
@@ -254,6 +260,10 @@ impl Sampler for SystemSampler {
         self.jobs.track(holders);
     }
 
+    fn set_strict_jobs(&mut self, strict: bool) {
+        self.jobs.set_strict(strict);
+    }
+
     fn sample(&mut self) -> Result<RawSample> {
         self.refresh()?;
         let gpu = match &self.gpu {
@@ -281,6 +291,8 @@ impl Sampler for SystemSampler {
                         gpu_pct: gpu.process_load.get(&pid).copied().unwrap_or_default(),
                         vram_mb: gpu.process_vram_mb.get(&pid).copied().unwrap_or_default(),
                     },
+                    job: self.job_members.get(&pid).copied(),
+                    session_id: None,
                 }
             })
             .collect();

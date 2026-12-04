@@ -216,6 +216,39 @@ pub struct SessionUsage {
     pub cores_10s: f32,
     /// The processes in the subtree, busiest first.
     pub processes: Vec<ProcessUsage>,
+    /// Why the usage may be missing load a running bound command moved where the sampler
+    /// cannot see it; empty when the measurement is complete.
+    #[serde(default)]
+    pub gaps: Vec<MeasurementGap>,
+}
+
+/// One reason a session's usage may be missing load.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeasurementGap {
+    /// What hides the load.
+    pub cause: GapCause,
+    /// The process that shows it, when one does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    /// That process's executable name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// What hides load from a session's measurement while a bound command runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum GapCause {
+    /// Windows: the holder runs without a strict job, so processes that leave its tree are
+    /// not counted.
+    NoHolderJob,
+    /// Windows: a process of the bound command runs outside the holder's job (a Microsoft
+    /// Store app such as its `pwsh.exe`), so what it leaves behind is not counted.
+    LeftJob,
+    /// A program that runs load in a VM, a service or a scheduler (`wsl`, `docker`,
+    /// `schtasks`, `systemd-run`, ...) runs in the session.
+    Launcher,
 }
 
 /// A point-in-time view of the machine.

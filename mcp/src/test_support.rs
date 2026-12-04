@@ -50,6 +50,7 @@ pub(crate) fn snapshot() -> Snapshot {
             exe: None,
             usage: ResourceUsage::default(),
         }],
+        gaps: Vec::new(),
     };
     Snapshot {
         taken_at_ms: 0,

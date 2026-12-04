@@ -98,6 +98,7 @@ pub(crate) fn session_usage(session: &str, cores: f32) -> SessionUsage {
         },
         cores_10s: cores,
         processes: Vec::new(),
+        gaps: Vec::new(),
     }
 }
 
@@ -154,5 +155,7 @@ pub(crate) fn raw_process(
         exe: None,
         start_time,
         usage: ResourceUsage::default(),
+        job: None,
+        session_id: None,
     }
 }

@@ -9,10 +9,16 @@
 //! the job's accounting keeps the CPU time of members that exited. Each refresh, the job's CPU
 //! time minus what its live members were measured with is credited to the holder itself.
 //!
-//! A process cannot leave a job. The job sets no limits and allows breakaway, so the holder and
-//! the processes it starts behave as before. It goes away with its last member.
+//! A process cannot leave a job, so a strict job, one that refuses breakaway, also ties to the
+//! session what a command moves out of its process tree: Git Bash's MSYS runtime asks every
+//! program it starts to break away from a job that allows it, which cuts the tree of `bash
+//! script.sh` from the holder's, and `start` or `Start-Process` launches outlive their parent.
+//! Each process's membership is reported with the sample. A program that insists on breaking
+//! away fails to start in a strict job, so `windows.strict_jobs` turns strictness off; the job
+//! then sets no limits and allows breakaway, and membership is not reported. The setting
+//! applies to holders tracked afterwards. A job goes away with its last member.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use allot_shared::types::Holder;
 use windows::{
@@ -20,7 +26,7 @@ use windows::{
         Foundation::HANDLE,
         System::{
             JobObjects::{
-                AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
+                AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT,
                 JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
                 JOBOBJECT_BASIC_LIMIT_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
                 JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
@@ -43,10 +49,19 @@ const TICKS_PER_MS: f64 = 10_000.0;
 /// A holder process, told apart from a later process with its PID by its start time.
 type HolderKey = (u32, u64);
 
+/// A process, told apart from a later process with its PID by its start time.
+type ProcessKey = (u32, u64);
+
 /// The jobs of the holders the sampler was last told about.
 #[derive(Default)]
 pub(crate) struct HolderJobs {
     holders: HashMap<HolderKey, Tracked>,
+    /// Whether jobs made from now on refuse breakaway.
+    strict: bool,
+    /// The strict job each process was found in, if any. A process joins a job only when it
+    /// starts, or when the job is made for it as a holder, so the answer holds while the set
+    /// of jobs stays the same.
+    memberships: HashMap<ProcessKey, Option<HolderKey>>,
 }
 
 // Job handles would print as bare addresses; the count says more.
@@ -55,6 +70,7 @@ impl std::fmt::Debug for HolderJobs {
         formatter
             .debug_struct("HolderJobs")
             .field("holders", &self.holders.len())
+            .field("strict", &self.strict)
             .finish()
     }
 }
@@ -69,6 +85,8 @@ enum Tracked {
 
 struct HolderJob {
     job: Owned<HANDLE>,
+    /// Whether the job refuses breakaway, so its members are reported.
+    strict: bool,
     /// The job's total CPU time at the previous refresh, or when it was created.
     cpu_ms: Option<f64>,
     /// CPU time live members were measured with beyond the job's total, owed by later credits.
@@ -76,19 +94,63 @@ struct HolderJob {
 }
 
 impl HolderJobs {
+    /// Whether the jobs of holders tracked from now on refuse breakaway.
+    pub(crate) fn set_strict(&mut self, strict: bool) {
+        self.strict = strict;
+    }
+
     /// Starts tracking the holders not tracked yet and forgets the ones left out.
     pub(crate) fn track(&mut self, holders: &[Holder]) {
         let keys: Vec<HolderKey> = holders
             .iter()
             .map(|holder| (holder.pid, holder.pid_start_time))
             .collect();
+        let before = self.holders.len();
         self.holders.retain(|key, _| keys.contains(key));
+        let mut changed = self.holders.len() != before;
         for key in keys {
             if !self.holders.contains_key(&key) {
                 let tracked = self.join(key).map_or(Tracked::Untracked, Tracked::Job);
                 self.holders.insert(key, tracked);
+                changed = true;
             }
         }
+        if changed {
+            self.memberships.clear();
+        }
+    }
+
+    /// The holder whose strict job each of `processes` runs in, for those that run in one.
+    pub(crate) fn members(
+        &mut self,
+        processes: impl Iterator<Item = ProcessKey>,
+    ) -> HashMap<u32, HolderKey> {
+        let strict: Vec<(HolderKey, HANDLE)> = self
+            .holders
+            .iter()
+            .filter_map(|(key, tracked)| match tracked {
+                Tracked::Job(job) if job.strict => Some((*key, *job.job)),
+                _ => None,
+            })
+            .collect();
+        let keys: Vec<ProcessKey> = processes.collect();
+        if strict.is_empty() {
+            self.memberships.clear();
+            return HashMap::new();
+        }
+        let live: HashSet<ProcessKey> = keys.iter().copied().collect();
+        self.memberships.retain(|key, _| live.contains(key));
+        let mut members = HashMap::new();
+        for key in keys {
+            let holder = *self
+                .memberships
+                .entry(key)
+                .or_insert_with(|| job_of(key, &strict));
+            if let Some(holder) = holder {
+                members.insert(key.0, holder);
+            }
+        }
+        members
     }
 
     /// Puts the holder in a new job, unless it already runs in one of the others' jobs.
@@ -104,7 +166,11 @@ impl HolderJobs {
         // Breakaway is an extended limit: the basic class refuses the flag.
         let limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
             BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION {
-                LimitFlags: JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+                LimitFlags: if self.strict {
+                    JOB_OBJECT_LIMIT(0)
+                } else {
+                    JOB_OBJECT_LIMIT_BREAKAWAY_OK
+                },
                 ..Default::default()
             },
             ..Default::default()
@@ -124,6 +190,7 @@ impl HolderJobs {
         let cpu_ms = cpu_ms(*job);
         Some(HolderJob {
             job,
+            strict: self.strict,
             cpu_ms,
             owed_ms: 0.0,
         })
@@ -193,6 +260,21 @@ impl HolderJobs {
     }
 }
 
+/// The holder of the first of `jobs` the process `key` runs in. A process that cannot be
+/// opened, such as a service of another account, is in none: a holder's job only holds what
+/// the user started.
+fn job_of((pid, start_time): ProcessKey, jobs: &[(HolderKey, HANDLE)]) -> Option<HolderKey> {
+    // SAFETY: plain FFI call; `Owned` closes the handle.
+    let opened = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) };
+    let process = unsafe { Owned::new(opened.ok()?) };
+    if process::start_time(*process).ok()? != start_time {
+        return None;
+    }
+    jobs.iter()
+        .find(|&&(_, job)| is_member(*process, job))
+        .map(|&(holder, _)| holder)
+}
+
 /// The CPU time of the job's members that `live_ms` misses, and the debt carried when the
 /// live measure exceeds the job's: the two are read a few milliseconds apart, so either can
 /// run ahead for one refresh. Settling the debt later keeps the sum of credits exact.
@@ -242,7 +324,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use allot_core::sampler::{Sampler, attribute};
+    use allot_core::sampler::{Sampler, Ties, attribute};
     use allot_shared::types::SessionKey;
     use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 
@@ -251,8 +333,12 @@ mod tests {
 
     const SPAWN_VAR: &str = "ALLOT_SAMPLER_TEST_SPAWN";
     const CPU_MS_VAR: &str = "ALLOT_SAMPLER_TEST_CPU_MS";
+    const HOLD_VAR: &str = "ALLOT_SAMPLER_TEST_HOLD";
     const SPAWNER: &str = "windows::jobs::tests::spawner_helper";
     const BURNER: &str = "windows::jobs::tests::burn_cpu_time_helper";
+    const HOLDER: &str = "windows::jobs::tests::holder_helper";
+    /// CPU time the orphaned burner uses: long enough to outlive a sample a second later.
+    const ORPHAN_CPU_MS: u64 = 3_000;
     /// Children the spawner starts one after another.
     const CHILDREN: u32 = 12;
     /// CPU time each child uses; well under a sample interval, so most are never sampled.
@@ -358,7 +444,11 @@ mod tests {
             thread::sleep(Duration::from_secs(1));
             let last = finished.try_recv().is_ok();
             let raw = sampler.sample().unwrap();
-            let (sessions, _) = attribute(&raw.processes, std::slice::from_ref(&holder));
+            let (sessions, _) = attribute(
+                &raw.processes,
+                std::slice::from_ref(&holder),
+                &Ties::default(),
+            );
             if let Some(at) = previous_at_ms {
                 let interval_ms = (raw.taken_at_ms - at) as f64;
                 measured_ms += f64::from(sessions[0].usage.cores) * interval_ms;
@@ -380,6 +470,114 @@ mod tests {
         assert!(
             measured_ms >= burned_ms * 0.9 && measured_ms <= burned_ms * 3.0,
             "measured {measured_ms:.0} ms of {burned_ms:.0} ms burned"
+        );
+    }
+
+    /// Not a test: the holder in [`test_strict_job_counts_a_process_whose_parent_exited`].
+    /// Waits for a line on stdin, starts a burner through `cmd /c start`, whose `cmd.exe` exits
+    /// at once, says `started`, and exits when stdin closes; exits at once when stdin closes
+    /// first.
+    #[test]
+    #[ignore = "helper process for the holder job tests"]
+    fn holder_helper() {
+        if env::var(HOLD_VAR).is_err() {
+            return;
+        }
+        let mut stdin = BufReader::new(std::io::stdin());
+        if stdin.read_line(&mut String::new()).unwrap() == 0 {
+            return;
+        }
+        let exe = env::current_exe().unwrap();
+        Command::new("cmd.exe")
+            .args(["/d", "/c", "start", "", "/b"])
+            .arg(exe)
+            .args([BURNER, "--exact", "--ignored"])
+            .env(CPU_MS_VAR, ORPHAN_CPU_MS.to_string())
+            .env_remove(HOLD_VAR)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        println!("started");
+        std::io::stdout().flush().unwrap();
+        stdin.read_to_end(&mut Vec::new()).unwrap();
+    }
+
+    #[test]
+    fn test_strict_job_counts_a_process_whose_parent_exited() {
+        let exe = env::current_exe().unwrap();
+        let mut child = Command::new(&exe)
+            .args([HOLDER, "--exact", "--ignored", "--quiet", "--nocapture"])
+            .env(HOLD_VAR, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let holder = Holder {
+            session: SessionKey("holder".into()),
+            pid: child.id(),
+            pid_start_time: process::start_time_of(child.id()).unwrap(),
+        };
+        let key = (holder.pid, holder.pid_start_time);
+        let mut sampler = SystemSampler::new().unwrap();
+        sampler.set_strict_jobs(true);
+        sampler.track_holders(std::slice::from_ref(&holder));
+        let mut stdin = child.stdin.take().unwrap();
+        writeln!(stdin, "go").unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let started = lines
+            .by_ref()
+            .map_while(Result::ok)
+            .any(|line| line == "started");
+        assert!(started, "the holder started the burner");
+        thread::sleep(Duration::from_secs(1));
+        let raw = sampler.sample().unwrap();
+        let (sessions, _) = attribute(
+            &raw.processes,
+            std::slice::from_ref(&holder),
+            &Ties::default(),
+        );
+        drop(stdin);
+        child.wait().unwrap();
+
+        let name = exe.file_name().unwrap().to_string_lossy();
+        let running = |pid: u32| raw.processes.iter().any(|p| p.pid == pid);
+        let orphan = raw
+            .processes
+            .iter()
+            .find(|p| p.job == Some(key) && p.pid != holder.pid && p.name == name)
+            .expect("the burner runs in the holder's job");
+        assert!(
+            !orphan.parent_pid.is_some_and(running),
+            "cmd.exe still runs"
+        );
+        assert!(sessions[0].processes.iter().any(|p| p.pid == orphan.pid));
+    }
+
+    #[test]
+    fn test_members_are_reported_for_strict_jobs_only() {
+        let mut child = Command::new(env::current_exe().unwrap())
+            .args([HOLDER, "--exact", "--ignored", "--quiet", "--nocapture"])
+            .env(HOLD_VAR, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let key = (child.id(), process::start_time_of(child.id()).unwrap());
+        let holder = Holder {
+            session: SessionKey("holder".into()),
+            pid: key.0,
+            pid_start_time: key.1,
+        };
+        let mut jobs = HolderJobs::default();
+        jobs.track(std::slice::from_ref(&holder));
+        let loose = jobs.members([key].into_iter());
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        assert!(
+            loose.is_empty(),
+            "a job that allows breakaway reports no members"
         );
     }
 }

@@ -364,6 +364,29 @@ impl Scopes {
             .collect()
     }
 
+    /// The processes in each lease's scope, without its anchor, which allotd runs.
+    pub(crate) fn members(&self) -> Vec<(LeaseId, Vec<u32>)> {
+        let Some(backend) = self.backend.as_ref() else {
+            return Vec::new();
+        };
+        let scopes: Vec<(LeaseId, String, String)> = backend
+            .lock()
+            .scopes
+            .iter()
+            .map(|(id, scope)| (*id, scope.cgroup.clone(), scope.name.clone()))
+            .collect();
+        let host = &*backend.host;
+        scopes
+            .into_iter()
+            .map(|(id, cgroup, name)| {
+                let pids = host.procs(&cgroup);
+                let anchor = find_anchor(host, &pids, &name);
+                let members = pids.into_iter().filter(|pid| Some(*pid) != anchor);
+                (id, members.collect())
+            })
+            .collect()
+    }
+
     /// Ends every process in lease `id`'s scope at once and forgets the scope. Returns the
     /// processes it ended, without the anchor, by PID and name; `None` when the lease has no
     /// scope, or a protected process (a nested Claude session, an allot binary) started in
@@ -949,6 +972,20 @@ mod tests {
             ram_mb: 512,
         };
         assert_eq!(usage, [(LeaseId(1), expected)]);
+    }
+
+    #[tokio::test]
+    async fn test_members_lists_each_scopes_processes_without_the_anchor() {
+        let fake = session();
+        let scopes = scopes(&fake);
+        assert!(scopes.members().is_empty());
+        scoped_build(&fake, &scopes).await;
+        let members = scopes.members();
+        assert_eq!(members.len(), 1);
+        let (id, mut pids) = members.into_iter().next().unwrap();
+        pids.sort_unstable();
+        assert_eq!((id, pids), (LeaseId(1), vec![200, 201]));
+        assert!(Scopes::disabled().members().is_empty());
     }
 
     #[tokio::test]

@@ -7,6 +7,7 @@ pub mod benchmark;
 pub mod binding;
 pub mod classifier;
 pub mod explain;
+pub mod gaps;
 pub mod history;
 pub mod idle;
 pub mod kill;

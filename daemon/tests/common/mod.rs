@@ -57,6 +57,8 @@ pub fn process(pid: u32, start_time: u64) -> RawProcess {
         exe: None,
         start_time,
         usage: ResourceUsage::default(),
+        job: None,
+        session_id: None,
     }
 }
 

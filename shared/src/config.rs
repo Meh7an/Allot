@@ -37,6 +37,8 @@ pub struct Config {
     pub classifier: ClassifierConfig,
     /// How leases use cgroups on Linux; ignored on other OSes.
     pub linux: LinuxConfig,
+    /// How sessions are measured on Windows; ignored on other OSes.
+    pub windows: WindowsConfig,
     /// Whether allotd looks for newer releases.
     pub update: UpdateConfig,
 }
@@ -421,6 +423,25 @@ impl Default for LinuxConfig {
             enforce_cpu: false,
             enforce_memory: false,
         }
+    }
+}
+
+/// How sessions are measured on Windows; ignored on other OSes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WindowsConfig {
+    /// Put each session's `claude.exe` in a job that its processes cannot leave, so load a
+    /// command moves out of its process tree (`bash script.sh`, `start`, `Start-Process`)
+    /// still counts in the session. A program that asks to leave the job fails to start. Off
+    /// lets them leave, as allotd did before this setting, and marks the measurement of a
+    /// running command as incomplete. A session already in a strict job stays in it until it
+    /// restarts.
+    pub strict_jobs: bool,
+}
+
+impl Default for WindowsConfig {
+    fn default() -> Self {
+        Self { strict_jobs: true }
     }
 }
 
