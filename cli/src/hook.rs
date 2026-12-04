@@ -2,13 +2,15 @@
 //!
 //! `pre-tool` (PreToolUse) denies heavy commands the session holds no covering active lease
 //! for, and binds the covering lease to the tool call it lets through so a kill can find the
-//! command's processes. `post-tool` (PostToolUse and PostToolUseFailure) tells Claude once
-//! when the user stopped one of its jobs or removed a queued request, and after a heavy
-//! command that its lease is still held.
+//! command's processes. Every other command is bound to the session's newest active lease, if
+//! it holds one, so the lease is kept while a script it did not recognise runs. `post-tool`
+//! (PostToolUse and PostToolUseFailure) tells Claude once when the user stopped one of its jobs
+//! or removed a queued request, and after a heavy command that its lease is still held.
 //!
 //! Exit code 2 from a hook blocks the tool call, and clap uses 2 for argument errors, so the
-//! hooks always exit 0 and deny only through their JSON output. Light commands never touch
-//! the network in `pre-tool`, which keeps them under the 50 ms budget.
+//! hooks always exit 0 and deny only through their JSON output. Light commands are never
+//! denied, and wait on allotd for at most [`LIGHT_CONNECT_TIMEOUT`] to connect and
+//! [`LIGHT_REQUEST_TIMEOUT`] for each of their two requests.
 
 mod notice;
 mod post_tool;
@@ -38,6 +40,9 @@ pub use post_tool::post_tool;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
+/// A light command looks up the session's leases, then binds one: at most 150 ms in all.
+const LIGHT_CONNECT_TIMEOUT: Duration = Duration::from_millis(50);
+const LIGHT_REQUEST_TIMEOUT: Duration = Duration::from_millis(75);
 const MCP_SERVER: &str = "allot";
 
 /// The fields of the PreToolUse payload the hook reads; the rest are ignored.
@@ -57,6 +62,15 @@ struct ToolInput {
     /// Set when the command keeps running after the call returns; `post-tool` reads it.
     #[serde(default)]
     run_in_background: Option<bool>,
+}
+
+/// How long `pre-tool` may wait on allotd for one command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Budget {
+    /// A heavy command, which may be denied, so it waits for the lease check.
+    Heavy,
+    /// Any other command, which allotd must never slow down noticeably.
+    Light,
 }
 
 /// What a hook tells Claude Code.
@@ -246,7 +260,9 @@ pub fn pre_tool() -> ExitCode {
         }
     };
     let outcome = match setup() {
-        Ok((paths, config)) => evaluate(&stdin, &config, || connect(&paths, &config)),
+        Ok((paths, config)) => evaluate(&stdin, &config, |budget| {
+            connect_within(&paths, &config, budget)
+        }),
         Err(error) => skipped(format_args!("cannot load the configuration: {error}")),
     };
     emit(&outcome)
@@ -266,9 +282,22 @@ fn setup() -> allot_shared::Result<(Paths, Config)> {
 
 /// A client with the hooks' short timeouts; it never starts allotd.
 fn connect(paths: &Paths, config: &Config) -> allot_client::Result<BlockingClient> {
+    connect_within(paths, config, Budget::Heavy)
+}
+
+/// A client with the timeouts of `budget`; it never starts allotd.
+fn connect_within(
+    paths: &Paths,
+    config: &Config,
+    budget: Budget,
+) -> allot_client::Result<BlockingClient> {
+    let (connect_timeout, request_timeout) = match budget {
+        Budget::Heavy => (CONNECT_TIMEOUT, REQUEST_TIMEOUT),
+        Budget::Light => (LIGHT_CONNECT_TIMEOUT, LIGHT_REQUEST_TIMEOUT),
+    };
     BlockingClient::new(ClientOptions {
-        connect_timeout: CONNECT_TIMEOUT,
-        request_timeout: REQUEST_TIMEOUT,
+        connect_timeout,
+        request_timeout,
         ..ClientOptions::local(paths, config, false)
     })
 }
@@ -282,11 +311,12 @@ fn shell(tool_name: &str) -> Option<Shell> {
     }
 }
 
-/// Decides on one payload. `connect` is only called for heavy commands.
+/// Decides on one payload. `connect` is called with the budget of the command, and never for
+/// other tools or for commands the user is asked about.
 fn evaluate<D: HookDaemon>(
     stdin: &str,
     config: &Config,
-    connect: impl FnOnce() -> allot_client::Result<D>,
+    connect: impl FnOnce(Budget) -> allot_client::Result<D>,
 ) -> Outcome {
     let input: HookInput = match serde_json::from_str(stdin) {
         Ok(input) => input,
@@ -313,10 +343,16 @@ fn evaluate<D: HookDaemon>(
             matched_rule,
             command,
         } => (class, describe_rule(&matched_rule), command),
-        _ => return Outcome::Pass,
+        _ => {
+            let session = SessionKey(input.session_id);
+            bind_light(&session, reported_call(input.tool_use_id), line, || {
+                connect(Budget::Light)
+            });
+            return Outcome::Pass;
+        }
     };
     let session = SessionKey(input.session_id);
-    let found = connect().and_then(|daemon| {
+    let found = connect(Budget::Heavy).and_then(|daemon| {
         let leases = daemon.leases(&session)?;
         Ok((daemon, leases))
     });
@@ -349,8 +385,7 @@ fn evaluate<D: HookDaemon>(
         }
     };
     let decision = judge(class, &rule, &command, &leases);
-    let tool_use_id = input.tool_use_id.filter(|id| !id.trim().is_empty());
-    if let (Ok(&id), Some(tool_use_id)) = (decision.as_ref(), tool_use_id) {
+    if let (Ok(&id), Some(tool_use_id)) = (decision.as_ref(), reported_call(input.tool_use_id)) {
         let request = BindRequest {
             tool_use_id,
             command: Some(command),
@@ -370,14 +405,52 @@ fn evaluate<D: HookDaemon>(
     }
 }
 
+/// Binds the light call `tool_use_id` running `line` to the newest granted active lease of
+/// `session`, if it holds one, so the lease keeps the command while it runs. The call goes on
+/// whatever happens: allotd down, slow or refusing only leaves it unbound.
+fn bind_light<D: HookDaemon>(
+    session: &SessionKey,
+    tool_use_id: Option<String>,
+    line: String,
+    connect: impl FnOnce() -> allot_client::Result<D>,
+) {
+    let Some(tool_use_id) = tool_use_id else {
+        return;
+    };
+    let Ok(daemon) = connect() else {
+        return;
+    };
+    let Ok(leases) = daemon.leases(session) else {
+        return;
+    };
+    let Some(lease) = newest_active(leases.iter()) else {
+        return;
+    };
+    let request = BindRequest {
+        tool_use_id,
+        command: Some(line),
+    };
+    // A failed bind only means the lease does not wait for this command.
+    let _ = daemon.bind(lease.id, session, &request);
+}
+
+/// The tool call ID of a payload, unless it is missing or blank.
+fn reported_call(tool_use_id: Option<String>) -> Option<String> {
+    tool_use_id.filter(|id| !id.trim().is_empty())
+}
+
+/// The newest granted of the active `leases`.
+fn newest_active<'a>(leases: impl Iterator<Item = &'a Lease>) -> Option<&'a Lease> {
+    leases
+        .filter(|lease| lease.state == LeaseState::Active)
+        .max_by_key(|lease| (lease.granted_at_ms, lease.id.0))
+}
+
 /// The decision for a heavy `command` of `class`, given every lease of its session: the
 /// covering active lease to bind the call to (the newest granted one), or the deny reason.
 fn judge(class: JobClass, rule: &str, command: &str, leases: &[Lease]) -> Result<LeaseId, String> {
     let in_state = |state| leases.iter().filter(move |lease| lease.state == state);
-    if let Some(lease) = in_state(LeaseState::Active)
-        .filter(|lease| covers(lease, class))
-        .max_by_key(|lease| (lease.granted_at_ms, lease.id.0))
-    {
+    if let Some(lease) = newest_active(leases.iter().filter(|lease| covers(lease, class))) {
         return Ok(lease.id);
     }
     let name = class.as_str();
@@ -477,7 +550,7 @@ fn emit(outcome: &Outcome) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use allot_shared::types::EndCause;
+    use allot_shared::types::{EndCause, JobProfile};
     use serde_json::Value;
 
     use super::{test_support::*, *};
@@ -489,6 +562,15 @@ mod tests {
     const POWERSHELL_CARGO_TEST: &str = include_str!("../fixtures/hook/powershell_cargo_test.json");
     const READ_TOOL: &str = include_str!("../fixtures/hook/read_tool.json");
     const FIXTURE_TOOL_USE: &str = "toolu_00000000000000000000test";
+
+    /// The hook with any budget; the budget tests call `super::evaluate`.
+    fn evaluate<D: HookDaemon>(
+        stdin: &str,
+        config: &Config,
+        connect: impl FnOnce() -> allot_client::Result<D>,
+    ) -> Outcome {
+        super::evaluate(stdin, config, |_| connect())
+    }
 
     fn with(leases: Vec<Lease>) -> impl FnOnce() -> allot_client::Result<FakeDaemon> {
         move || {
@@ -506,20 +588,126 @@ mod tests {
         }
     }
 
+    fn granted(id: i64, state: LeaseState, profile: JobProfile, at_ms: i64) -> Lease {
+        Lease {
+            granted_at_ms: Some(at_ms),
+            ..lease(id, state, profile)
+        }
+    }
+
     #[test]
-    fn test_evaluate_light_command_passes_without_daemon() {
+    fn test_evaluate_light_call_binds_the_newest_active_lease() {
+        let daemon = FakeDaemon {
+            leases: vec![
+                granted(1, LeaseState::Active, cpu(), 1_000),
+                granted(2, LeaseState::Active, gpu(), 2_000),
+                granted(3, LeaseState::Released, cpu(), 3_000),
+                lease(4, LeaseState::Queued, cpu()),
+            ],
+            ..FakeDaemon::default()
+        };
+        let outcome = evaluate(BASH_LIGHT, &Config::default(), || Ok(&daemon));
+        assert_eq!(outcome, Outcome::Pass);
+        assert_eq!(daemon.asked(), [FIXTURE_SESSION]);
+        let binds = daemon.binds();
+        assert_eq!(binds.len(), 1);
+        let (id, request) = &binds[0];
+        assert_eq!(*id, LeaseId(2));
+        assert_eq!(request.tool_use_id, FIXTURE_TOOL_USE);
         assert_eq!(
-            evaluate(BASH_LIGHT, &Config::default(), never),
-            Outcome::Pass
+            request.command.as_deref(),
+            Some("cd \"E:/project\" && ls -la target/debug && cat Cargo.toml")
         );
     }
 
     #[test]
-    fn test_evaluate_light_flag_passes_without_daemon() {
-        assert_eq!(
-            evaluate(BASH_HELP, &Config::default(), never),
-            Outcome::Pass
-        );
+    fn test_evaluate_light_call_beside_a_running_binding_adds_its_own() {
+        // The lease already runs a script; allotd keeps both, so the call reports only itself.
+        let mut running = granted(1, LeaseState::Active, cpu(), 1_000);
+        running.bindings = vec![allot_shared::types::LeaseBinding {
+            tool_use_id: "toolu_script".into(),
+            bound_at_ms: 1_500,
+            root: Some(allot_shared::types::BoundProcess {
+                pid: 31_020,
+                start_time: 2,
+            }),
+        }];
+        let daemon = FakeDaemon {
+            leases: vec![running],
+            ..FakeDaemon::default()
+        };
+        evaluate(BASH_HELP, &Config::default(), || Ok(&daemon));
+        let binds = daemon.binds();
+        assert_eq!(binds.len(), 1);
+        assert_eq!(binds[0].1.tool_use_id, FIXTURE_TOOL_USE);
+    }
+
+    #[test]
+    fn test_evaluate_light_call_without_an_active_lease_binds_nothing() {
+        let daemon = FakeDaemon {
+            leases: vec![
+                lease(1, LeaseState::Queued, cpu()),
+                lease(2, LeaseState::Expired, cpu()),
+            ],
+            notices: vec![notice(42, EndCause::Killed, None)],
+            ..FakeDaemon::default()
+        };
+        let outcome = evaluate(BASH_LIGHT, &Config::default(), || Ok(&daemon));
+        assert_eq!(outcome, Outcome::Pass);
+        assert!(daemon.binds().is_empty());
+        // Notices wait for PostToolUse, which reaches Claude at the same moment.
+        assert!(daemon.delivered().is_empty());
+    }
+
+    #[test]
+    fn test_evaluate_light_call_passes_silently_whatever_allotd_does() {
+        let mut config = Config::default();
+        config.hook.fail_open = false;
+        assert_eq!(evaluate(BASH_LIGHT, &config, unreachable), Outcome::Pass);
+        let stopped = || -> allot_client::Result<FakeDaemon> {
+            Err(ClientError::Stopped(allot_shared::stop::StopRecord::now(
+                allot_shared::stop::StoppedBy::Cli,
+            )))
+        };
+        assert_eq!(evaluate(BASH_LIGHT, &config, stopped), Outcome::Pass);
+        let down = FakeDaemon {
+            down: true,
+            ..FakeDaemon::default()
+        };
+        assert_eq!(evaluate(BASH_LIGHT, &config, || Ok(&down)), Outcome::Pass);
+        let refusing = FakeDaemon {
+            leases: vec![granted(1, LeaseState::Active, cpu(), 1_000)],
+            fail_bind: true,
+            ..FakeDaemon::default()
+        };
+        let outcome = evaluate(BASH_LIGHT, &config, || Ok(&refusing));
+        assert_eq!(outcome, Outcome::Pass);
+    }
+
+    #[test]
+    fn test_evaluate_light_call_without_tool_use_id_never_connects() {
+        let mut payload: Value = serde_json::from_str(BASH_LIGHT).unwrap();
+        for tool_use_id in [Value::Null, Value::from(" ")] {
+            payload["tool_use_id"] = tool_use_id;
+            let outcome = evaluate(&payload.to_string(), &Config::default(), never);
+            assert_eq!(outcome, Outcome::Pass);
+        }
+    }
+
+    #[test]
+    fn test_evaluate_asks_allotd_within_the_budget_of_the_command() {
+        for (payload, expected) in [
+            (BASH_LIGHT, Budget::Light),
+            (BASH_HELP, Budget::Light),
+            (BASH_CARGO_BUILD, Budget::Heavy),
+        ] {
+            let mut asked = None;
+            super::evaluate(payload, &Config::default(), |budget| {
+                asked = Some(budget);
+                unreachable()
+            });
+            assert_eq!(asked, Some(expected), "{payload}");
+        }
     }
 
     #[test]
@@ -846,7 +1034,7 @@ mod tests {
             "echo allot kill 12",
             "allot daemon start",
         ] {
-            let outcome = evaluate(&calling("Bash", command), &Config::default(), never);
+            let outcome = evaluate(&calling("Bash", command), &Config::default(), unreachable);
             assert_eq!(outcome, Outcome::Pass, "{command}");
         }
     }

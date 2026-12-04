@@ -142,8 +142,8 @@ pub async fn ui_state(state: &AppState, service: HealthResponse) -> Result<UiSta
     })
 }
 
-/// The process the flyout shows for an active lease: the busiest process of its bound tree,
-/// or the root while the tree is idle; without a running bound tree, the session's busiest
+/// The process the flyout shows for an active lease: the busiest process of its bound trees,
+/// or a root while they are idle; without a running bound tree, the session's busiest
 /// process, which a kill never targets.
 fn job_process(lease: &Lease, latest: &Latest) -> Option<JobProcess> {
     let table = &latest.processes;
@@ -157,19 +157,22 @@ fn job_process(lease: &Lease, latest: &Latest) -> Option<JobProcess> {
         .collect();
     let load = |node: &ProcessNode| cores.get(&node.pid).copied().unwrap_or(0.0);
 
-    let root = lease
-        .binding
-        .as_ref()
-        .and_then(|binding| binding.root)
+    let shown = lease
+        .bindings
+        .iter()
+        .filter_map(|binding| binding.root)
         .filter(|root| table.is_running(root.pid, root.start_time))
-        .and_then(|root| table.get(root.pid));
-    if let Some(root) = root {
-        let tree = Holder {
-            session: lease.holder.session.clone(),
-            pid: root.pid,
-            pid_start_time: root.start_time,
-        };
-        let shown = binding::busiest_descendant(&tree, table, load).unwrap_or(root);
+        .filter_map(|root| table.get(root.pid))
+        .map(|root| {
+            let tree = Holder {
+                session: lease.holder.session.clone(),
+                pid: root.pid,
+                pid_start_time: root.start_time,
+            };
+            binding::busiest_descendant(&tree, table, load).unwrap_or(root)
+        })
+        .max_by(|one, other| load(one).total_cmp(&load(other)));
+    if let Some(shown) = shown {
         return Some(job_process_of(shown, true));
     }
     binding::busiest_descendant(&lease.holder, table, load).map(|node| job_process_of(node, false))

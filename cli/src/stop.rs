@@ -112,7 +112,7 @@ mod tests {
             ended_at_ms: Some(3_000),
             expires_at_ms: 60_000,
             end_cause: Some(cause),
-            binding: None,
+            bindings: Vec::new(),
             asked_cores: None,
             min_cores: None,
             declared_cores: None,

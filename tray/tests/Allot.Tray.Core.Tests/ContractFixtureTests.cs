@@ -67,13 +67,13 @@ public sealed class ContractFixtureTests
 
         Assert.AreEqual(EndCause.Killed, tree.Lease.EndCause);
         Assert.AreEqual(LeaseState.Expired, tree.Lease.State);
-        Assert.AreEqual(31_020U, tree.Lease.Binding?.Root?.Pid);
+        Assert.AreEqual(31_020U, tree.Lease.Bindings[0].Root?.Pid);
         Assert.HasCount(4, tree.Terminated);
         Assert.AreEqual("link.exe", tree.Failed[0].Name);
         Assert.AreEqual("protected", tree.Spared[0].Reason);
         Assert.IsNull(tree.UntouchedReason);
         Assert.IsEmpty(untouched.Terminated);
-        Assert.IsNull(untouched.Lease.Binding);
+        Assert.IsEmpty(untouched.Lease.Bindings);
         Assert.IsNotNull(untouched.UntouchedReason);
     }
 
@@ -99,7 +99,7 @@ public sealed class ContractFixtureTests
         Assert.IsTrue(state.Active[1].Process?.Bound);
         Assert.AreEqual(LeaseState.Active, state.Active[1].Lease.State);
         Assert.IsNull(state.Active[1].Lease.EndCause);
-        Assert.IsNull(state.Active[1].Lease.Binding);
+        Assert.IsEmpty(state.Active[1].Lease.Bindings);
         Assert.AreEqual(120UL, state.Queue[0].Verdict.WaitEstimateSecs);
         Assert.IsNull(state.Queue[1].Verdict.WaitEstimateSecs);
         Assert.IsNull(state.Queue[1].Lease.Class);

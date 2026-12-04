@@ -106,6 +106,16 @@ pub struct KillReport {
     pub sweeps: u32,
 }
 
+impl KillReport {
+    /// Adds what another kill of the same lease did.
+    pub fn absorb(&mut self, other: Self) {
+        self.terminated.extend(other.terminated);
+        self.failed.extend(other.failed);
+        self.spared.extend(other.spared);
+        self.sweeps = self.sweeps.max(other.sweeps);
+    }
+}
+
 /// A process a kill could not terminate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KillFailure {

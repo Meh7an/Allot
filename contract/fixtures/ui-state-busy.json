@@ -64,7 +64,8 @@
         "requested_at_ms": 1792823818500,
         "granted_at_ms": 1792823820000,
         "ended_at_ms": null,
-        "expires_at_ms": 1792824765000
+        "expires_at_ms": 1792824765000,
+        "bindings": []
       },
       "process": {
         "pid": 30412,
@@ -99,7 +100,8 @@
         "requested_at_ms": 1792824532500,
         "granted_at_ms": 1792824534000,
         "ended_at_ms": null,
-        "expires_at_ms": 1792824765000
+        "expires_at_ms": 1792824765000,
+        "bindings": []
       },
       "process": {
         "pid": 18244,
@@ -136,7 +138,8 @@
         "requested_at_ms": 1792824678000,
         "granted_at_ms": null,
         "ended_at_ms": null,
-        "expires_at_ms": 1792824765000
+        "expires_at_ms": 1792824765000,
+        "bindings": []
       },
       "position": 1,
       "verdict": {
@@ -172,7 +175,8 @@
         "requested_at_ms": 1792824702000,
         "granted_at_ms": null,
         "ended_at_ms": null,
-        "expires_at_ms": 1792824765000
+        "expires_at_ms": 1792824765000,
+        "bindings": []
       },
       "position": 2,
       "verdict": {

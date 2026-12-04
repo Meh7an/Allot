@@ -657,8 +657,8 @@ async fn next_reservation(
     }
 }
 
-/// Records that the PreToolUse hook let a command run under an active lease. The command's
-/// process tree is found on later samples.
+/// Records that the PreToolUse hook let a command run under an active lease, beside the other
+/// commands bound to it. The command's process tree is found on later samples.
 async fn bind(
     State(state): State<AppState>,
     Path(id): Path<i64>,
@@ -678,11 +678,13 @@ async fn bind(
     };
     let tool_use_id = binding.tool_use_id.clone();
     let mut ledger = state.ledger.lock().await;
-    let (holder, profile, granted_at_ms) = match ledger.bind(id, &owner.session, binding.clone()) {
+    let (holder, profile, granted_at_ms, bindings) = match ledger.bind(id, &owner.session, binding)
+    {
         Ok(lease) => (
             lease.holder.clone(),
             lease.profile,
             lease.granted_at_ms.unwrap_or(lease.requested_at_ms),
+            lease.bindings.clone(),
         ),
         Err(LedgerError::NotFound(_)) => {
             drop(ledger);
@@ -693,7 +695,7 @@ async fn bind(
     };
     // Written under the ledger lock, so a sample's rebind cannot overwrite a newer report.
     state
-        .with_db(move |conn| repo::bind_lease(conn, id, &binding))
+        .with_db(move |conn| repo::set_bindings(conn, id, &bindings))
         .await?;
     drop(ledger);
     scopes::follow_command(&state, id, granted_at_ms, &holder, profile);
@@ -723,8 +725,8 @@ pub(crate) async fn kill(
             id.0
         )));
     }
-    let plan = match plan_kill(&lease, &ledger, &latest) {
-        Ok(plan) => Ok(plan),
+    let plans = match plan_kills(&lease, &ledger, &latest) {
+        Ok(plans) => Ok(plans),
         Err(refusal @ (KillRefusal::NotBound | KillRefusal::RootGone { .. })) => {
             Err(refusal.to_string())
         }
@@ -754,13 +756,8 @@ pub(crate) async fn kill(
         .await;
     }
 
-    let (report, untouched_reason) = match plan {
-        Ok(mut plan) => {
-            let report = tokio::task::spawn_blocking(move || allot_sampler::kill_tree(&mut plan))
-                .await
-                .map_err(|error| anyhow!("the kill task failed: {error}"))?;
-            (report, None)
-        }
+    let (report, untouched_reason) = match plans {
+        Ok(plans) => (kill_trees(plans).await?, None),
         Err(reason) => (KillReport::default(), Some(reason)),
     };
     // The scope's processes already ended; the tree kill caught what never moved into it.
@@ -818,17 +815,56 @@ pub(crate) async fn kill(
     }))
 }
 
-/// The kill of `lease`'s bound tree as the latest sample shows it, sparing every session the
-/// daemon knows of and the daemon itself.
-fn plan_kill(lease: &Lease, ledger: &Ledger, latest: &Latest) -> Result<KillPlan, KillRefusal> {
-    let binding = lease.binding.as_ref().ok_or(KillRefusal::NotBound)?;
+/// The kills of the trees bound to `lease` as the latest sample shows them, sparing every
+/// session the daemon knows of and the daemon itself. A tree the plan refuses is left alone;
+/// the refusal is returned only when no tree can be killed, a hard one before one that only
+/// says no tree runs.
+fn plan_kills(
+    lease: &Lease,
+    ledger: &Ledger,
+    latest: &Latest,
+) -> Result<Vec<KillPlan>, KillRefusal> {
     let others = ledger
         .leases()
         .iter()
         .map(|other| &other.holder)
         .chain(latest.snapshot.sessions.iter().map(|usage| &usage.holder));
     let protected = Protected::new(&latest.processes, &lease.holder, others, std::process::id());
-    KillPlan::new(binding, &latest.processes, protected)
+    let mut plans = Vec::new();
+    let mut hard = None;
+    let mut soft = KillRefusal::NotBound;
+    for binding in &lease.bindings {
+        match KillPlan::new(binding, &latest.processes, protected.clone()) {
+            Ok(plan) => plans.push(plan),
+            Err(refusal @ (KillRefusal::NotBound | KillRefusal::RootGone { .. })) => {
+                soft = refusal;
+            }
+            Err(refusal) => {
+                hard.get_or_insert(refusal);
+            }
+        }
+    }
+    match (plans.is_empty(), hard) {
+        (false, _) => Ok(plans),
+        (true, Some(refusal)) => Err(refusal),
+        (true, None) => Err(soft),
+    }
+}
+
+/// Runs every plan at once, so their grace periods overlap, and adds up what they did.
+async fn kill_trees(plans: Vec<KillPlan>) -> anyhow::Result<KillReport> {
+    let kills: Vec<_> = plans
+        .into_iter()
+        .map(|mut plan| tokio::task::spawn_blocking(move || allot_sampler::kill_tree(&mut plan)))
+        .collect();
+    let mut report = KillReport::default();
+    for kill in kills {
+        let done = kill
+            .await
+            .map_err(|error| anyhow!("the kill task failed: {error}"))?;
+        report.absorb(done);
+    }
+    Ok(report)
 }
 
 fn spare_reason(reason: SpareReason) -> &'static str {

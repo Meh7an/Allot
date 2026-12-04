@@ -25,14 +25,16 @@
     "ended_at_ms": 1792824700000,
     "expires_at_ms": 1792824765000,
     "end_cause": "killed",
-    "binding": {
-      "tool_use_id": "toolu_01Kq7ZpX3mV9",
-      "bound_at_ms": 1792824625000,
-      "root": {
-        "pid": 31020,
-        "start_time": 1792824625
+    "bindings": [
+      {
+        "tool_use_id": "toolu_01Kq7ZpX3mV9",
+        "bound_at_ms": 1792824625000,
+        "root": {
+          "pid": 31020,
+          "start_time": 1792824625
+        }
       }
-    }
+    ]
   },
   "terminated": [
     {

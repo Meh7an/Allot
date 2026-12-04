@@ -1113,9 +1113,10 @@ public struct Lease: Codable, Sendable, Equatable {
     /// minimums were recorded, which asked for `profile.cores`.
     public let askedCores: Float?
 
-    /// The command the lease's holder last reported running under it; `nil` until the hook
-    /// reports one.
-    public let binding: LeaseBinding?
+    /// The commands the lease's holder reported running under it, oldest report first: every
+    /// one that runs or may still start, and the newest even after it ended. Empty until the
+    /// hook reports one.
+    public let bindings: [LeaseBinding]
 
     /// Class the profile was taken from, or `nil` for a custom profile.
     public let `class`: JobClass?
@@ -1173,7 +1174,7 @@ public struct Lease: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case askedCores = "asked_cores"
-        case binding
+        case bindings
         case `class`
         case cwd
         case declaredCores = "declared_cores"
@@ -1195,7 +1196,7 @@ public struct Lease: Codable, Sendable, Equatable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.askedCores = try container.decodeIfPresent(Float.self, forKey: .askedCores)
-        self.binding = try container.decodeIfPresent(LeaseBinding.self, forKey: .binding)
+        self.bindings = try container.decodeIfPresent([LeaseBinding].self, forKey: .bindings) ?? []
         self.`class` = try container.decodeIfPresent(JobClass.self, forKey: .`class`)
         self.cwd = try container.decodeIfPresent(String.self, forKey: .cwd) ?? ""
         self.declaredCores = try container.decodeIfPresent(Float.self, forKey: .declaredCores)
@@ -1215,8 +1216,8 @@ public struct Lease: Codable, Sendable, Equatable {
     }
 }
 
-/// The command a lease covers, as the PreToolUse hook reported it, and the process tree it
-/// runs as once that is found. A later report for the same lease replaces it.
+/// A command a lease covers, as the PreToolUse hook reported it, and the process tree it runs
+/// as once that is found. A lease keeps one per reported tool call.
 public struct LeaseBinding: Codable, Sendable, Equatable {
     /// When the hook reported the command, in milliseconds since the Unix epoch. Processes
     /// that started before it are never part of the command.

@@ -55,6 +55,7 @@
         "granted_at_ms": 1792824120000,
         "ended_at_ms": null,
         "expires_at_ms": 1792824765000,
+        "bindings": [],
         "isolation": {
           "kind": "tree",
           "scope": null,
@@ -99,6 +100,7 @@
         "granted_at_ms": 1792824672000,
         "ended_at_ms": null,
         "expires_at_ms": 1792824765000,
+        "bindings": [],
         "isolation": {
           "kind": "cgroup",
           "scope": "allot-lease-61.scope",
@@ -144,7 +146,8 @@
         "requested_at_ms": 1792824708000,
         "granted_at_ms": null,
         "ended_at_ms": null,
-        "expires_at_ms": 1792824765000
+        "expires_at_ms": 1792824765000,
+        "bindings": []
       },
       "position": 1,
       "verdict": {

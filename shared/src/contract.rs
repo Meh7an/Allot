@@ -154,7 +154,7 @@ fn active_lease(id: i64, holder: Holder, label: &str, cwd: &str, granted_ago_ms:
         ended_at_ms: None,
         expires_at_ms: NOW_MS + 45_000,
         end_cause: None,
-        binding: None,
+        bindings: Vec::new(),
         asked_cores: Some(8.0),
         min_cores: Some(4.0),
         declared_cores: None,
@@ -873,14 +873,14 @@ fn killed_lease() -> Lease {
         state: LeaseState::Expired,
         ended_at_ms: Some(NOW_MS - 20_000),
         end_cause: Some(EndCause::Killed),
-        binding: Some(LeaseBinding {
+        bindings: vec![LeaseBinding {
             tool_use_id: "toolu_01Kq7ZpX3mV9".into(),
             bound_at_ms: NOW_MS - 95_000,
             root: Some(BoundProcess {
                 pid: 31_020,
                 start_time: 1_792_824_625,
             }),
-        }),
+        }],
         ..active_lease(
             39,
             holder(APP, 18_240),
@@ -923,7 +923,7 @@ fn kill_scenarios() -> [(&'static str, KillResponse); 2] {
     };
     let untouched = KillResponse {
         lease: Lease {
-            binding: None,
+            bindings: Vec::new(),
             ..killed_lease()
         },
         terminated: Vec::new(),

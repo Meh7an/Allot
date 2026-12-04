@@ -20,10 +20,10 @@ use diesel::prelude::*;
 
 use super::{
     models::{
-        BindingChanges, JobRunRow, LeaseEventRow, LeaseRow, NewJobRunRow, NewLeaseEventRow,
-        NewLeaseRow,
+        BindingRow, JobRunRow, LeaseEventRow, LeaseRow, NewBindingRow, NewJobRunRow,
+        NewLeaseEventRow, NewLeaseRow,
     },
-    schema::{job_runs, lease_events, leases, meta},
+    schema::{job_runs, lease_bindings, lease_events, leases, meta},
 };
 
 /// A lease about to be stored. It is stored as `Queued`; [`transition_lease`] moves it on.
@@ -98,13 +98,18 @@ pub fn insert_lease(conn: &mut SqliteConnection, draft: &LeaseDraft) -> anyhow::
 ///
 /// Returns an error when the query fails or the row holds values the shared types reject.
 pub fn get_lease(conn: &mut SqliteConnection, id: LeaseId) -> anyhow::Result<Option<Lease>> {
-    leases::table
+    let Some(row) = leases::table
         .find(id.0)
         .select(LeaseRow::as_select())
         .first(conn)
         .optional()?
-        .map(Lease::try_from)
-        .transpose()
+    else {
+        return Ok(None);
+    };
+    let mut lease = [Lease::try_from(row)?];
+    add_bindings(conn, &mut lease)?;
+    let [lease] = lease;
+    Ok(Some(lease))
 }
 
 /// Returns the leases matching every filter in `query`, oldest first.
@@ -123,11 +128,13 @@ pub fn list_leases(conn: &mut SqliteConnection, query: &LeaseQuery) -> anyhow::R
     if let Some(state) = query.state {
         select = select.filter(leases::state.eq(state.as_str()));
     }
-    select
+    let mut found = select
         .load(conn)?
         .into_iter()
         .map(Lease::try_from)
-        .collect()
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    add_bindings(conn, &mut found)?;
+    Ok(found)
 }
 
 /// The working directory of the newest lease of `session` that named one, which names the
@@ -223,7 +230,10 @@ fn change_state(
             .returning(LeaseRow::as_returning())
             .get_result(conn)?;
         append_event(conn, id, at_ms, Some(current.state), to_state, reason)?;
-        Ok(Some(Lease::try_from(row)?))
+        Ok(Some(Lease {
+            bindings: current.bindings,
+            ..Lease::try_from(row)?
+        }))
     })
 }
 
@@ -287,24 +297,71 @@ pub fn restore_lease(
     })
 }
 
-/// Stores `binding` as the command lease `id` covers, replacing an earlier one. Returns
-/// `false` when no lease has `id`.
+/// Stores `bindings` as every command lease `id` covers, replacing those stored before.
+/// Returns `false` when no lease has `id`.
 ///
 /// Bindings are not recorded in the audit trail; a lease held around several commands is
-/// rebound for each.
+/// bound to each.
 ///
 /// # Errors
 ///
-/// Returns an error when a value does not fit its column or the database write fails.
-pub fn bind_lease(
+/// Returns an error when a value does not fit its column or the database write fails; nothing
+/// is changed in that case.
+pub fn set_bindings(
     conn: &mut SqliteConnection,
     id: LeaseId,
-    binding: &LeaseBinding,
+    bindings: &[LeaseBinding],
 ) -> anyhow::Result<bool> {
-    let updated = diesel::update(leases::table.find(id.0))
-        .set(BindingChanges::from_binding(binding)?)
-        .execute(conn)?;
-    Ok(updated == 1)
+    conn.transaction(|conn| {
+        let exists = leases::table
+            .find(id.0)
+            .select(leases::id)
+            .first::<i64>(conn)
+            .optional()?
+            .is_some();
+        if !exists {
+            return Ok(false);
+        }
+        diesel::delete(lease_bindings::table.filter(lease_bindings::lease_id.eq(id.0)))
+            .execute(conn)?;
+        let rows = bindings
+            .iter()
+            .map(|binding| NewBindingRow::new(id, binding))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        if !rows.is_empty() {
+            diesel::insert_into(lease_bindings::table)
+                .values(&rows)
+                .execute(conn)?;
+        }
+        Ok(true)
+    })
+}
+
+/// Fills in the stored bindings of each of `leases`, oldest report first.
+fn add_bindings(conn: &mut SqliteConnection, leases: &mut [Lease]) -> anyhow::Result<()> {
+    let ids: Vec<i64> = leases.iter().map(|lease| lease.id.0).collect();
+    let mut stored: HashMap<i64, Vec<LeaseBinding>> = HashMap::new();
+    for batch in ids.chunks(ID_BATCH) {
+        let rows = lease_bindings::table
+            .filter(lease_bindings::lease_id.eq_any(batch))
+            .order((
+                lease_bindings::bound_at_ms.asc(),
+                lease_bindings::tool_use_id.asc(),
+            ))
+            .select(BindingRow::as_select())
+            .load(conn)?;
+        for row in rows {
+            let lease_id = row.lease_id;
+            stored
+                .entry(lease_id)
+                .or_default()
+                .push(LeaseBinding::try_from(row)?);
+        }
+    }
+    for lease in leases {
+        lease.bindings = stored.remove(&lease.id.0).unwrap_or_default();
+    }
+    Ok(())
 }
 
 /// Kills and removals `session` has not been told about yet, oldest first.
@@ -316,16 +373,14 @@ pub fn undelivered_notices(
     conn: &mut SqliteConnection,
     session: &SessionKey,
 ) -> anyhow::Result<Vec<Notice>> {
-    leases::table
+    let rows = leases::table
         .filter(leases::session_id.eq(session.0.as_str()))
         .filter(leases::end_cause.eq_any(notice_causes()))
         .filter(leases::notified_at_ms.is_null())
         .order(leases::id.asc())
         .select((LeaseRow::as_select(), leases::notified_at_ms))
-        .load(conn)?
-        .into_iter()
-        .map(notice)
-        .collect()
+        .load(conn)?;
+    notices(conn, rows)
 }
 
 /// Up to `limit` kills and removals of any session, delivered or not, newest end first.
@@ -334,15 +389,13 @@ pub fn undelivered_notices(
 ///
 /// Returns an error when the query fails or a row holds values the shared types reject.
 pub fn recent_notices(conn: &mut SqliteConnection, limit: u32) -> anyhow::Result<Vec<Notice>> {
-    leases::table
+    let rows = leases::table
         .filter(leases::end_cause.eq_any(notice_causes()))
         .order((leases::ended_at_ms.desc(), leases::id.desc()))
         .limit(i64::from(limit))
         .select((LeaseRow::as_select(), leases::notified_at_ms))
-        .load(conn)?
-        .into_iter()
-        .map(notice)
-        .collect()
+        .load(conn)?;
+    notices(conn, rows)
 }
 
 /// Leases that ended at `since_ms` or later, newest end first, at most `limit`, each with the
@@ -425,8 +478,21 @@ fn notice_causes() -> Vec<&'static str> {
         .collect()
 }
 
-fn notice((row, delivered_at_ms): (LeaseRow, Option<i64>)) -> anyhow::Result<Notice> {
-    let lease = Lease::try_from(row)?;
+fn notices(
+    conn: &mut SqliteConnection,
+    rows: Vec<(LeaseRow, Option<i64>)>,
+) -> anyhow::Result<Vec<Notice>> {
+    let mut ended = Vec::with_capacity(rows.len());
+    let mut delivered = Vec::with_capacity(rows.len());
+    for (row, delivered_at_ms) in rows {
+        ended.push(Lease::try_from(row)?);
+        delivered.push(delivered_at_ms);
+    }
+    add_bindings(conn, &mut ended)?;
+    ended.into_iter().zip(delivered).map(notice).collect()
+}
+
+fn notice((lease, delivered_at_ms): (Lease, Option<i64>)) -> anyhow::Result<Notice> {
     let (Some(cause), Some(ended_at_ms)) = (lease.end_cause, lease.ended_at_ms) else {
         bail!("lease {} has a notice cause but no end time", lease.id.0);
     };
@@ -435,7 +501,11 @@ fn notice((row, delivered_at_ms): (LeaseRow, Option<i64>)) -> anyhow::Result<Not
         session: lease.holder.session,
         cause,
         command: lease.label,
-        tool_use_id: lease.binding.map(|binding| binding.tool_use_id),
+        tool_use_id: lease
+            .bindings
+            .into_iter()
+            .last()
+            .map(|binding| binding.tool_use_id),
         ended_at_ms,
         delivered_at_ms,
     })
@@ -478,8 +548,8 @@ pub struct Pruned {
     pub job_runs: usize,
 }
 
-// SQLite limits the parameters of one statement; deletes by ID go in batches below it.
-const DELETE_BATCH: usize = 500;
+// SQLite limits the parameters of one statement; statements by ID go in batches below it.
+const ID_BATCH: usize = 500;
 
 /// Deletes what `retention` no longer keeps at `now_ms`: leases that ended more than
 /// `lease_days` ago (job runs stay, unlinked), job runs older than `history_days` except the
@@ -535,7 +605,7 @@ pub fn prune(
             .limit(i64::MAX)
             .select(job_runs::id)
             .load(conn)?;
-        for batch in beyond_cap.chunks(DELETE_BATCH) {
+        for batch in beyond_cap.chunks(ID_BATCH) {
             job_runs +=
                 diesel::delete(job_runs::table.filter(job_runs::id.eq_any(batch))).execute(conn)?;
         }
@@ -1301,76 +1371,80 @@ mod tests {
         start_time: 1_793_000_013,
     };
 
-    #[test]
-    fn test_bind_lease_stores_the_binding_and_a_new_report_replaces_it() {
-        let mut conn = memory_conn();
-        let id = active_lease(&mut conn, "s1");
-        assert_eq!(get_lease(&mut conn, id).unwrap().unwrap().binding, None);
-
-        assert!(bind_lease(&mut conn, id, &binding(None)).unwrap());
-        assert_eq!(
-            get_lease(&mut conn, id).unwrap().unwrap().binding,
-            Some(binding(None))
-        );
-        assert!(bind_lease(&mut conn, id, &binding(Some(ROOT))).unwrap());
-        assert_eq!(
-            get_lease(&mut conn, id).unwrap().unwrap().binding,
-            Some(binding(Some(ROOT)))
-        );
-
-        let next = LeaseBinding {
+    fn next_report() -> LeaseBinding {
+        LeaseBinding {
             tool_use_id: "toolu_02XyZ".into(),
             bound_at_ms: 4_000,
             root: None,
-        };
-        assert!(bind_lease(&mut conn, id, &next).unwrap());
-        assert_eq!(
-            get_lease(&mut conn, id).unwrap().unwrap().binding,
-            Some(next)
+        }
+    }
+
+    #[test]
+    fn test_set_bindings_stores_every_binding_and_replaces_the_earlier_set() {
+        let mut conn = memory_conn();
+        let id = active_lease(&mut conn, "s1");
+        assert!(
+            get_lease(&mut conn, id)
+                .unwrap()
+                .unwrap()
+                .bindings
+                .is_empty()
         );
-        assert!(!bind_lease(&mut conn, LeaseId(404), &binding(None)).unwrap());
+
+        assert!(set_bindings(&mut conn, id, &[binding(None)]).unwrap());
+        assert_eq!(
+            get_lease(&mut conn, id).unwrap().unwrap().bindings,
+            [binding(None)]
+        );
+        let both = [binding(Some(ROOT)), next_report()];
+        assert!(set_bindings(&mut conn, id, &both).unwrap());
+        assert_eq!(get_lease(&mut conn, id).unwrap().unwrap().bindings, both);
+        let listed = list_leases(&mut conn, &LeaseQuery::default()).unwrap();
+        assert_eq!(listed[0].bindings, both);
+
+        assert!(set_bindings(&mut conn, id, &[next_report()]).unwrap());
+        assert_eq!(
+            get_lease(&mut conn, id).unwrap().unwrap().bindings,
+            [next_report()]
+        );
+        assert!(!set_bindings(&mut conn, LeaseId(404), &[binding(None)]).unwrap());
         assert_eq!(lease_events(&mut conn, id).unwrap().len(), 2);
     }
 
     #[test]
-    fn test_notice_of_a_bound_lease_names_its_tool_call() {
+    fn test_notice_of_a_bound_lease_names_its_newest_tool_call() {
         let mut conn = memory_conn();
         let id = active_lease(&mut conn, "s1");
-        bind_lease(&mut conn, id, &binding(Some(ROOT))).unwrap();
-        end_lease(&mut conn, id, EndCause::Killed, 5_000, "killed").unwrap();
+        set_bindings(&mut conn, id, &[binding(Some(ROOT)), next_report()]).unwrap();
+        let ended = end_lease(&mut conn, id, EndCause::Killed, 5_000, "killed").unwrap();
+        assert_eq!(ended.unwrap().bindings.len(), 2);
         let pending = undelivered_notices(&mut conn, &SessionKey("s1".into())).unwrap();
-        assert_eq!(pending[0].tool_use_id.as_deref(), Some("toolu_01AbC"));
+        assert_eq!(pending[0].tool_use_id.as_deref(), Some("toolu_02XyZ"));
+        let recent = recent_notices(&mut conn, 5).unwrap();
+        assert_eq!(recent[0].tool_use_id.as_deref(), Some("toolu_02XyZ"));
     }
 
     #[test]
-    fn test_restored_lease_keeps_its_binding() {
+    fn test_restored_lease_keeps_its_bindings() {
         let mut conn = memory_conn();
         let id = active_lease(&mut conn, "s1");
-        bind_lease(&mut conn, id, &binding(Some(ROOT))).unwrap();
+        set_bindings(&mut conn, id, &[binding(Some(ROOT))]).unwrap();
         assert!(restore_lease(&mut conn, id, 99_000, 50_000).unwrap());
         let lease = get_lease(&mut conn, id).unwrap().unwrap();
-        assert_eq!(lease.binding, Some(binding(Some(ROOT))));
+        assert_eq!(lease.bindings, [binding(Some(ROOT))]);
         assert_eq!(lease.expires_at_ms, 99_000);
     }
 
     #[test]
-    fn test_lease_with_partly_set_binding_columns_is_rejected() {
+    fn test_binding_with_a_partly_set_root_is_rejected() {
         let mut conn = memory_conn();
         let id = active_lease(&mut conn, "s1");
-        sql_query("UPDATE leases SET bound_pid = 30112")
+        set_bindings(&mut conn, id, &[binding(None)]).unwrap();
+        sql_query("UPDATE lease_bindings SET root_pid = 30112")
             .execute(&mut conn)
             .unwrap();
         let error = get_lease(&mut conn, id).unwrap_err();
-        assert!(format!("{error:#}").contains("bound process"), "{error:#}");
-
-        sql_query("UPDATE leases SET bound_pid = NULL, bound_at_ms = 2500")
-            .execute(&mut conn)
-            .unwrap();
-        let error = get_lease(&mut conn, id).unwrap_err();
-        assert!(
-            format!("{error:#}").contains("binding columns"),
-            "{error:#}"
-        );
+        assert!(format!("{error:#}").contains("partly set"), "{error:#}");
     }
 
     #[test]

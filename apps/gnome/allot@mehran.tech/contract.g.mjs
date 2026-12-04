@@ -693,9 +693,10 @@
  * @property {number | null} asked_cores
  *   Cores the request asked for, after history raised them; `null` for leases from before
  *   minimums were recorded, which asked for `profile.cores`.
- * @property {LeaseBinding | null} binding
- *   The command the lease's holder last reported running under it; `null` until the hook
- *   reports one.
+ * @property {LeaseBinding[]} bindings
+ *   The commands the lease's holder reported running under it, oldest report first: every
+ *   one that runs or may still start, and the newest even after it ended. Empty until the
+ *   hook reports one.
  * @property {JobClass | null} class
  *   Class the profile was taken from, or `null` for a custom profile.
  * @property {string} cwd
@@ -737,8 +738,8 @@
  */
 
 /**
- * The command a lease covers, as the PreToolUse hook reported it, and the process tree it
- * runs as once that is found. A later report for the same lease replaces it.
+ * A command a lease covers, as the PreToolUse hook reported it, and the process tree it runs
+ * as once that is found. A lease keeps one per reported tool call.
  *
  * @typedef {object} LeaseBinding
  * @property {number} bound_at_ms
@@ -1721,7 +1722,7 @@ const TYPES = {
   Lease: {
     fields: {
       asked_cores: { type: "float", nullable: true, absent: null },
-      binding: { type: "LeaseBinding", nullable: true, absent: null },
+      bindings: { array: { type: "LeaseBinding" }, absent: [] },
       class: { type: "JobClass", nullable: true, absent: null },
       cwd: { type: "string", absent: "" },
       declared_cores: { type: "float", nullable: true, absent: null },

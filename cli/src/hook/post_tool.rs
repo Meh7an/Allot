@@ -111,9 +111,9 @@ fn still_held<D: HookDaemon>(
     let lease = leases.iter().find(|lease| {
         lease.state == LeaseState::Active
             && lease
-                .binding
-                .as_ref()
-                .is_some_and(|binding| binding.tool_use_id == tool_use_id)
+                .bindings
+                .iter()
+                .any(|binding| binding.tool_use_id == tool_use_id)
     })?;
     Some(held_text(lease, config.leases.idle_release_secs))
 }
@@ -176,11 +176,11 @@ mod tests {
     fn bound(id: i64, tool_use_id: &str) -> Lease {
         Lease {
             label: "cargo test --workspace".into(),
-            binding: Some(LeaseBinding {
+            bindings: vec![LeaseBinding {
                 tool_use_id: tool_use_id.into(),
                 bound_at_ms: 1_793_000_000_000,
                 root: None,
-            }),
+            }],
             ..lease(id, LeaseState::Active, cpu())
         }
     }

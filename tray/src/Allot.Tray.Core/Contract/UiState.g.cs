@@ -1205,10 +1205,11 @@ public sealed record Lease
     public float? AskedCores { get; init; }
 
     /// <summary>
-    /// The command the lease's holder last reported running under it; <c>null</c> until the hook
-    /// reports one.
+    /// The commands the lease's holder reported running under it, oldest report first: every
+    /// one that runs or may still start, and the newest even after it ended. Empty until the
+    /// hook reports one.
     /// </summary>
-    public LeaseBinding? Binding { get; init; }
+    public IReadOnlyList<LeaseBinding> Bindings { get; set; } = [];
 
     /// <summary>
     /// Class the profile was taken from, or <c>null</c> for a custom profile.
@@ -1298,8 +1299,8 @@ public sealed record Lease
 }
 
 /// <summary>
-/// The command a lease covers, as the PreToolUse hook reported it, and the process tree it
-/// runs as once that is found. A later report for the same lease replaces it.
+/// A command a lease covers, as the PreToolUse hook reported it, and the process tree it runs
+/// as once that is found. A lease keeps one per reported tool call.
 /// </summary>
 public sealed record LeaseBinding
 {

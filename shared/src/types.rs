@@ -557,10 +557,11 @@ pub struct Lease {
     /// before causes were recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_cause: Option<EndCause>,
-    /// The command the lease's holder last reported running under it; `None` until the hook
-    /// reports one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub binding: Option<LeaseBinding>,
+    /// The commands the lease's holder reported running under it, oldest report first: every
+    /// one that runs or may still start, and the newest even after it ended. Empty until the
+    /// hook reports one.
+    #[serde(default)]
+    pub bindings: Vec<LeaseBinding>,
     /// How the lease's command is kept apart from the rest of the machine; `None` where allotd
     /// does not report it, as on Windows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -620,8 +621,8 @@ pub(crate) fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
 
-/// The command a lease covers, as the PreToolUse hook reported it, and the process tree it
-/// runs as once that is found. A later report for the same lease replaces it.
+/// A command a lease covers, as the PreToolUse hook reported it, and the process tree it runs
+/// as once that is found. A lease keeps one per reported tool call.
 #[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeaseBinding {
@@ -803,7 +804,7 @@ mod tests {
     }
 
     #[test]
-    fn test_lease_with_binding_round_trips_with_and_without_root() {
+    fn test_lease_with_bindings_round_trips_with_and_without_root() {
         let pending = LeaseBinding {
             tool_use_id: "toolu_01AbC".into(),
             bound_at_ms: 1_793_000_013_000,
@@ -816,12 +817,10 @@ mod tests {
             }),
             ..pending.clone()
         };
-        for binding in [pending, bound] {
-            assert_json_round_trip(&Lease {
-                binding: Some(binding),
-                ..sample_lease()
-            });
-        }
+        assert_json_round_trip(&Lease {
+            bindings: vec![pending, bound],
+            ..sample_lease()
+        });
     }
 
     #[test]
@@ -830,7 +829,7 @@ mod tests {
         lease.as_object_mut().unwrap().remove("end_cause");
         let lease: Lease = serde_json::from_value(lease).unwrap();
         assert_eq!(lease.end_cause, None);
-        assert_eq!(lease.binding, None);
+        assert!(lease.bindings.is_empty());
         assert_eq!(lease.isolation, None);
         assert_eq!((lease.asked_cores, lease.min_cores), (None, None));
 

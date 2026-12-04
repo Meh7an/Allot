@@ -24,7 +24,8 @@
     "granted_at_ms": 1792824625000,
     "ended_at_ms": 1792824700000,
     "expires_at_ms": 1792824765000,
-    "end_cause": "killed"
+    "end_cause": "killed",
+    "bindings": []
   },
   "terminated": [],
   "failed": [],

@@ -12,10 +12,7 @@ use std::time::Duration;
 
 use allot_shared::types::{Lease, LeaseId, LeaseKind, LeaseState, ResourceUsage, Snapshot};
 
-use crate::{
-    binding::{self, BindOutcome},
-    process::ProcessTable,
-};
+use crate::{binding, process::ProcessTable};
 
 /// A session using fewer busy cores than this is idle. A `claude.exe` waiting for the model
 /// uses a few hundredths of a core.
@@ -39,7 +36,7 @@ impl IdleWatch {
     /// Feeds one sample and returns the active leases idle for at least `after`, each with
     /// the time it went idle. A zero `after` turns the watch off.
     ///
-    /// A lease is idle while no command bound to it runs or may still start, and its
+    /// A lease is idle while none of the commands bound to it runs or may still start, and its
     /// holder's session stays below [`IDLE_CORES`] and [`IDLE_GPU_PCT`]. A lease no command
     /// was bound to only needs the idle session. Any busy sample starts the wait over.
     pub fn observe(
@@ -60,7 +57,7 @@ impl IdleWatch {
             .iter()
             .filter(|lease| lease.state == LeaseState::Active)
         {
-            if command_may_run(lease, leases, table, now_ms)
+            if binding::command_may_run(lease, leases, table, now_ms)
                 || !is_idle(&session_usage(lease, snapshot))
             {
                 continue;
@@ -77,14 +74,6 @@ impl IdleWatch {
         }
         due
     }
-}
-
-/// Whether the command bound to `lease`, one of `leases`, runs or may still start at `now_ms`.
-fn command_may_run(lease: &Lease, leases: &[Lease], table: &ProcessTable, now_ms: i64) -> bool {
-    lease.binding.as_ref().is_some_and(|current| {
-        let taken = binding::taken_roots(leases, lease.id);
-        binding::resolve(current, &lease.holder, table, now_ms, &taken) != BindOutcome::Ended
-    })
 }
 
 /// What the holder's session uses in `snapshot`; nothing when the sample does not show it.
@@ -138,7 +127,7 @@ mod tests {
 
     fn lease(binding: Option<LeaseBinding>) -> Lease {
         Lease {
-            binding,
+            bindings: binding.into_iter().collect(),
             ..active_lease(1, SESSION, profile(8.0, 4_096))
         }
     }
@@ -204,6 +193,32 @@ mod tests {
         let mut watch = IdleWatch::new();
         let leases = [lease(bound())];
         assert!(run(&mut watch, &leases, &table(true), 10_000, 400_000, 0.0).is_empty());
+    }
+
+    #[test]
+    fn test_observe_keeps_a_lease_while_any_of_its_commands_runs() {
+        let mut watch = IdleWatch::new();
+        let ended = LeaseBinding {
+            tool_use_id: "toolu_02".into(),
+            bound_at_ms: 5_000,
+            root: Some(BoundProcess {
+                pid: 2_100,
+                start_time: 5,
+            }),
+        };
+        let mut leases = [lease(bound())];
+        leases[0].bindings.insert(0, ended);
+        assert!(
+            watch
+                .observe(&leases, &sample(0, 0.1), &table(true), AFTER)
+                .is_empty()
+        );
+        let due = watch.observe(&leases, &sample(180_000, 0.1), &table(true), AFTER);
+        assert!(due.is_empty());
+        let due = watch.observe(&leases, &sample(200_000, 0.1), &table(false), AFTER);
+        assert!(due.is_empty());
+        let due = watch.observe(&leases, &sample(380_000, 0.1), &table(false), AFTER);
+        assert_eq!(due, [(LeaseId(1), 200_000)]);
     }
 
     #[test]

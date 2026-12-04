@@ -113,16 +113,22 @@ mod tests {
     };
     use tempfile::TempDir;
 
-    use allot_shared::types::{EndCause, LeaseId, SessionKey};
+    use allot_shared::types::{BoundProcess, EndCause, LeaseBinding, LeaseId, SessionKey};
 
     use super::*;
     use crate::db::{repo, test_support::sample_draft};
 
-    const TABLES: [&str; 4] = ["job_runs", "lease_events", "leases", "meta"];
+    const TABLES: [&str; 5] = [
+        "job_runs",
+        "lease_bindings",
+        "lease_events",
+        "leases",
+        "meta",
+    ];
     // End causes, lease bindings, and the meta table.
     const V0_2_MIGRATIONS: usize = 3;
     // Migrations after v0.2's, reverted first to reach the schema before it.
-    const LATER_MIGRATIONS: usize = 2;
+    const LATER_MIGRATIONS: usize = 3;
 
     #[derive(QueryableByName)]
     struct TableName {
@@ -278,5 +284,46 @@ mod tests {
             ]
         );
         assert_eq!(repo::first_session_at_ms(&mut conn).unwrap(), Some(3_000));
+    }
+
+    #[test]
+    fn test_binding_list_migration_keeps_each_stored_binding() {
+        let dir = TempDir::new().unwrap();
+        let pool = open_pool(&dir.path().join("allot.db")).unwrap();
+        let mut conn = pool.get().unwrap();
+        conn.revert_last_migration(MIGRATIONS).unwrap();
+        sql_query(
+            "INSERT INTO leases (id, session_id, holder_pid, holder_pid_start_time, kind, state,              class, cores, ram_mb, gpu_pct, vram_mb, est_secs, label, requested_at_ms,              granted_at_ms, expires_at_ms, bind_tool_use_id, bound_at_ms, bound_pid,              bound_pid_start_time) VALUES              (1, 's1', 1, 1, 'normal', 'active', NULL, 1, 1, 0, 0, 1, 'a', 4000, 4100, 9,               'toolu_a', 4200, 30112, 1793000013),              (2, 's1', 1, 1, 'normal', 'active', NULL, 1, 1, 0, 0, 1, 'b', 5000, 5100, 9,               'toolu_b', 5200, NULL, NULL),              (3, 's1', 1, 1, 'normal', 'active', NULL, 1, 1, 0, 0, 1, 'c', 6000, 6100, 9,               NULL, NULL, NULL, NULL)",
+        )
+        .execute(&mut conn)
+        .unwrap();
+        run_migrations(&mut conn).unwrap();
+
+        let mut bindings = |id| {
+            repo::get_lease(&mut conn, LeaseId(id))
+                .unwrap()
+                .unwrap()
+                .bindings
+        };
+        assert_eq!(
+            bindings(1),
+            [LeaseBinding {
+                tool_use_id: "toolu_a".into(),
+                bound_at_ms: 4_200,
+                root: Some(BoundProcess {
+                    pid: 30_112,
+                    start_time: 1_793_000_013,
+                }),
+            }]
+        );
+        assert_eq!(
+            bindings(2),
+            [LeaseBinding {
+                tool_use_id: "toolu_b".into(),
+                bound_at_ms: 5_200,
+                root: None,
+            }]
+        );
+        assert!(bindings(3).is_empty());
     }
 }

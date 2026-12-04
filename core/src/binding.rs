@@ -5,10 +5,16 @@
 //! start short-lived children in the same second, and start times are whole seconds, so the
 //! earliest new child may be a hook. It exits within a moment, and the next sample then binds
 //! the next earliest child.
+//!
+//! A lease keeps a binding per reported tool call. Each binding takes the earliest child its
+//! report may have started that no other binding claims: the roots of other bindings, and,
+//! for another lease's report that came later, the children that may have started after it.
+//! Calls of one lease reported within a second of each other may swap roots, which keeps both
+//! under that lease.
 
 use allot_shared::{
     platform::{ALLOT_BINARIES, CONSOLE_HOSTS},
-    types::{BoundProcess, Holder, Lease, LeaseBinding, LeaseId, LeaseState},
+    types::{BoundProcess, Holder, Lease, LeaseBinding, LeaseState},
 };
 
 use crate::{ancestry::ProcessNode, process::ProcessTable};
@@ -44,19 +50,68 @@ pub enum BindOutcome {
     Ended,
 }
 
-/// Finds the root of the command `binding` reports, run by `holder`, at `now_ms`. `taken` holds
-/// the roots of the other active leases, which are never this command's.
+/// What the other bindings of the active leases claim, which a binding never takes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Claims {
+    /// The roots of the other bindings.
+    pub taken: Vec<BoundProcess>,
+    /// The earliest report of another lease of the same session after this binding's. A child
+    /// that may have started after it belongs to that report or a later one.
+    pub next_report_ms: Option<i64>,
+}
+
+impl Claims {
+    /// The claims on `binding`, one of `lease`'s, from the other bindings of the active
+    /// `leases`.
+    pub fn of(leases: &[Lease], lease: &Lease, binding: &LeaseBinding) -> Self {
+        let mut claims = Self::default();
+        for other in leases
+            .iter()
+            .filter(|other| other.state == LeaseState::Active)
+        {
+            let later_report = other.id != lease.id && other.holder.session == lease.holder.session;
+            for bound in &other.bindings {
+                if other.id == lease.id && bound.tool_use_id == binding.tool_use_id {
+                    continue;
+                }
+                claims.taken.extend(bound.root);
+                if later_report && bound.bound_at_ms > binding.bound_at_ms {
+                    claims.next_report_ms = Some(
+                        claims
+                            .next_report_ms
+                            .map_or(bound.bound_at_ms, |next| next.min(bound.bound_at_ms)),
+                    );
+                }
+            }
+        }
+        claims
+    }
+
+    fn allows(&self, node: &ProcessNode) -> bool {
+        !self
+            .taken
+            .iter()
+            .any(|root| root.pid == node.pid && root.start_time == node.start_time)
+            && self
+                .next_report_ms
+                .is_none_or(|next| started_before(node, next))
+    }
+}
+
+/// Finds the root of the command `binding` reports, run by `holder`, at `now_ms`, skipping
+/// what `claims` names.
 ///
 /// The current root is kept while it runs. Otherwise the root is the earliest running direct
-/// child of the holder that is not an `allot` binary, a console host or in `taken`, and started
-/// within [`REBIND_WINDOW_MS`] of the report, allowing [`START_TOLERANCE_MS`] before it. A
-/// child replacing an exited root must also have started within [`REPLACE_WINDOW_MS`] of it.
+/// child of the holder that is not an `allot` binary or a console host, is allowed by `claims`,
+/// and started within [`REBIND_WINDOW_MS`] of the report, allowing [`START_TOLERANCE_MS`]
+/// before it. A child replacing an exited root must also have started within
+/// [`REPLACE_WINDOW_MS`] of it.
 pub fn resolve(
     binding: &LeaseBinding,
     holder: &Holder,
     table: &ProcessTable,
     now_ms: i64,
-    taken: &[BoundProcess],
+    claims: &Claims,
 ) -> BindOutcome {
     if let Some(root) = binding.root
         && table.is_running(root.pid, root.start_time)
@@ -71,11 +126,7 @@ pub fn resolve(
             .children(holder.pid)
             .filter(|node| is_candidate(node, binding.bound_at_ms))
             .filter(|node| replaces_by.is_none_or(|limit| start_ms(node) <= limit))
-            .filter(|node| {
-                !taken
-                    .iter()
-                    .any(|root| root.pid == node.pid && root.start_time == node.start_time)
-            })
+            .filter(|node| claims.allows(node))
             .min_by_key(|node| (node.start_time, node.pid))
     } else {
         None
@@ -92,13 +143,12 @@ pub fn resolve(
     }
 }
 
-/// The bound roots of the active leases in `leases` other than `except`, for [`resolve`].
-pub fn taken_roots(leases: &[Lease], except: LeaseId) -> Vec<BoundProcess> {
-    leases
-        .iter()
-        .filter(|lease| lease.id != except && lease.state == LeaseState::Active)
-        .filter_map(|lease| lease.binding.as_ref()?.root)
-        .collect()
+/// Whether a command bound to `lease`, one of `leases`, runs or may still start at `now_ms`.
+pub fn command_may_run(lease: &Lease, leases: &[Lease], table: &ProcessTable, now_ms: i64) -> bool {
+    lease.bindings.iter().any(|binding| {
+        let claims = Claims::of(leases, lease, binding);
+        resolve(binding, &lease.holder, table, now_ms, &claims) != BindOutcome::Ended
+    })
 }
 
 /// The busiest descendant of `holder` by `load`, for showing what a lease with no bound root
@@ -208,7 +258,13 @@ mod tests {
     }
 
     fn resolve_at(extra: &[RawProcess], root: Option<BoundProcess>, now_ms: i64) -> BindOutcome {
-        resolve(&binding(root), &holder(), &table(extra), now_ms, &[])
+        resolve(
+            &binding(root),
+            &holder(),
+            &table(extra),
+            now_ms,
+            &Claims::default(),
+        )
     }
 
     #[test]
@@ -295,11 +351,14 @@ mod tests {
             raw_process(20, Some(10), "bash.exe", 101),
             raw_process(30, Some(10), "bash.exe", 102),
         ];
-        let taken = [BoundProcess {
-            pid: 20,
-            start_time: 101,
-        }];
-        let outcome = resolve(&binding(None), &holder(), &table(&extra), 103_000, &taken);
+        let claims = Claims {
+            taken: vec![BoundProcess {
+                pid: 20,
+                start_time: 101,
+            }],
+            next_report_ms: None,
+        };
+        let outcome = resolve(&binding(None), &holder(), &table(&extra), 103_000, &claims);
         assert_eq!(outcome, bound(30, 102));
     }
 
@@ -328,7 +387,13 @@ mod tests {
         let mut reused = holder();
         reused.pid_start_time = 49;
         assert_eq!(
-            resolve(&binding(None), &reused, &table(&extra), 103_000, &[]),
+            resolve(
+                &binding(None),
+                &reused,
+                &table(&extra),
+                103_000,
+                &Claims::default()
+            ),
             BindOutcome::Pending
         );
     }
@@ -357,5 +422,110 @@ mod tests {
     fn test_busiest_descendant_is_none_when_idle() {
         let extra = [raw_process(20, Some(10), "bash.exe", 101)];
         assert!(busiest_descendant(&holder(), &table(&extra), |_| 0.0).is_none());
+    }
+
+    #[test]
+    fn test_resolve_leaves_children_of_another_leases_later_report() {
+        // Another lease of the session reported a command at 103.4 s; its shell read 103 s.
+        let extra = [raw_process(30, Some(10), "bash.exe", 103)];
+        let claims = Claims {
+            taken: Vec::new(),
+            next_report_ms: Some(103_400),
+        };
+        let outcome = resolve(&binding(None), &holder(), &table(&extra), 104_000, &claims);
+        assert_eq!(outcome, BindOutcome::Pending);
+        let extra = [
+            raw_process(20, Some(10), "bash.exe", 101),
+            raw_process(30, Some(10), "bash.exe", 103),
+        ];
+        let outcome = resolve(&binding(None), &holder(), &table(&extra), 104_000, &claims);
+        assert_eq!(outcome, bound(20, 101));
+    }
+
+    fn reported(tool_use_id: &str, bound_at_ms: i64, root: Option<BoundProcess>) -> LeaseBinding {
+        LeaseBinding {
+            tool_use_id: tool_use_id.into(),
+            bound_at_ms,
+            root,
+        }
+    }
+
+    fn lease_with(id: i64, session: &str, bindings: Vec<LeaseBinding>) -> Lease {
+        Lease {
+            bindings,
+            ..crate::test_support::active_lease(id, session, crate::test_support::profile(4.0, 0))
+        }
+    }
+
+    #[test]
+    fn test_claims_of_take_every_other_root_and_the_next_report_of_another_lease() {
+        let leases = [
+            lease_with(
+                1,
+                "s",
+                vec![
+                    reported("a", 100_000, root(20, 100)),
+                    reported("b", 102_000, None),
+                    reported("c", 104_000, root(40, 104)),
+                ],
+            ),
+            lease_with(
+                2,
+                "s",
+                vec![
+                    reported("d", 101_000, root(30, 101)),
+                    reported("e", 106_000, None),
+                    reported("f", 103_000, None),
+                ],
+            ),
+            lease_with(3, "other", vec![reported("g", 102_500, root(50, 102))]),
+            Lease {
+                state: LeaseState::Released,
+                ..lease_with(4, "s", vec![reported("h", 102_100, root(60, 102))])
+            },
+        ];
+        let claims = Claims::of(&leases, &leases[0], &leases[0].bindings[1]);
+        let pids: Vec<u32> = claims.taken.iter().map(|root| root.pid).collect();
+        assert_eq!(pids, [20, 40, 30, 50]);
+        // Lease 1's own later report "c" may share a root with "b"; lease 3 is another session.
+        assert_eq!(claims.next_report_ms, Some(103_000));
+        let last = Claims::of(&leases, &leases[1], &leases[1].bindings[1]);
+        assert_eq!(last.next_report_ms, None);
+    }
+
+    #[test]
+    fn test_command_may_run_while_any_binding_runs_or_may_start() {
+        let extra = [raw_process(20, Some(10), "bash.exe", 101)];
+        let table = table(&extra);
+        let mut lease = lease_with(
+            1,
+            "s",
+            vec![
+                reported("a", 90_000, root(15, 90)),
+                reported("b", REPORT_MS, root(20, 101)),
+            ],
+        );
+        lease.holder = holder();
+        let now = 200_000;
+        assert!(command_may_run(
+            &lease,
+            std::slice::from_ref(&lease),
+            &table,
+            now
+        ));
+        lease.bindings.truncate(1);
+        assert!(!command_may_run(
+            &lease,
+            std::slice::from_ref(&lease),
+            &table,
+            now
+        ));
+        lease.bindings.clear();
+        assert!(!command_may_run(
+            &lease,
+            std::slice::from_ref(&lease),
+            &table,
+            now
+        ));
     }
 }

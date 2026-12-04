@@ -283,8 +283,8 @@ impl Ledger {
         Ok(lease)
     }
 
-    /// Records the command an active lease covers, replacing the binding of an earlier
-    /// command, or the root found for it.
+    /// Records a command an active lease covers, beside those reported earlier. A report for
+    /// the same tool call replaces its earlier one.
     ///
     /// # Errors
     ///
@@ -300,7 +300,14 @@ impl Ledger {
         if lease.state != LeaseState::Active {
             return Err(LedgerError::NotActive(id));
         }
-        lease.binding = Some(binding);
+        match lease
+            .bindings
+            .iter_mut()
+            .find(|bound| bound.tool_use_id == binding.tool_use_id)
+        {
+            Some(bound) => *bound = binding,
+            None => lease.bindings.push(binding),
+        }
         // Windows leaves it unset, which the wire reads as its process tree, so its output
         // stays as it was before other OSes reported isolation.
         if cfg!(unix) && lease.isolation.is_none() {
@@ -310,6 +317,26 @@ impl Ledger {
                 limits: EnforcedLimits::default(),
             });
         }
+        Ok(lease)
+    }
+
+    /// Replaces the bindings of an active lease with `bindings`: the roots a sample found for
+    /// them, without the commands that ended.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::NotFound`] or [`LedgerError::NotActive`].
+    pub fn set_bindings(
+        &mut self,
+        id: LeaseId,
+        bindings: Vec<LeaseBinding>,
+    ) -> Result<&Lease, LedgerError> {
+        let index = self.index(id)?;
+        let lease = &mut self.leases[index];
+        if lease.state != LeaseState::Active {
+            return Err(LedgerError::NotActive(id));
+        }
+        lease.bindings = bindings;
         Ok(lease)
     }
 
@@ -1396,29 +1423,35 @@ mod tests {
     }
 
     #[test]
-    fn test_bind_replaces_the_binding_of_an_owned_active_lease_only() {
+    fn test_bind_adds_each_tool_call_to_an_owned_active_lease_only() {
         let mut ledger = Ledger::new(settings());
         enqueue(&mut ledger, 1, 8.0, 300, 0);
-        let binding = |tool_use_id: &str| LeaseBinding {
+        let binding = |tool_use_id: &str, bound_at_ms| LeaseBinding {
             tool_use_id: tool_use_id.into(),
-            bound_at_ms: 1_000,
+            bound_at_ms,
             root: None,
         };
         assert_eq!(
             ledger
-                .bind(LeaseId(1), &session("s"), binding("first"))
+                .bind(LeaseId(1), &session("s"), binding("first", 1_000))
                 .unwrap_err(),
             LedgerError::NotActive(LeaseId(1))
         );
         assert_eq!(tick_seconds(&mut ledger, 0, 0, 0.0), [1]);
 
         ledger
-            .bind(LeaseId(1), &session("s"), binding("first"))
+            .bind(LeaseId(1), &session("s"), binding("first", 1_000))
+            .unwrap();
+        ledger
+            .bind(LeaseId(1), &session("s"), binding("second", 2_000))
             .unwrap();
         let bound = ledger
-            .bind(LeaseId(1), &session("s"), binding("second"))
+            .bind(LeaseId(1), &session("s"), binding("first", 3_000))
             .unwrap();
-        assert_eq!(bound.binding, Some(binding("second")));
+        assert_eq!(
+            bound.bindings,
+            [binding("first", 3_000), binding("second", 2_000)]
+        );
         let kind = bound.isolation.as_ref().map(|isolation| isolation.kind);
         assert_eq!(kind, cfg!(unix).then_some(IsolationKind::Tree));
         assert_eq!(
@@ -1430,13 +1463,13 @@ mod tests {
         );
         assert_eq!(
             ledger
-                .bind(LeaseId(1), &session("other"), binding("third"))
+                .bind(LeaseId(1), &session("other"), binding("third", 4_000))
                 .unwrap_err(),
             LedgerError::NotOwner(LeaseId(1))
         );
         assert_eq!(
             ledger
-                .bind(LeaseId(9), &session("s"), binding("third"))
+                .bind(LeaseId(9), &session("s"), binding("third", 4_000))
                 .unwrap_err(),
             LedgerError::NotFound(LeaseId(9))
         );
@@ -1867,21 +1900,50 @@ mod tests {
     }
 
     #[test]
-    fn test_restore_keeps_the_lease_binding() {
+    fn test_restore_keeps_the_lease_bindings() {
         let mut ledger = Ledger::new(settings());
         let mut active = queued_lease(1, "s", timed(2.0, 300), LeaseKind::Normal, 0);
         active.state = LeaseState::Active;
-        active.binding = Some(LeaseBinding {
+        active.bindings = vec![LeaseBinding {
             tool_use_id: "toolu_01AbC".into(),
             bound_at_ms: 900,
             root: Some(BoundProcess {
                 pid: 30_112,
                 start_time: 1,
             }),
-        });
-        let binding = active.binding.clone();
-        assert_eq!(ledger.restore(active, 10_000).unwrap().binding, binding);
-        assert_eq!(ledger.leases()[0].binding, binding);
+        }];
+        let bindings = active.bindings.clone();
+        assert_eq!(ledger.restore(active, 10_000).unwrap().bindings, bindings);
+        assert_eq!(ledger.leases()[0].bindings, bindings);
+    }
+
+    #[test]
+    fn test_set_bindings_replaces_the_list_of_an_active_lease_only() {
+        let mut ledger = Ledger::new(settings());
+        enqueue(&mut ledger, 1, 8.0, 300, 0);
+        let found = vec![LeaseBinding {
+            tool_use_id: "toolu_01AbC".into(),
+            bound_at_ms: 900,
+            root: None,
+        }];
+        assert_eq!(
+            ledger.set_bindings(LeaseId(1), found.clone()).unwrap_err(),
+            LedgerError::NotActive(LeaseId(1))
+        );
+        assert_eq!(tick_seconds(&mut ledger, 0, 0, 0.0), [1]);
+        let set = ledger.set_bindings(LeaseId(1), found.clone()).unwrap();
+        assert_eq!(set.bindings, found);
+        assert!(
+            ledger
+                .set_bindings(LeaseId(1), Vec::new())
+                .unwrap()
+                .bindings
+                .is_empty()
+        );
+        assert_eq!(
+            ledger.set_bindings(LeaseId(9), found).unwrap_err(),
+            LedgerError::NotFound(LeaseId(9))
+        );
     }
 
     #[test]

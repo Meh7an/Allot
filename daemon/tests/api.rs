@@ -24,8 +24,8 @@ use allot_shared::{
     },
     config::Config,
     types::{
-        EndCause, Holder, JobClass, JobProfile, Lease, LeaseId, LeaseKind, LeaseState,
-        ResourceUsage, Snapshot,
+        BoundProcess, EndCause, Holder, JobClass, JobProfile, Lease, LeaseBinding, LeaseId,
+        LeaseKind, LeaseState, ResourceUsage, Snapshot,
     },
     ui::{Notice, UiState},
 };
@@ -390,6 +390,59 @@ async fn test_forgotten_lease_ends_once_its_session_idles_and_the_queue_moves_on
     assert_eq!(answer.lease.end_cause, Some(EndCause::Expired));
     let reasons = answer.verdict.reasons.join(" | ");
     assert!(reasons.contains("after it started"), "{reasons}");
+    daemon.stop().await;
+}
+
+/// Like leases 2421 to 2441: `bash script.sh` leaves its session's tree and reads 0 cores
+/// there, yet its lease lasts while the script's root runs.
+#[tokio::test]
+async fn test_lease_bound_to_an_idle_looking_script_lasts_while_its_root_runs() {
+    let mut config = Config::default();
+    config.leases.idle_release_secs = 1;
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    // Reported 20 s ago, so only the running root can keep the lease.
+    let script = BoundProcess {
+        pid: 7_100,
+        start_time: now_secs - 20,
+    };
+    let mut stored = None;
+    let daemon = Daemon::start_with(config, |conn| {
+        let id = stored_active_lease(conn, alice(), 1);
+        let binding = LeaseBinding {
+            tool_use_id: "toolu_script".into(),
+            bound_at_ms: i64::try_from(script.start_time * 1_000).unwrap(),
+            root: Some(script),
+        };
+        repo::set_bindings(conn, id, &[binding]).unwrap();
+        stored = Some(id);
+    })
+    .await;
+    let id = stored.unwrap();
+    daemon.add_process(RawProcess {
+        parent_pid: Some(ALICE_PID),
+        name: "bash.exe".into(),
+        ..process(script.pid, script.start_time)
+    });
+
+    tokio::time::sleep(Duration::from_millis(2_500)).await;
+    assert_eq!(
+        daemon.heartbeat_state(id, "alice").await,
+        LeaseState::Active
+    );
+
+    daemon
+        .machine
+        .lock()
+        .unwrap()
+        .processes
+        .retain(|process| process.pid != script.pid);
+    eventually("the lease to end after its script", || async {
+        daemon.heartbeat_state(id, "alice").await == LeaseState::Expired
+    })
+    .await;
     daemon.stop().await;
 }
 
@@ -1434,6 +1487,65 @@ async fn test_kill_terminates_only_the_bound_tree_and_leaves_a_notice() {
 }
 
 #[tokio::test]
+async fn test_kill_terminates_the_tree_of_every_call_bound_to_the_lease() {
+    let daemon = Daemon::start().await;
+    let lease = daemon.acquire_build(alice(), 0).await.lease;
+    let root_of = |tool_use_id: &'static str| {
+        let daemon = &daemon;
+        async move {
+            daemon
+                .leases("?state=active")
+                .await
+                .first()
+                .and_then(|lease| {
+                    lease
+                        .bindings
+                        .iter()
+                        .find(|binding| binding.tool_use_id == tool_use_id)?
+                        .root
+                })
+                .map(|root| root.pid)
+        }
+    };
+    let bound = daemon.bind(lease.id, "alice", "toolu_script").await;
+    assert_eq!(bound.status(), StatusCode::NO_CONTENT);
+    let script = Helper::spawn();
+    daemon.add_process(script.as_child_of(ALICE_PID));
+    eventually("the script's root", || async {
+        root_of("toolu_script").await == Some(script.pid())
+    })
+    .await;
+    // A later call of the session while the script runs binds its own root beside it.
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    let later = daemon.bind(lease.id, "alice", "toolu_tail").await;
+    assert_eq!(later.status(), StatusCode::NO_CONTENT);
+    let tail = Helper::spawn();
+    daemon.add_process(tail.as_child_of(ALICE_PID));
+    eventually("the later call's root", || async {
+        root_of("toolu_tail").await == Some(tail.pid())
+    })
+    .await;
+    assert_eq!(root_of("toolu_script").await, Some(script.pid()));
+
+    let response = daemon.kill(lease.id).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let killed: KillResponse = response.json().await.unwrap();
+    let mut terminated: Vec<u32> = killed
+        .terminated
+        .iter()
+        .map(|process| process.pid)
+        .collect();
+    terminated.sort_unstable();
+    let mut expected = vec![script.pid(), tail.pid()];
+    expected.sort_unstable();
+    assert_eq!(terminated, expected);
+    assert_eq!(killed.untouched_reason, None);
+    let notices = daemon.notices("alice").await;
+    assert_eq!(notices[0].tool_use_id.as_deref(), Some("toolu_tail"));
+    daemon.stop().await;
+}
+
+#[tokio::test]
 async fn test_kill_without_a_bound_tree_ends_the_lease_and_terminates_nothing() {
     let daemon = Daemon::start().await;
     let lease = daemon.acquire_build(alice(), 0).await.lease;
@@ -1545,12 +1657,17 @@ async fn test_bind_checks_the_owner_and_the_state() {
         let response = daemon.bind(id, session, tool_use_id).await;
         assert_eq!(response.status(), status, "{session} {tool_use_id}");
     }
+    let later = daemon.bind(active.id, "alice", "toolu_6").await;
+    assert_eq!(later.status(), StatusCode::NO_CONTENT);
     let stored = repo::get_lease(&mut daemon.db(), active.id)
         .unwrap()
         .unwrap();
-    let binding = stored.binding.unwrap();
-    assert_eq!(binding.tool_use_id, "toolu_4");
-    assert_eq!(binding.root, None);
+    let reported: Vec<(&str, Option<BoundProcess>)> = stored
+        .bindings
+        .iter()
+        .map(|binding| (binding.tool_use_id.as_str(), binding.root))
+        .collect();
+    assert_eq!(reported, [("toolu_4", None), ("toolu_6", None)]);
 
     daemon.release_response(active.id, "alice").await;
     let ended = daemon.bind(active.id, "alice", "toolu_5").await;

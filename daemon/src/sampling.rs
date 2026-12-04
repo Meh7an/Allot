@@ -14,7 +14,7 @@ use allot_core::{
     sampler::{RawSample, Sampler, SnapshotBuilder},
 };
 use allot_shared::types::{
-    BoundProcess, EndCause, Holder, JobRun, LeaseBinding, LeaseId, LeaseState, SessionKey,
+    BoundProcess, EndCause, Holder, JobRun, Lease, LeaseBinding, LeaseId, LeaseState,
 };
 use anyhow::Context;
 use tokio::sync::{mpsc, watch};
@@ -203,47 +203,234 @@ async fn release_idle(
     Ok(runs)
 }
 
-/// Stores the root process of every active lease's bound command that the latest sample shows
-/// for the first time, or anew after the earlier root exited.
+/// Stores the root processes the latest sample shows for the commands bound to each active
+/// lease, and drops the commands that ended. A lease keeps its newest report even after its
+/// command ended, so a hook can still tell which lease covered the call.
 async fn rebind(state: &AppState, ledger: &mut Ledger) -> anyhow::Result<()> {
     let Some(latest) = state.latest() else {
         return Ok(());
     };
     let now = now_ms();
-    let leases = ledger.leases();
-    let mut found: Vec<(LeaseId, SessionKey, BoundProcess, LeaseBinding)> = Vec::new();
-    for lease in leases
-        .iter()
-        .filter(|lease| lease.state == LeaseState::Active)
-    {
-        let Some(current) = lease.binding.as_ref() else {
-            continue;
-        };
-        // Roots found earlier in this pass count as taken, so two leases reported a moment
-        // apart cannot both bind the same new process.
-        let mut taken = binding::taken_roots(leases, lease.id);
-        taken.extend(found.iter().map(|(_, _, root, _)| *root));
-        if let BindOutcome::Bound(root) =
-            binding::resolve(current, &lease.holder, &latest.processes, now, &taken)
-            && current.root != Some(root)
+    let changes = resolved_bindings(ledger.leases(), &latest.processes, now);
+    for (id, bindings) in changes {
+        let before: Vec<LeaseBinding> = ledger
+            .leases()
+            .iter()
+            .find(|lease| lease.id == id)
+            .map(|lease| lease.bindings.clone())
+            .unwrap_or_default();
+        ledger.set_bindings(id, bindings.clone())?;
+        for (bound, root) in bindings
+            .iter()
+            .filter_map(|bound| Some((bound, bound.root?)))
         {
-            found.push((
-                lease.id,
-                lease.holder.session.clone(),
-                root,
-                LeaseBinding {
-                    root: Some(root),
-                    ..current.clone()
-                },
-            ));
+            let known = before.iter().any(|earlier| {
+                earlier.tool_use_id == bound.tool_use_id && earlier.root == Some(root)
+            });
+            if !known {
+                tracing::info!(lease = id.0, pid = root.pid, "command process found");
+            }
         }
-    }
-    for (id, session, root, found_binding) in found {
-        ledger.bind(id, &session, found_binding.clone())?;
-        tracing::info!(lease = id.0, pid = root.pid, "command process found");
         state
-            .with_db(move |conn| repo::bind_lease(conn, id, &found_binding))
+            .with_db(move |conn| repo::set_bindings(conn, id, &bindings))
             .await?;
     }
     Ok(())
+}
+
+/// The new bindings of each active lease of `leases` whose bindings `table` changes at `now_ms`.
+///
+/// Reports are resolved earliest first, and a root one takes is taken for the rest, so two
+/// reports a moment apart never bind the same process.
+fn resolved_bindings(
+    leases: &[Lease],
+    table: &ProcessTable,
+    now_ms: i64,
+) -> Vec<(LeaseId, Vec<LeaseBinding>)> {
+    let mut reports: Vec<(usize, usize)> = leases
+        .iter()
+        .enumerate()
+        .filter(|(_, lease)| lease.state == LeaseState::Active)
+        .flat_map(|(at, lease)| (0..lease.bindings.len()).map(move |nth| (at, nth)))
+        .collect();
+    reports.sort_by_key(|&(at, nth)| (leases[at].bindings[nth].bound_at_ms, at, nth));
+    let mut outcomes: Vec<Vec<Option<BindOutcome>>> = leases
+        .iter()
+        .map(|lease| vec![None; lease.bindings.len()])
+        .collect();
+    let mut found: Vec<BoundProcess> = Vec::new();
+    for (at, nth) in reports {
+        let lease = &leases[at];
+        let current = &lease.bindings[nth];
+        let mut claims = binding::Claims::of(leases, lease, current);
+        claims.taken.extend(found.iter().copied());
+        let outcome = binding::resolve(current, &lease.holder, table, now_ms, &claims);
+        if let BindOutcome::Bound(root) = outcome
+            && current.root != Some(root)
+        {
+            found.push(root);
+        }
+        outcomes[at][nth] = Some(outcome);
+    }
+    leases
+        .iter()
+        .zip(outcomes)
+        .filter(|(lease, _)| lease.state == LeaseState::Active)
+        .filter_map(|(lease, outcomes)| {
+            let newest = lease.bindings.len().saturating_sub(1);
+            let next: Vec<LeaseBinding> = lease
+                .bindings
+                .iter()
+                .zip(outcomes)
+                .enumerate()
+                .filter_map(|(nth, (current, outcome))| match outcome {
+                    Some(BindOutcome::Bound(root)) => Some(LeaseBinding {
+                        root: Some(root),
+                        ..current.clone()
+                    }),
+                    Some(BindOutcome::Ended) if nth != newest => None,
+                    _ => Some(current.clone()),
+                })
+                .collect();
+            (next != lease.bindings).then_some((lease.id, next))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use allot_core::sampler::RawProcess;
+    use allot_shared::types::{Holder, JobProfile, LeaseKind, ResourceUsage, SessionKey};
+
+    use super::*;
+
+    const HOLDER_PID: u32 = 10;
+    /// A sample at 200 s, long after every report below.
+    const NOW_MS: i64 = 200_000;
+
+    fn process(pid: u32, parent_pid: Option<u32>, name: &str, start_time: u64) -> RawProcess {
+        RawProcess {
+            pid,
+            parent_pid,
+            name: name.into(),
+            exe: None,
+            start_time,
+            usage: ResourceUsage::default(),
+        }
+    }
+
+    /// The holder and its children started at `starts` seconds, as PIDs 20, 21 and so on.
+    fn table(starts: &[u64]) -> ProcessTable {
+        let mut processes = vec![process(HOLDER_PID, None, "claude.exe", 50)];
+        processes.extend(
+            (20..)
+                .zip(starts)
+                .map(|(pid, &start)| process(pid, Some(HOLDER_PID), "bash.exe", start)),
+        );
+        ProcessTable::new(&processes)
+    }
+
+    fn reported(tool_use_id: &str, bound_at_ms: i64, root: Option<u32>) -> LeaseBinding {
+        LeaseBinding {
+            tool_use_id: tool_use_id.into(),
+            bound_at_ms,
+            root: root.map(|pid| BoundProcess {
+                pid,
+                start_time: u64::try_from(bound_at_ms / 1_000).unwrap(),
+            }),
+        }
+    }
+
+    fn lease(id: i64, bindings: Vec<LeaseBinding>) -> Lease {
+        Lease {
+            id: LeaseId(id),
+            holder: Holder {
+                session: SessionKey("s".into()),
+                pid: HOLDER_PID,
+                pid_start_time: 50,
+            },
+            kind: LeaseKind::Normal,
+            state: LeaseState::Active,
+            class: None,
+            profile: JobProfile {
+                cores: 4.0,
+                ram_mb: 0,
+                gpu_pct: 0.0,
+                vram_mb: 0,
+                est_secs: 300,
+            },
+            label: format!("job {id}"),
+            cwd: String::new(),
+            requested_at_ms: 0,
+            granted_at_ms: Some(0),
+            ended_at_ms: None,
+            expires_at_ms: NOW_MS + 60_000,
+            end_cause: None,
+            bindings,
+            asked_cores: None,
+            min_cores: None,
+            declared_cores: None,
+            isolation: None,
+        }
+    }
+
+    #[test]
+    fn test_resolved_bindings_drop_ended_commands_but_keep_the_newest_report() {
+        // A script still runs as PID 20; a quick command and the newest report have ended.
+        let leases = [lease(
+            1,
+            vec![
+                reported("script", 100_000, Some(20)),
+                reported("quick", 150_000, None),
+                reported("newest", 160_000, Some(99)),
+            ],
+        )];
+        let changes = resolved_bindings(&leases, &table(&[100]), NOW_MS);
+        assert_eq!(
+            changes,
+            [(
+                LeaseId(1),
+                vec![
+                    reported("script", 100_000, Some(20)),
+                    reported("newest", 160_000, Some(99)),
+                ]
+            )]
+        );
+    }
+
+    #[test]
+    fn test_resolved_bindings_give_reports_a_moment_apart_their_own_roots() {
+        // Two calls of the same lease and one of another lease, each started its shell.
+        let leases = [
+            lease(
+                1,
+                vec![reported("a", 190_200, None), reported("b", 190_600, None)],
+            ),
+            lease(2, vec![reported("c", 195_500, None)]),
+        ];
+        let changes = resolved_bindings(&leases, &table(&[190, 190, 195]), NOW_MS);
+        let roots: Vec<(LeaseId, Vec<Option<u32>>)> = changes
+            .into_iter()
+            .map(|(id, bindings)| {
+                let pids = bindings
+                    .iter()
+                    .map(|binding| binding.root.map(|root| root.pid))
+                    .collect();
+                (id, pids)
+            })
+            .collect();
+        assert_eq!(
+            roots,
+            [
+                (LeaseId(1), vec![Some(20), Some(21)]),
+                (LeaseId(2), vec![Some(22)]),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_resolved_bindings_change_nothing_while_every_root_runs() {
+        let leases = [lease(1, vec![reported("script", 100_000, Some(20))])];
+        assert!(resolved_bindings(&leases, &table(&[100]), NOW_MS).is_empty());
+    }
 }

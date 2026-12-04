@@ -36,6 +36,16 @@ diesel::table! {
 }
 
 diesel::table! {
+    lease_bindings (lease_id, tool_use_id) {
+        lease_id -> BigInt,
+        tool_use_id -> Text,
+        bound_at_ms -> BigInt,
+        root_pid -> Nullable<BigInt>,
+        root_start_time -> Nullable<BigInt>,
+    }
+}
+
+diesel::table! {
     lease_events (id) {
         id -> BigInt,
         lease_id -> BigInt,
@@ -68,10 +78,6 @@ diesel::table! {
         cwd -> Text,
         end_cause -> Nullable<Text>,
         notified_at_ms -> Nullable<BigInt>,
-        bind_tool_use_id -> Nullable<Text>,
-        bound_at_ms -> Nullable<BigInt>,
-        bound_pid -> Nullable<BigInt>,
-        bound_pid_start_time -> Nullable<BigInt>,
         asked_cores -> Nullable<Float>,
         min_cores -> Nullable<Float>,
         declared_cores -> Nullable<Float>,
@@ -86,6 +92,7 @@ diesel::table! {
 }
 
 diesel::joinable!(job_runs -> leases (lease_id));
+diesel::joinable!(lease_bindings -> leases (lease_id));
 diesel::joinable!(lease_events -> leases (lease_id));
 
-diesel::allow_tables_to_appear_in_same_query!(job_runs, lease_events, leases, meta,);
+diesel::allow_tables_to_appear_in_same_query!(job_runs, lease_bindings, lease_events, leases, meta,);

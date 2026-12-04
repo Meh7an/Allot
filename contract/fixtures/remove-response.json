@@ -24,6 +24,7 @@
     "granted_at_ms": null,
     "ended_at_ms": 1792824720000,
     "expires_at_ms": 1792824765000,
-    "end_cause": "removed"
+    "end_cause": "removed",
+    "bindings": []
   }
 }

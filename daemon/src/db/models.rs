@@ -12,7 +12,7 @@ use diesel::prelude::*;
 
 use super::{
     repo::{LeaseDraft, LeaseEvent},
-    schema::{job_runs, lease_events, leases},
+    schema::{job_runs, lease_bindings, lease_events, leases},
 };
 
 #[derive(Debug, Queryable, Selectable)]
@@ -37,10 +37,6 @@ pub(super) struct LeaseRow {
     expires_at_ms: i64,
     cwd: String,
     end_cause: Option<String>,
-    bind_tool_use_id: Option<String>,
-    bound_at_ms: Option<i64>,
-    bound_pid: Option<i64>,
-    bound_pid_start_time: Option<i64>,
     asked_cores: Option<f32>,
     min_cores: Option<f32>,
     declared_cores: Option<f32>,
@@ -50,23 +46,6 @@ impl TryFrom<LeaseRow> for Lease {
     type Error = anyhow::Error;
 
     fn try_from(row: LeaseRow) -> anyhow::Result<Self> {
-        let root = match (row.bound_pid, row.bound_pid_start_time) {
-            (Some(pid), Some(start_time)) => Some(BoundProcess {
-                pid: from_column(pid, "leases.bound_pid")?,
-                start_time: from_column(start_time, "leases.bound_pid_start_time")?,
-            }),
-            (None, None) => None,
-            _ => bail!("leases bound process columns are only partly set"),
-        };
-        let binding = match (row.bind_tool_use_id, row.bound_at_ms, root) {
-            (Some(tool_use_id), Some(bound_at_ms), root) => Some(LeaseBinding {
-                tool_use_id,
-                bound_at_ms,
-                root,
-            }),
-            (None, None, None) => None,
-            _ => bail!("leases binding columns are only partly set"),
-        };
         Ok(Self {
             id: LeaseId(row.id),
             holder: Holder {
@@ -110,7 +89,8 @@ impl TryFrom<LeaseRow> for Lease {
                 .as_deref()
                 .map(|name| end_cause(name, "leases.end_cause"))
                 .transpose()?,
-            binding,
+            // Stored in `lease_bindings`; the repository adds them.
+            bindings: Vec::new(),
             isolation: None,
         })
     }
@@ -165,24 +145,55 @@ impl<'a> NewLeaseRow<'a> {
     }
 }
 
-/// The binding columns of a lease, all written together. A binding without a root clears the
-/// root a previous report found.
-#[derive(Debug, AsChangeset)]
-#[diesel(table_name = leases, treat_none_as_null = true)]
-pub(super) struct BindingChanges<'a> {
-    bind_tool_use_id: &'a str,
+/// One command reported under a lease.
+#[derive(Debug, Queryable, Selectable)]
+#[diesel(table_name = lease_bindings, check_for_backend(diesel::sqlite::Sqlite))]
+pub(super) struct BindingRow {
+    pub(super) lease_id: i64,
+    tool_use_id: String,
     bound_at_ms: i64,
-    bound_pid: Option<i64>,
-    bound_pid_start_time: Option<i64>,
+    root_pid: Option<i64>,
+    root_start_time: Option<i64>,
 }
 
-impl<'a> BindingChanges<'a> {
-    pub(super) fn from_binding(binding: &'a LeaseBinding) -> anyhow::Result<Self> {
+impl TryFrom<BindingRow> for LeaseBinding {
+    type Error = anyhow::Error;
+
+    fn try_from(row: BindingRow) -> anyhow::Result<Self> {
+        let root = match (row.root_pid, row.root_start_time) {
+            (Some(pid), Some(start_time)) => Some(BoundProcess {
+                pid: from_column(pid, "lease_bindings.root_pid")?,
+                start_time: from_column(start_time, "lease_bindings.root_start_time")?,
+            }),
+            (None, None) => None,
+            _ => bail!("lease_bindings root columns are only partly set"),
+        };
         Ok(Self {
-            bind_tool_use_id: &binding.tool_use_id,
+            tool_use_id: row.tool_use_id,
+            bound_at_ms: row.bound_at_ms,
+            root,
+        })
+    }
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = lease_bindings)]
+pub(super) struct NewBindingRow<'a> {
+    lease_id: i64,
+    tool_use_id: &'a str,
+    bound_at_ms: i64,
+    root_pid: Option<i64>,
+    root_start_time: Option<i64>,
+}
+
+impl<'a> NewBindingRow<'a> {
+    pub(super) fn new(id: LeaseId, binding: &'a LeaseBinding) -> anyhow::Result<Self> {
+        Ok(Self {
+            lease_id: id.0,
+            tool_use_id: &binding.tool_use_id,
             bound_at_ms: binding.bound_at_ms,
-            bound_pid: binding.root.map(|root| i64::from(root.pid)),
-            bound_pid_start_time: binding
+            root_pid: binding.root.map(|root| i64::from(root.pid)),
+            root_start_time: binding
                 .root
                 .map(|root| to_column(root.start_time, "binding.root.start_time"))
                 .transpose()?,

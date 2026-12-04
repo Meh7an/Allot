@@ -220,16 +220,13 @@
           ],
           "format": "float"
         },
-        "binding": {
-          "description": "The command the lease's holder last reported running under it; `None` until the hook\nreports one.",
-          "anyOf": [
-            {
-              "$ref": "#/definitions/LeaseBinding"
-            },
-            {
-              "type": "null"
-            }
-          ]
+        "bindings": {
+          "description": "The commands the lease's holder reported running under it, oldest report first: every\none that runs or may still start, and the newest even after it ended. Empty until the\nhook reports one.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/LeaseBinding"
+          }
         },
         "class": {
           "description": "Class the profile was taken from, or `None` for a custom profile.",
@@ -368,7 +365,7 @@
       ]
     },
     "LeaseBinding": {
-      "description": "The command a lease covers, as the PreToolUse hook reported it, and the process tree it\nruns as once that is found. A later report for the same lease replaces it.",
+      "description": "A command a lease covers, as the PreToolUse hook reported it, and the process tree it runs\nas once that is found. A lease keeps one per reported tool call.",
       "type": "object",
       "properties": {
         "bound_at_ms": {

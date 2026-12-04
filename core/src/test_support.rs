@@ -123,7 +123,7 @@ pub(crate) fn queued_lease(
         ended_at_ms: None,
         expires_at_ms: requested_at_ms + 60_000,
         end_cause: None,
-        binding: None,
+        bindings: Vec::new(),
         asked_cores: None,
         min_cores: None,
         declared_cores: None,
