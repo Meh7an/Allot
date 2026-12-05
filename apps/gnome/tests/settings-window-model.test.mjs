@@ -194,7 +194,12 @@ test("pages list their parts in the design's order, advanced keys last", async (
     sizes: ["sizes: Classes", "sizes: Presets", "reset"],
     commands: ["rules: Heavy-command rules", "Print-only flags (print_only)", "reset"],
     benchmarks: ["Quiet machine (quiet)", "reset"],
-    leases: ["Leases (leases)", "Advanced: History (history)", "reset"],
+    leases: [
+      "Leases (leases)",
+      "Work with no lease (unleased)",
+      "Advanced: History (history)",
+      "reset",
+    ],
     service: [
       "service_status",
       "Connection",

@@ -18,15 +18,15 @@ use allot_shared::{
         AcquireRequest, AcquireResponse, BindRequest, CanFitRequest, DeliveredResponse,
         GuardRequest, HealthResponse, HeartbeatResponse, HistoryResponse, HistoryRunsResponse,
         JobSummary, KillResponse, LeaseQuery, LeasesResponse, NoticesResponse,
-        RegisterSessionRequest, ReleaseResponse, RemoveResponse, SessionsResponse, Verdict,
-        WaitRequest,
+        RegisterSessionRequest, ReleaseResponse, RemoveResponse, SessionNoticesResponse,
+        SessionsResponse, Verdict, WaitRequest,
     },
     config::Config,
     paths::Paths,
     platform::DAEMON_LOG_TEXT,
     stop::{StopRecord, StoppedBy},
-    types::{Holder, JobRun, Lease, LeaseId, SessionKey, SessionUsage, Snapshot},
-    ui::{Notice, UiState},
+    types::{Holder, JobRun, Lease, LeaseId, NoticeId, SessionKey, SessionUsage, Snapshot},
+    ui::{Notice, SessionNotice, UiState},
 };
 use reqwest::{RequestBuilder, Response};
 use serde::de::DeserializeOwned;
@@ -420,6 +420,41 @@ impl Client {
     /// one.
     pub async fn mark_delivered(&self, id: LeaseId, session: &SessionKey) -> Result<bool> {
         let path = format!("/notices/{}/delivered?session={}", id.0, encode(&session.0));
+        let url = self.url(&path);
+        let response = self
+            .execute(|http, token| http.post(&url).bearer_auth(token))
+            .await?;
+        Ok(decode::<DeliveredResponse>(response).await?.delivered)
+    }
+
+    /// `GET /session-notices`: notices of every kind `session` has not been told about,
+    /// oldest first.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; `Http` with 404 from an allotd older than session notices.
+    pub async fn session_notices(&self, session: &SessionKey) -> Result<Vec<SessionNotice>> {
+        let path = format!("/session-notices?session={}", encode(&session.0));
+        Ok(self.get::<SessionNoticesResponse>(&path).await?.notices)
+    }
+
+    /// `POST /session-notices/{id}/delivered`. Returns `false` when an earlier call already
+    /// recorded the delivery.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; `Http` with 403 for another session's notice, 404 for an unknown
+    /// one.
+    pub async fn mark_session_notice_delivered(
+        &self,
+        id: NoticeId,
+        session: &SessionKey,
+    ) -> Result<bool> {
+        let path = format!(
+            "/session-notices/{}/delivered?session={}",
+            id.0,
+            encode(&session.0)
+        );
         let url = self.url(&path);
         let response = self
             .execute(|http, token| http.post(&url).bearer_auth(token))

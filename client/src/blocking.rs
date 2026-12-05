@@ -7,8 +7,8 @@ use allot_shared::{
         ReleaseResponse, RemoveResponse, Verdict,
     },
     stop::{StopRecord, StoppedBy},
-    types::{Holder, JobRun, Lease, LeaseId, SessionKey, SessionUsage, Snapshot},
-    ui::{Notice, UiState},
+    types::{Holder, JobRun, Lease, LeaseId, NoticeId, SessionKey, SessionUsage, Snapshot},
+    ui::{Notice, SessionNotice, UiState},
 };
 use tokio::runtime::{Builder, Runtime};
 
@@ -183,6 +183,29 @@ impl BlockingClient {
     /// As [`Client::notices`].
     pub fn notices(&self, session: &SessionKey) -> Result<Vec<Notice>> {
         self.runtime.block_on(self.client.notices(session))
+    }
+
+    /// See [`Client::session_notices`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::session_notices`].
+    pub fn session_notices(&self, session: &SessionKey) -> Result<Vec<SessionNotice>> {
+        self.runtime.block_on(self.client.session_notices(session))
+    }
+
+    /// See [`Client::mark_session_notice_delivered`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::mark_session_notice_delivered`].
+    pub fn mark_session_notice_delivered(
+        &self,
+        id: NoticeId,
+        session: &SessionKey,
+    ) -> Result<bool> {
+        self.runtime
+            .block_on(self.client.mark_session_notice_delivered(id, session))
     }
 
     /// See [`Client::mark_delivered`].

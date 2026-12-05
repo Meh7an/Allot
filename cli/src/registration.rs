@@ -456,7 +456,7 @@ fn manual_hooks(paths: &Paths, missing: &[HookSpec]) -> Vec<String> {
     for (event, args) in missing {
         lines.push(format!("\"{event}\":"));
         lines.extend(
-            settings::hook_entry_text(&hook_command(paths), *args)
+            settings::hook_entry_text(event, &hook_command(paths), *args)
                 .lines()
                 .map(|line| format!("  {line}")),
         );
@@ -939,8 +939,13 @@ mod tests {
     const PRE_TOOL: [&str; 2] = ["hook", "pre-tool"];
     const POST_TOOL: [&str; 2] = ["hook", "post-tool"];
 
-    fn entry(args: [&str; 2]) -> Value {
-        serde_json::from_str(&settings::hook_entry_text(&hook_command(&paths()), args)).unwrap()
+    fn entry(event: &str, args: [&str; 2]) -> Value {
+        serde_json::from_str(&settings::hook_entry_text(
+            event,
+            &hook_command(&paths()),
+            args,
+        ))
+        .unwrap()
     }
 
     #[test]
@@ -949,7 +954,7 @@ mod tests {
             "hooks": {
                 "PreToolUse": [
                     { "matcher": "Bash", "hooks": [{ "type": "command", "command": "rtk hook" }] },
-                    entry(PRE_TOOL),
+                    entry("PreToolUse", PRE_TOOL),
                 ],
             },
         });
@@ -967,7 +972,7 @@ mod tests {
                     "matcher": "Bash",
                     "hooks": [{ "command": hook_command(&paths()), "args": ["probe"] }],
                 }],
-                "PostToolUse": [entry(PRE_TOOL)],
+                "PostToolUse": [entry("PostToolUse", PRE_TOOL)],
             },
         });
         assert!(!hook_registered(&settings, "PreToolUse", PRE_TOOL, &exe));
@@ -983,7 +988,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn test_hook_entry_uses_forward_slashes_and_exec_form() {
-        let entry = entry(POST_TOOL);
+        let entry = entry("PostToolUse", POST_TOOL);
         let hook = &entry["hooks"][0];
         assert_eq!(hook["command"], "C:/Users/someone/.allot/bin/allot.exe");
         assert_eq!(hook["args"], json!(["hook", "post-tool"]));
@@ -991,7 +996,7 @@ mod tests {
     }
 
     #[test]
-    fn test_hooks_cover_both_post_tool_events() {
+    fn test_hooks_cover_both_post_tool_events_and_the_prompt() {
         let events: Vec<_> = HOOKS
             .iter()
             .map(|(event, args)| (*event, args[1]))
@@ -1002,6 +1007,7 @@ mod tests {
                 ("PreToolUse", "pre-tool"),
                 ("PostToolUse", "post-tool"),
                 ("PostToolUseFailure", "post-tool"),
+                ("UserPromptSubmit", "prompt"),
             ]
         );
     }

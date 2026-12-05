@@ -260,7 +260,8 @@ fn test_install_copies_binaries_and_skill_and_registers_hooks_and_rule() {
 
     assert!(
         stdout.contains("2. [done] Hooks in")
-            && stdout.contains("(added PreToolUse, PostToolUse, PostToolUseFailure)"),
+            && stdout
+                .contains("(added PreToolUse, PostToolUse, PostToolUseFailure, UserPromptSubmit)"),
         "{stdout}"
     );
     let settings: serde_json::Value =
@@ -274,6 +275,7 @@ fn test_install_copies_binaries_and_skill_and_registers_hooks_and_rule() {
         ("PreToolUse", "pre-tool"),
         ("PostToolUse", "post-tool"),
         ("PostToolUseFailure", "post-tool"),
+        ("UserPromptSubmit", "prompt"),
     ] {
         let entry = &settings["hooks"][event][0]["hooks"][0];
         assert_eq!(entry["command"], hook.as_str(), "{event}");
@@ -368,6 +370,9 @@ fn test_install_marks_registered_steps_done() {
             "PreToolUse": entry(["hook", "pre-tool"]),
             "PostToolUse": entry(["hook", "post-tool"]),
             "PostToolUseFailure": entry(["hook", "post-tool"]),
+            "UserPromptSubmit": [{
+                "hooks": [{ "type": "command", "command": hook, "args": ["hook", "prompt"] }],
+            }],
         },
     });
     let settings = serde_json::to_string_pretty(&settings).unwrap();
@@ -611,7 +616,7 @@ fn test_install_takes_over_a_resources_helper_install() {
     let pre_tool = settings["hooks"]["PreToolUse"].as_array().unwrap();
     assert_eq!(pre_tool.len(), 2, "{settings}");
     assert_eq!(pre_tool[0]["hooks"][0]["command"], "rtk hook");
-    for event in ["PostToolUse", "PostToolUseFailure"] {
+    for event in ["PostToolUse", "PostToolUseFailure", "UserPromptSubmit"] {
         assert_eq!(
             settings["hooks"][event].as_array().unwrap().len(),
             1,

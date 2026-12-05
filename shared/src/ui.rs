@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     api::{HealthResponse, RunStats, Verdict},
     types::{
-        Accuracy, DriveUsage, EndCause, JobProfile, JobRun, Lease, LeaseId, NoiseReport,
+        Accuracy, DriveUsage, EndCause, JobProfile, JobRun, Lease, LeaseId, NoiseReport, NoticeId,
         ResourceUsage, SessionKey, is_default,
     },
     update::UpdateStatus,
@@ -36,7 +36,8 @@ pub struct UiState {
     pub meters: Meters,
     /// Recently finished jobs, newest first.
     pub recent: Vec<RecentRun>,
-    /// Kills and removals, with whether Claude has been told yet.
+    /// Kills and removals, with whether Claude has been told yet, for clients that know only
+    /// these two kinds; [`UiState::session_notices`] carries every kind.
     pub notices: Vec<Notice>,
     /// Leases that ended in the last minute, however they ended, newest first, so the flyout
     /// can hold a card that just went away with how it ended. Older allotd builds send none.
@@ -46,6 +47,10 @@ pub struct UiState {
     /// that do not check for updates.
     #[serde(default)]
     pub update: Option<UpdateStatus>,
+    /// Recent notices of every kind, newest first, with whether Claude has been told yet.
+    /// Older allotd builds send none.
+    #[serde(default)]
+    pub session_notices: Vec<SessionNotice>,
 }
 
 /// One registered Claude session.
@@ -266,6 +271,128 @@ pub struct Notice {
     pub delivered_at_ms: Option<i64>,
 }
 
+/// Something a Claude session must hear about once, through a hook or a tool result.
+#[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionNotice {
+    /// Identifies the notice.
+    pub id: NoticeId,
+    /// Session to tell.
+    pub session: SessionKey,
+    /// What happened.
+    pub kind: NoticeKind,
+    /// When it happened: when the lease ended for a kill or removal, when allotd raised it
+    /// otherwise. Milliseconds since the Unix epoch.
+    pub at_ms: i64,
+    /// When a hook or tool result told the session, or `None` while it has not been told.
+    pub delivered_at_ms: Option<i64>,
+    /// The lease a kill or removal ended; `None` for the other kinds.
+    #[serde(default)]
+    pub lease: Option<NoticeLease>,
+    /// What an unleased-load notice saw; `None` for the other kinds.
+    #[serde(default)]
+    pub load: Option<UnleasedLoad>,
+}
+
+impl SessionNotice {
+    /// The notice in the shape of clients that know only kills and removals, or `None` for
+    /// the other kinds.
+    pub fn as_lease_notice(&self) -> Option<Notice> {
+        let cause = self.kind.end_cause()?;
+        let lease = self.lease.as_ref()?;
+        Some(Notice {
+            lease_id: lease.lease_id,
+            session: self.session.clone(),
+            cause,
+            command: lease.command.clone(),
+            tool_use_id: lease.tool_use_id.clone(),
+            ended_at_ms: self.at_ms,
+            delivered_at_ms: self.delivered_at_ms,
+        })
+    }
+}
+
+/// What a session notice is about.
+#[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum NoticeKind {
+    /// The user stopped one of the session's jobs.
+    Killed,
+    /// The user removed one of the session's queued requests.
+    Removed,
+    /// The session kept the machine busy with no active lease.
+    UnleasedLoad,
+}
+
+impl NoticeKind {
+    /// Every kind, in declaration order.
+    pub const ALL: [Self; 3] = [Self::Killed, Self::Removed, Self::UnleasedLoad];
+
+    /// The name used in storage and on the wire, for example `unleased_load`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Killed => "killed",
+            Self::Removed => "removed",
+            Self::UnleasedLoad => "unleased_load",
+        }
+    }
+
+    /// The kind named `name` in storage, or `None` for a name this build does not know.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == name)
+    }
+
+    /// The kind of notice a lease that ended with `cause` raises, or `None` when its session
+    /// need not be told.
+    pub fn of_end(cause: EndCause) -> Option<Self> {
+        match cause {
+            EndCause::Killed => Some(Self::Killed),
+            EndCause::Removed => Some(Self::Removed),
+            _ => None,
+        }
+    }
+
+    /// How the lease ended, for the kinds that are about an ended lease.
+    pub fn end_cause(self) -> Option<EndCause> {
+        match self {
+            Self::Killed => Some(EndCause::Killed),
+            Self::Removed => Some(EndCause::Removed),
+            Self::UnleasedLoad => None,
+        }
+    }
+}
+
+/// The lease a kill or removal notice is about.
+#[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoticeLease {
+    /// The lease.
+    pub lease_id: LeaseId,
+    /// The lease's label, usually the command.
+    pub command: String,
+    /// Claude Code's ID for the newest tool call the lease was bound to, or `None` when no hook
+    /// reported one. A hook compares it with its own call to say "this command".
+    #[serde(default)]
+    pub tool_use_id: Option<String>,
+}
+
+/// Heavy work a session ran with no active lease.
+#[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnleasedLoad {
+    /// When the session became busy, or when its last active lease ended if that was later.
+    /// Milliseconds since the Unix epoch.
+    pub since_ms: i64,
+    /// The session's average load from `since_ms` until the notice was raised, in logical
+    /// cores.
+    pub cores: f32,
+    /// The session's busiest process when the notice was raised, or `None` when the sample
+    /// showed none.
+    pub busiest: Option<JobProcess>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,6 +460,92 @@ mod tests {
         let meter: GpuMeter = serde_json::from_str(old).unwrap();
         assert!(!meter.unified_memory);
         assert_eq!(meter.process_load, Accuracy::Exact);
+    }
+
+    fn unleased_notice() -> SessionNotice {
+        SessionNotice {
+            id: NoticeId(7),
+            session: SessionKey("3f2a9c1e-session".into()),
+            kind: NoticeKind::UnleasedLoad,
+            at_ms: 1_793_000_090_000,
+            delivered_at_ms: None,
+            lease: None,
+            load: Some(UnleasedLoad {
+                since_ms: 1_793_000_030_000,
+                cores: 6.25,
+                busiest: Some(JobProcess {
+                    pid: 4120,
+                    name: "python.exe".into(),
+                    exe: None,
+                    bound: false,
+                }),
+            }),
+        }
+    }
+
+    #[test]
+    fn test_session_notice_json_round_trip_writes_kind_and_details() {
+        let notice = unleased_notice();
+        assert_json_round_trip(&notice);
+        let value = serde_json::to_value(&notice).unwrap();
+        assert_eq!(value["id"], 7);
+        assert_eq!(value["kind"], "unleased_load");
+        assert!(value["lease"].is_null());
+        assert_eq!(value["load"]["busiest"]["name"], "python.exe");
+    }
+
+    #[test]
+    fn test_session_notice_of_a_kill_converts_to_the_lease_notice() {
+        let killed = SessionNotice {
+            kind: NoticeKind::Killed,
+            lease: Some(NoticeLease {
+                lease_id: LeaseId(44),
+                command: "cargo test".into(),
+                tool_use_id: Some("toolu_01".into()),
+            }),
+            load: None,
+            delivered_at_ms: Some(1_793_000_095_000),
+            ..unleased_notice()
+        };
+        assert_eq!(
+            killed.as_lease_notice(),
+            Some(Notice {
+                lease_id: LeaseId(44),
+                session: killed.session.clone(),
+                cause: EndCause::Killed,
+                command: "cargo test".into(),
+                tool_use_id: Some("toolu_01".into()),
+                ended_at_ms: 1_793_000_090_000,
+                delivered_at_ms: Some(1_793_000_095_000),
+            })
+        );
+        assert_eq!(unleased_notice().as_lease_notice(), None);
+    }
+
+    #[test]
+    fn test_notice_kind_names_parse_back_and_map_the_user_end_causes() {
+        for kind in NoticeKind::ALL {
+            assert_eq!(NoticeKind::parse(kind.as_str()), Some(kind));
+            assert_eq!(
+                serde_json::to_value(kind).unwrap(),
+                serde_json::json!(kind.as_str())
+            );
+            if let Some(cause) = kind.end_cause() {
+                assert_eq!(NoticeKind::of_end(cause), Some(kind));
+            }
+        }
+        for cause in EndCause::ALL {
+            assert_eq!(NoticeKind::of_end(cause).is_some(), cause.is_notice());
+        }
+        assert_eq!(NoticeKind::parse("resized"), None);
+    }
+
+    #[test]
+    fn test_ui_state_from_an_older_allotd_has_no_session_notices() {
+        let mut value = serde_json::to_value(crate::contract::busy()).unwrap();
+        value.as_object_mut().unwrap().remove("session_notices");
+        let state: UiState = serde_json::from_value(value).unwrap();
+        assert!(state.session_notices.is_empty());
     }
 
     #[test]

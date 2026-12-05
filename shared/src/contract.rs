@@ -36,11 +36,12 @@ use crate::{
     types::{
         Accuracy, BoundProcess, DriveUsage, EndCause, EnforcedLimits, Holder, IsolationKind,
         JobClass, JobProfile, JobRun, Lease, LeaseBinding, LeaseId, LeaseIsolation, LeaseKind,
-        LeaseState, NoiseReport, ResourceUsage, SessionKey,
+        LeaseState, NoiseReport, NoticeId, ResourceUsage, SessionKey,
     },
     ui::{
-        ActiveJob, CpuMeter, EndedLease, GpuMeter, JobProcess, Meters, Notice, QueuedJob, RamMeter,
-        RecentRun, UiSession, UiState,
+        ActiveJob, CpuMeter, EndedLease, GpuMeter, JobProcess, Meters, Notice, NoticeKind,
+        NoticeLease, QueuedJob, RamMeter, RecentRun, SessionNotice, UiSession, UiState,
+        UnleasedLoad,
     },
     update::{AnnounceRequest, UpdateState, UpdateStatus},
 };
@@ -386,6 +387,39 @@ pub(crate) fn busy() -> UiState {
             ended_at_ms: NOW_MS - 20_000,
             delivered_at_ms: None,
         }],
+        session_notices: vec![
+            SessionNotice {
+                id: NoticeId(12),
+                session: SessionKey(IDLE.into()),
+                kind: NoticeKind::UnleasedLoad,
+                at_ms: NOW_MS - 5_000,
+                delivered_at_ms: None,
+                lease: None,
+                load: Some(UnleasedLoad {
+                    since_ms: NOW_MS - 65_000,
+                    cores: 3.5,
+                    busiest: Some(JobProcess {
+                        pid: 30_412,
+                        name: "python.exe".into(),
+                        exe: Some(r"C:\Python315\python.exe".into()),
+                        bound: false,
+                    }),
+                }),
+            },
+            SessionNotice {
+                id: NoticeId(11),
+                session: SessionKey(APP.into()),
+                kind: NoticeKind::Killed,
+                at_ms: NOW_MS - 20_000,
+                delivered_at_ms: None,
+                lease: Some(NoticeLease {
+                    lease_id: LeaseId(39),
+                    command: "cargo clippy --workspace".into(),
+                    tool_use_id: Some("toolu_01FixtureBusyNotice".into()),
+                }),
+                load: None,
+            },
+        ],
         ended: vec![
             EndedLease {
                 lease_id: LeaseId(40),
@@ -479,6 +513,7 @@ fn benchmark() -> UiState {
         meters: meters(3.5, 0.0, 0, vec![rtx(1.0, 0.0, 0), integrated]),
         recent: Vec::new(),
         notices: Vec::new(),
+        session_notices: Vec::new(),
         ended: Vec::new(),
         update: Some(found_update(UpdateState::Installing, 3 * 60 * MINUTE_MS)),
     }
@@ -596,6 +631,19 @@ fn idle() -> UiState {
             ended_at_ms: NOW_MS - 9 * MINUTE_MS,
             delivered_at_ms: Some(NOW_MS - 8 * MINUTE_MS),
         }],
+        session_notices: vec![SessionNotice {
+            id: NoticeId(11),
+            session: SessionKey(APP.into()),
+            kind: NoticeKind::Killed,
+            at_ms: NOW_MS - 9 * MINUTE_MS,
+            delivered_at_ms: Some(NOW_MS - 8 * MINUTE_MS),
+            lease: Some(NoticeLease {
+                lease_id: LeaseId(39),
+                command: "cargo clippy --workspace".into(),
+                tool_use_id: None,
+            }),
+            load: None,
+        }],
         ended: Vec::new(),
         update: Some(UpdateStatus {
             latest: Some("0.2.0".into()),
@@ -624,6 +672,7 @@ fn first_run() -> UiState {
         meters,
         recent: Vec::new(),
         notices: Vec::new(),
+        session_notices: Vec::new(),
         ended: Vec::new(),
         update: Some(update_status(UpdateState::Unchecked)),
     }
@@ -737,6 +786,7 @@ fn linux() -> UiState {
         meters,
         recent: Vec::new(),
         notices: Vec::new(),
+        session_notices: Vec::new(),
         ended: Vec::new(),
         update: Some(UpdateStatus {
             latest: Some("0.2.0".into()),
@@ -848,6 +898,7 @@ fn macos() -> UiState {
         meters,
         recent: Vec::new(),
         notices: Vec::new(),
+        session_notices: Vec::new(),
         ended: Vec::new(),
         update: Some(UpdateStatus {
             reason: Some("allot install exited with code 1".into()),

@@ -22,7 +22,8 @@ public struct UiState: Codable, Sendable, Equatable {
     /// Machine meters for the Resources card.
     public let meters: Meters
 
-    /// Kills and removals, with whether Claude has been told yet.
+    /// Kills and removals, with whether Claude has been told yet, for clients that know only
+    /// these two kinds; `UiState::session_notices` carries every kind.
     public let notices: [Notice]
 
     /// Queued leases, in queue order.
@@ -33,6 +34,10 @@ public struct UiState: Codable, Sendable, Equatable {
 
     /// The daemon itself.
     public let service: HealthResponse
+
+    /// Recent notices of every kind, newest first, with whether Claude has been told yet.
+    /// Older allotd builds send none.
+    public let sessionNotices: [SessionNotice]
 
     /// Every registered session, with or without leases.
     public let sessions: [UiSession]
@@ -51,6 +56,7 @@ public struct UiState: Codable, Sendable, Equatable {
         case queue
         case recent
         case service
+        case sessionNotices = "session_notices"
         case sessions
         case update
     }
@@ -66,6 +72,8 @@ public struct UiState: Codable, Sendable, Equatable {
         self.queue = try container.decode([QueuedJob].self, forKey: .queue)
         self.recent = try container.decode([RecentRun].self, forKey: .recent)
         self.service = try container.decode(HealthResponse.self, forKey: .service)
+        self.sessionNotices =
+            try container.decodeIfPresent([SessionNotice].self, forKey: .sessionNotices) ?? []
         self.sessions = try container.decode([UiSession].self, forKey: .sessions)
         self.update = try container.decodeIfPresent(UpdateStatus.self, forKey: .update)
     }
@@ -1382,6 +1390,35 @@ public struct Notice: Codable, Sendable, Equatable {
     }
 }
 
+/// What a session notice is about.
+public enum NoticeKind: String, Codable, Sendable, Equatable {
+    /// The user stopped one of the session's jobs.
+    case killed
+    /// The user removed one of the session's queued requests.
+    case removed
+    /// The session kept the machine busy with no active lease.
+    case unleasedLoad = "unleased_load"
+}
+
+/// The lease a kill or removal notice is about.
+public struct NoticeLease: Codable, Sendable, Equatable {
+    /// The lease's label, usually the command.
+    public let command: String
+
+    /// The lease.
+    public let leaseId: Int64
+
+    /// Claude Code's ID for the newest tool call the lease was bound to, or `nil` when no hook
+    /// reported one. A hook compares it with its own call to say "this command".
+    public let toolUseId: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case command
+        case leaseId = "lease_id"
+        case toolUseId = "tool_use_id"
+    }
+}
+
 /// A switch that turns a numeric feature off by writing one value.
 public struct OffSwitch: Codable, Sendable, Equatable {
     /// The switch's help.
@@ -1588,6 +1625,41 @@ public struct RunStats: Codable, Sendable, Equatable {
         case median
         case p90
         case runs
+    }
+}
+
+/// Something a Claude session must hear about once, through a hook or a tool result.
+public struct SessionNotice: Codable, Sendable, Equatable {
+    /// When it happened: when the lease ended for a kill or removal, when allotd raised it
+    /// otherwise. Milliseconds since the Unix epoch.
+    public let atMs: Int64
+
+    /// When a hook or tool result told the session, or `nil` while it has not been told.
+    public let deliveredAtMs: Int64?
+
+    /// Identifies the notice.
+    public let id: Int64
+
+    /// What happened.
+    public let kind: NoticeKind
+
+    /// The lease a kill or removal ended; `nil` for the other kinds.
+    public let lease: NoticeLease?
+
+    /// What an unleased-load notice saw; `nil` for the other kinds.
+    public let load: UnleasedLoad?
+
+    /// Session to tell.
+    public let session: String
+
+    private enum CodingKeys: String, CodingKey {
+        case atMs = "at_ms"
+        case deliveredAtMs = "delivered_at_ms"
+        case id
+        case kind
+        case lease
+        case load
+        case session
     }
 }
 
@@ -2107,6 +2179,27 @@ public struct UnkilledProcess: Codable, Sendable, Equatable {
         case name
         case pid
         case reason
+    }
+}
+
+/// Heavy work a session ran with no active lease.
+public struct UnleasedLoad: Codable, Sendable, Equatable {
+    /// The session's busiest process when the notice was raised, or `nil` when the sample
+    /// showed none.
+    public let busiest: JobProcess?
+
+    /// The session's average load from `since_ms` until the notice was raised, in logical
+    /// cores.
+    public let cores: Float
+
+    /// When the session became busy, or when its last active lease ended if that was later.
+    /// Milliseconds since the Unix epoch.
+    public let sinceMs: Int64
+
+    private enum CodingKeys: String, CodingKey {
+        case busiest
+        case cores
+        case sinceMs = "since_ms"
     }
 }
 

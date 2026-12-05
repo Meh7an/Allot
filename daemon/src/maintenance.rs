@@ -111,8 +111,9 @@ async fn prune(state: &AppState) {
     {
         Ok(pruned) if pruned == repo::Pruned::default() => {}
         Ok(pruned) => tracing::info!(
-            "pruned {} ended lease(s) and {} job run(s)",
+            "pruned {} ended lease(s), {} notice(s) and {} job run(s)",
             pruned.leases,
+            pruned.notices,
             pruned.job_runs
         ),
         Err(error) => tracing::error!("pruning failed: {error:#}"),

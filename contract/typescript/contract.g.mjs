@@ -24,13 +24,17 @@
  * @property {Meters} meters
  *   Machine meters for the Resources card.
  * @property {Notice[]} notices
- *   Kills and removals, with whether Claude has been told yet.
+ *   Kills and removals, with whether Claude has been told yet, for clients that know only
+ *   these two kinds; `UiState::session_notices` carries every kind.
  * @property {QueuedJob[]} queue
  *   Queued leases, in queue order.
  * @property {RecentRun[]} recent
  *   Recently finished jobs, newest first.
  * @property {HealthResponse} service
  *   The daemon itself.
+ * @property {SessionNotice[]} session_notices
+ *   Recent notices of every kind, newest first, with whether Claude has been told yet.
+ *   Older allotd builds send none.
  * @property {UiSession[]} sessions
  *   Every registered session, with or without leases.
  * @property {UpdateStatus | null} update
@@ -848,6 +852,29 @@
  */
 
 /**
+ * What a session notice is about.
+ *
+ * - `killed`: The user stopped one of the session's jobs.
+ * - `removed`: The user removed one of the session's queued requests.
+ * - `unleased_load`: The session kept the machine busy with no active lease.
+ *
+ * @typedef {"killed" | "removed" | "unleased_load"} NoticeKind
+ */
+
+/**
+ * The lease a kill or removal notice is about.
+ *
+ * @typedef {object} NoticeLease
+ * @property {string} command
+ *   The lease's label, usually the command.
+ * @property {number} lease_id
+ *   The lease.
+ * @property {string | null} tool_use_id
+ *   Claude Code's ID for the newest tool call the lease was bound to, or `null` when no hook
+ *   reported one. A hook compares it with its own call to say "this command".
+ */
+
+/**
  * A switch that turns a numeric feature off by writing one value.
  *
  * @typedef {object} OffSwitch
@@ -986,6 +1013,27 @@
  *   Nearest-rank 90th percentile of each value, which estimates raise and lower to.
  * @property {number} runs
  *   Runs the statistics come from.
+ */
+
+/**
+ * Something a Claude session must hear about once, through a hook or a tool result.
+ *
+ * @typedef {object} SessionNotice
+ * @property {number} at_ms
+ *   When it happened: when the lease ended for a kill or removal, when allotd raised it
+ *   otherwise. Milliseconds since the Unix epoch.
+ * @property {number | null} delivered_at_ms
+ *   When a hook or tool result told the session, or `null` while it has not been told.
+ * @property {number} id
+ *   Identifies the notice.
+ * @property {NoticeKind} kind
+ *   What happened.
+ * @property {NoticeLease | null} lease
+ *   The lease a kill or removal ended; `null` for the other kinds.
+ * @property {UnleasedLoad | null} load
+ *   What an unleased-load notice saw; `null` for the other kinds.
+ * @property {string} session
+ *   Session to tell.
  */
 
 /**
@@ -1298,6 +1346,21 @@
  */
 
 /**
+ * Heavy work a session ran with no active lease.
+ *
+ * @typedef {object} UnleasedLoad
+ * @property {JobProcess | null} busiest
+ *   The session's busiest process when the notice was raised, or `null` when the sample
+ *   showed none.
+ * @property {number} cores
+ *   The session's average load from `since_ms` until the notice was raised, in logical
+ *   cores.
+ * @property {number} since_ms
+ *   When the session became busy, or when its last active lease ended if that was later.
+ *   Milliseconds since the Unix epoch.
+ */
+
+/**
  * Where the update stands.
  *
  * - `unchecked`: No check has finished since allotd first ran, so nothing is known about newer releases.
@@ -1400,6 +1463,7 @@ const TYPES = {
       queue: { array: { type: "QueuedJob" } },
       recent: { array: { type: "RecentRun" } },
       service: { type: "HealthResponse" },
+      session_notices: { array: { type: "SessionNotice" }, absent: [] },
       sessions: { array: { type: "UiSession" } },
       update: { type: "UpdateStatus", nullable: true, absent: null },
     },
@@ -1792,6 +1856,14 @@ const TYPES = {
       tool_use_id: { type: "string", nullable: true, absent: null },
     },
   },
+  NoticeKind: { values: ["killed", "removed", "unleased_load"] },
+  NoticeLease: {
+    fields: {
+      command: { type: "string" },
+      lease_id: { type: "int64" },
+      tool_use_id: { type: "string", nullable: true, absent: null },
+    },
+  },
   OffSwitch: {
     fields: {
       help: { type: "string" },
@@ -1856,6 +1928,17 @@ const TYPES = {
       median: { type: "JobProfile" },
       p90: { type: "JobProfile" },
       runs: { type: "uint32" },
+    },
+  },
+  SessionNotice: {
+    fields: {
+      at_ms: { type: "int64" },
+      delivered_at_ms: { type: "int64", nullable: true, absent: null },
+      id: { type: "int64" },
+      kind: { type: "NoticeKind" },
+      lease: { type: "NoticeLease", nullable: true, absent: null },
+      load: { type: "UnleasedLoad", nullable: true, absent: null },
+      session: { type: "string" },
     },
   },
   SettingControl: {
@@ -2009,6 +2092,13 @@ const TYPES = {
       name: { type: "string" },
       pid: { type: "uint32" },
       reason: { type: "string" },
+    },
+  },
+  UnleasedLoad: {
+    fields: {
+      busiest: { type: "JobProcess", nullable: true, absent: null },
+      cores: { type: "float" },
+      since_ms: { type: "int64" },
     },
   },
   UpdateState: { values: ["unchecked", "checking", "up_to_date", "available", "installing", "check_failed", "install_failed", "disabled"] },

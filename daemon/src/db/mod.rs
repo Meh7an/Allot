@@ -109,7 +109,7 @@ mod tests {
 
     use diesel::{
         QueryableByName, RunQueryDsl, sql_query,
-        sql_types::{BigInt, Text},
+        sql_types::{BigInt, Nullable, Text},
     };
     use tempfile::TempDir;
 
@@ -118,17 +118,18 @@ mod tests {
     use super::*;
     use crate::db::{repo, test_support::sample_draft};
 
-    const TABLES: [&str; 5] = [
+    const TABLES: [&str; 6] = [
         "job_runs",
         "lease_bindings",
         "lease_events",
         "leases",
         "meta",
+        "notices",
     ];
     // End causes, lease bindings, and the meta table.
     const V0_2_MIGRATIONS: usize = 3;
     // Migrations after v0.2's, reverted first to reach the schema before it.
-    const LATER_MIGRATIONS: usize = 4;
+    const LATER_MIGRATIONS: usize = 5;
 
     #[derive(QueryableByName)]
     struct TableName {
@@ -291,8 +292,8 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let pool = open_pool(&dir.path().join("allot.db")).unwrap();
         let mut conn = pool.get().unwrap();
-        // The guard column, then the binding table.
-        for _ in 0..2 {
+        // The notices table, the guard column, then the binding table.
+        for _ in 0..3 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         sql_query(
@@ -354,9 +355,67 @@ mod tests {
             4_300,
         );
         repo::set_bindings(&mut conn, id, &[call.clone(), guard]).unwrap();
-        conn.revert_last_migration(MIGRATIONS).unwrap();
+        // The notices table, then the guard column.
+        for _ in 0..2 {
+            conn.revert_last_migration(MIGRATIONS).unwrap();
+        }
         run_migrations(&mut conn).unwrap();
         let bindings = repo::get_lease(&mut conn, id).unwrap().unwrap().bindings;
         assert_eq!(bindings, [call]);
+    }
+
+    #[derive(QueryableByName)]
+    struct Notified {
+        #[diesel(sql_type = BigInt)]
+        id: i64,
+        #[diesel(sql_type = Nullable<BigInt>)]
+        notified_at_ms: Option<i64>,
+    }
+
+    #[test]
+    fn test_notices_migration_moves_kill_and_removal_deliveries_both_ways() {
+        let dir = TempDir::new().unwrap();
+        let pool = open_pool(&dir.path().join("allot.db")).unwrap();
+        let mut conn = pool.get().unwrap();
+        conn.revert_last_migration(MIGRATIONS).unwrap();
+        sql_query(
+            "INSERT INTO leases (id, session_id, holder_pid, holder_pid_start_time, kind, state, \
+             class, cores, ram_mb, gpu_pct, vram_mb, est_secs, label, requested_at_ms, \
+             granted_at_ms, ended_at_ms, expires_at_ms, end_cause, notified_at_ms) VALUES \
+             (1, 's1', 1, 1, 'normal', 'expired', NULL, 1, 1, 0, 0, 1, 'a', 4000, 4100, 4200, 9, \
+              'killed', 4300), \
+             (2, 's1', 1, 1, 'normal', 'expired', NULL, 1, 1, 0, 0, 1, 'b', 5000, NULL, 5100, 9, \
+              'removed', NULL), \
+             (3, 's2', 1, 1, 'normal', 'released', NULL, 1, 1, 0, 0, 1, 'c', 6000, 6100, 6200, 9, \
+              'released', NULL)",
+        )
+        .execute(&mut conn)
+        .unwrap();
+        run_migrations(&mut conn).unwrap();
+
+        let session = SessionKey("s1".into());
+        let pending = repo::undelivered_notices(&mut conn, &session).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(
+            (
+                pending[0].lease_id,
+                pending[0].cause,
+                pending[0].ended_at_ms
+            ),
+            (LeaseId(2), EndCause::Removed, 5_100)
+        );
+        let recent = repo::recent_session_notices(&mut conn, 10).unwrap();
+        assert_eq!(recent.len(), 2);
+        assert_eq!(recent[1].delivered_at_ms, Some(4_300));
+        repo::mark_notice_delivered(&mut conn, LeaseId(2), 7_000).unwrap();
+
+        conn.revert_last_migration(MIGRATIONS).unwrap();
+        let notified = sql_query("SELECT id, notified_at_ms FROM leases ORDER BY id")
+            .load::<Notified>(&mut conn)
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.id, row.notified_at_ms))
+            .collect::<Vec<_>>();
+        assert_eq!(notified, [(1, Some(4_300)), (2, Some(7_000)), (3, None)]);
     }
 }

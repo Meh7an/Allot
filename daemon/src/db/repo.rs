@@ -11,9 +11,9 @@ use allot_shared::{
     config::RetentionConfig,
     types::{
         EndCause, Holder, JobClass, JobProfile, JobRun, Lease, LeaseBinding, LeaseId, LeaseKind,
-        LeaseState, SessionKey,
+        LeaseState, NoticeId, SessionKey,
     },
-    ui::{EndedLease, Notice, RecentRun},
+    ui::{EndedLease, Notice, NoticeKind, NoticeLease, RecentRun, SessionNotice, UnleasedLoad},
 };
 use anyhow::{Context, bail};
 use diesel::prelude::*;
@@ -21,9 +21,9 @@ use diesel::prelude::*;
 use super::{
     models::{
         BindingRow, JobRunRow, LeaseEventRow, LeaseRow, NewBindingRow, NewJobRunRow,
-        NewLeaseEventRow, NewLeaseRow,
+        NewLeaseEventRow, NewLeaseRow, NewNoticeRow, NoticeRow,
     },
-    schema::{job_runs, lease_bindings, lease_events, leases, meta},
+    schema::{job_runs, lease_bindings, lease_events, leases, meta, notices},
 };
 
 /// A lease about to be stored. It is stored as `Queued`; [`transition_lease`] moves it on.
@@ -230,10 +230,16 @@ fn change_state(
             .returning(LeaseRow::as_returning())
             .get_result(conn)?;
         append_event(conn, id, at_ms, Some(current.state), to_state, reason)?;
-        Ok(Some(Lease {
+        let lease = Lease {
             bindings: current.bindings,
             ..Lease::try_from(row)?
-        }))
+        };
+        if let Some(kind) = cause.and_then(NoticeKind::of_end) {
+            diesel::insert_or_ignore_into(notices::table)
+                .values(NewNoticeRow::lease_end(&lease, kind, at_ms))
+                .execute(conn)?;
+        }
+        Ok(Some(lease))
     })
 }
 
@@ -364,7 +370,8 @@ fn add_bindings(conn: &mut SqliteConnection, leases: &mut [Lease]) -> anyhow::Re
     Ok(())
 }
 
-/// Kills and removals `session` has not been told about yet, oldest first.
+/// Kills and removals `session` has not been told about yet, oldest first, for clients that
+/// know only these two kinds.
 ///
 /// # Errors
 ///
@@ -373,29 +380,99 @@ pub fn undelivered_notices(
     conn: &mut SqliteConnection,
     session: &SessionKey,
 ) -> anyhow::Result<Vec<Notice>> {
-    let rows = leases::table
-        .filter(leases::session_id.eq(session.0.as_str()))
-        .filter(leases::end_cause.eq_any(notice_causes()))
-        .filter(leases::notified_at_ms.is_null())
-        .order(leases::id.asc())
-        .select((LeaseRow::as_select(), leases::notified_at_ms))
+    let rows = notices::table
+        .filter(notices::session_id.eq(session.0.as_str()))
+        .filter(notices::kind.eq_any(lease_end_kinds()))
+        .filter(notices::delivered_at_ms.is_null())
+        .order(notices::id.asc())
+        .select(NoticeRow::as_select())
         .load(conn)?;
-    notices(conn, rows)
+    Ok(lease_notices(load_notices(conn, rows)?))
 }
 
-/// Up to `limit` kills and removals of any session, delivered or not, newest end first.
+/// Notices of every kind `session` has not been told about yet, oldest first.
+///
+/// # Errors
+///
+/// Returns an error when the query fails or a row holds values the shared types reject.
+pub fn undelivered_session_notices(
+    conn: &mut SqliteConnection,
+    session: &SessionKey,
+) -> anyhow::Result<Vec<SessionNotice>> {
+    let rows = notices::table
+        .filter(notices::session_id.eq(session.0.as_str()))
+        .filter(notices::delivered_at_ms.is_null())
+        .order(notices::id.asc())
+        .select(NoticeRow::as_select())
+        .load(conn)?;
+    load_notices(conn, rows)
+}
+
+/// Up to `limit` kills and removals of any session, delivered or not, newest end first, for
+/// clients that know only these two kinds.
 ///
 /// # Errors
 ///
 /// Returns an error when the query fails or a row holds values the shared types reject.
 pub fn recent_notices(conn: &mut SqliteConnection, limit: u32) -> anyhow::Result<Vec<Notice>> {
-    let rows = leases::table
-        .filter(leases::end_cause.eq_any(notice_causes()))
-        .order((leases::ended_at_ms.desc(), leases::id.desc()))
+    let rows = notices::table
+        .filter(notices::kind.eq_any(lease_end_kinds()))
+        .order((notices::at_ms.desc(), notices::id.desc()))
         .limit(i64::from(limit))
-        .select((LeaseRow::as_select(), leases::notified_at_ms))
+        .select(NoticeRow::as_select())
         .load(conn)?;
-    notices(conn, rows)
+    Ok(lease_notices(load_notices(conn, rows)?))
+}
+
+/// Up to `limit` notices of every kind and session, delivered or not, newest first.
+///
+/// # Errors
+///
+/// Returns an error when the query fails or a row holds values the shared types reject.
+pub fn recent_session_notices(
+    conn: &mut SqliteConnection,
+    limit: u32,
+) -> anyhow::Result<Vec<SessionNotice>> {
+    let rows = notices::table
+        .order((notices::at_ms.desc(), notices::id.desc()))
+        .limit(i64::from(limit))
+        .select(NoticeRow::as_select())
+        .load(conn)?;
+    load_notices(conn, rows)
+}
+
+/// The notice with `id`, or `None` when none is stored.
+///
+/// # Errors
+///
+/// Returns an error when the query fails or the row holds values the shared types reject.
+pub fn get_session_notice(
+    conn: &mut SqliteConnection,
+    id: NoticeId,
+) -> anyhow::Result<Option<SessionNotice>> {
+    let rows = notices::table
+        .find(id.0)
+        .select(NoticeRow::as_select())
+        .load(conn)?;
+    Ok(load_notices(conn, rows)?.pop())
+}
+
+/// Stores a notice that `session` ran heavy work with no active lease, raised at `at_ms`.
+///
+/// # Errors
+///
+/// Returns an error when the database write fails.
+pub fn add_unleased_notice(
+    conn: &mut SqliteConnection,
+    session: &SessionKey,
+    at_ms: i64,
+    load: &UnleasedLoad,
+) -> anyhow::Result<SessionNotice> {
+    let row = diesel::insert_into(notices::table)
+        .values(NewNoticeRow::unleased(session, at_ms, load))
+        .returning(NoticeRow::as_returning())
+        .get_result(conn)?;
+    row.into_notice(None)
 }
 
 /// Leases that ended at `since_ms` or later, newest end first, at most `limit`, each with the
@@ -460,55 +537,91 @@ pub fn mark_notice_delivered(
     at_ms: i64,
 ) -> anyhow::Result<bool> {
     let updated = diesel::update(
-        leases::table
-            .filter(leases::id.eq(id.0))
-            .filter(leases::end_cause.eq_any(notice_causes()))
-            .filter(leases::notified_at_ms.is_null()),
+        notices::table
+            .filter(notices::lease_id.eq(id.0))
+            .filter(notices::kind.eq_any(lease_end_kinds()))
+            .filter(notices::delivered_at_ms.is_null()),
     )
-    .set(leases::notified_at_ms.eq(at_ms))
+    .set(notices::delivered_at_ms.eq(at_ms))
     .execute(conn)?;
     Ok(updated == 1)
 }
 
-fn notice_causes() -> Vec<&'static str> {
-    EndCause::ALL
+/// Records that the session was told at `at_ms` about notice `id`. Returns `false` when no
+/// notice has `id` or it was already delivered, which keeps the first delivery time.
+///
+/// # Errors
+///
+/// Returns an error when the database write fails.
+pub fn mark_session_notice_delivered(
+    conn: &mut SqliteConnection,
+    id: NoticeId,
+    at_ms: i64,
+) -> anyhow::Result<bool> {
+    let updated = diesel::update(
+        notices::table
+            .find(id.0)
+            .filter(notices::delivered_at_ms.is_null()),
+    )
+    .set(notices::delivered_at_ms.eq(at_ms))
+    .execute(conn)?;
+    Ok(updated == 1)
+}
+
+fn lease_end_kinds() -> Vec<&'static str> {
+    NoticeKind::ALL
         .into_iter()
-        .filter(|cause| cause.is_notice())
-        .map(EndCause::as_str)
+        .filter(|kind| kind.end_cause().is_some())
+        .map(NoticeKind::as_str)
         .collect()
 }
 
-fn notices(
-    conn: &mut SqliteConnection,
-    rows: Vec<(LeaseRow, Option<i64>)>,
-) -> anyhow::Result<Vec<Notice>> {
-    let mut ended = Vec::with_capacity(rows.len());
-    let mut delivered = Vec::with_capacity(rows.len());
-    for (row, delivered_at_ms) in rows {
-        ended.push(Lease::try_from(row)?);
-        delivered.push(delivered_at_ms);
-    }
-    add_bindings(conn, &mut ended)?;
-    ended.into_iter().zip(delivered).map(notice).collect()
+fn lease_notices(notices: Vec<SessionNotice>) -> Vec<Notice> {
+    notices
+        .iter()
+        .filter_map(SessionNotice::as_lease_notice)
+        .collect()
 }
 
-fn notice((lease, delivered_at_ms): (Lease, Option<i64>)) -> anyhow::Result<Notice> {
-    let (Some(cause), Some(ended_at_ms)) = (lease.end_cause, lease.ended_at_ms) else {
-        bail!("lease {} has a notice cause but no end time", lease.id.0);
-    };
-    Ok(Notice {
-        lease_id: lease.id,
-        session: lease.holder.session,
-        cause,
-        command: lease.label,
-        tool_use_id: lease
-            .bindings
-            .into_iter()
-            .rfind(|binding| !binding.guard)
-            .map(|binding| binding.tool_use_id),
-        ended_at_ms,
-        delivered_at_ms,
-    })
+/// The notices of `rows`, each kill or removal with its lease's label and newest tool call.
+fn load_notices(
+    conn: &mut SqliteConnection,
+    rows: Vec<NoticeRow>,
+) -> anyhow::Result<Vec<SessionNotice>> {
+    let ids: Vec<i64> = rows.iter().filter_map(|row| row.lease_id).collect();
+    let mut ended = Vec::with_capacity(ids.len());
+    for batch in ids.chunks(ID_BATCH) {
+        let stored: Vec<LeaseRow> = leases::table
+            .filter(leases::id.eq_any(batch))
+            .select(LeaseRow::as_select())
+            .load(conn)?;
+        for row in stored {
+            ended.push(Lease::try_from(row)?);
+        }
+    }
+    add_bindings(conn, &mut ended)?;
+    let mut by_id: HashMap<i64, NoticeLease> = ended
+        .into_iter()
+        .map(|lease| {
+            let tool_use_id = lease
+                .bindings
+                .into_iter()
+                .rfind(|binding| !binding.guard)
+                .map(|binding| binding.tool_use_id);
+            let notice_lease = NoticeLease {
+                lease_id: lease.id,
+                command: lease.label,
+                tool_use_id,
+            };
+            (lease.id.0, notice_lease)
+        })
+        .collect();
+    rows.into_iter()
+        .map(|row| {
+            let lease = row.lease_id.and_then(|id| by_id.remove(&id));
+            row.into_notice(lease)
+        })
+        .collect()
 }
 
 /// Records that a Claude session connected at `at_ms`, unless one already had, and returns
@@ -542,8 +655,10 @@ pub fn first_session_at_ms(conn: &mut SqliteConnection) -> anyhow::Result<Option
 /// What one [`prune`] deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Pruned {
-    /// Ended leases, each with its audit trail.
+    /// Ended leases, each with its audit trail and notices.
     pub leases: usize,
+    /// Notices of no lease, such as unleased load, older than the leases kept.
+    pub notices: usize,
     /// Job runs.
     pub job_runs: usize,
 }
@@ -552,9 +667,9 @@ pub struct Pruned {
 const ID_BATCH: usize = 500;
 
 /// Deletes what `retention` no longer keeps at `now_ms`: leases that ended more than
-/// `lease_days` ago (job runs stay, unlinked), job runs older than `history_days` except the
-/// newest `keep_runs_per_job` of each fingerprint, and then the oldest runs beyond
-/// `max_job_runs`.
+/// `lease_days` ago (job runs stay, unlinked) and notices of no lease raised before then, job
+/// runs older than `history_days` except the newest `keep_runs_per_job` of each fingerprint, and
+/// then the oldest runs beyond `max_job_runs`.
 ///
 /// # Errors
 ///
@@ -574,6 +689,13 @@ pub fn prune(
             leases::table
                 .filter(leases::state.eq_any(ended))
                 .filter(leases::ended_at_ms.lt(lease_cutoff)),
+        )
+        .execute(conn)?;
+        // Kills and removals go with their lease; the other kinds age out on their own.
+        let notices = diesel::delete(
+            notices::table
+                .filter(notices::lease_id.is_null())
+                .filter(notices::at_ms.lt(lease_cutoff)),
         )
         .execute(conn)?;
 
@@ -609,7 +731,11 @@ pub fn prune(
             job_runs +=
                 diesel::delete(job_runs::table.filter(job_runs::id.eq_any(batch))).execute(conn)?;
         }
-        Ok(Pruned { leases, job_runs })
+        Ok(Pruned {
+            leases,
+            notices,
+            job_runs,
+        })
     })
 }
 
@@ -731,7 +857,10 @@ fn append_event(
 
 #[cfg(test)]
 mod tests {
-    use allot_shared::types::{BoundProcess, BusyUsage, NoiseReport, ResourceUsage};
+    use allot_shared::{
+        types::{BoundProcess, BusyUsage, NoiseReport, ResourceUsage},
+        ui::JobProcess,
+    };
     use diesel::sql_query;
 
     use super::*;
@@ -1024,6 +1153,7 @@ mod tests {
             pruned,
             Pruned {
                 leases: 2,
+                notices: 0,
                 job_runs: 0
             }
         );
@@ -1356,6 +1486,113 @@ mod tests {
             assert!(!mark_notice_delivered(&mut conn, id, 9_000).unwrap());
         }
         assert!(recent_notices(&mut conn, 10).unwrap().is_empty());
+    }
+
+    fn load(cores: f32) -> UnleasedLoad {
+        UnleasedLoad {
+            since_ms: 3_000,
+            cores,
+            busiest: Some(JobProcess {
+                pid: 4_120,
+                name: "python.exe".into(),
+                exe: Some(r"C:\Python315\python.exe".into()),
+                bound: false,
+            }),
+        }
+    }
+
+    #[test]
+    fn test_session_notices_of_every_kind_are_delivered_once_by_id() {
+        let mut conn = memory_conn();
+        let session = SessionKey("s1".into());
+        let killed = active_lease(&mut conn, "s1");
+        end_lease(&mut conn, killed, EndCause::Killed, 5_000, "killed").unwrap();
+        let unleased = add_unleased_notice(&mut conn, &session, 6_000, &load(3.5)).unwrap();
+        add_unleased_notice(&mut conn, &SessionKey("s2".into()), 6_500, &load(2.0)).unwrap();
+
+        let pending = undelivered_session_notices(&mut conn, &session).unwrap();
+        let kinds: Vec<NoticeKind> = pending.iter().map(|notice| notice.kind).collect();
+        assert_eq!(kinds, [NoticeKind::Killed, NoticeKind::UnleasedLoad]);
+        assert_eq!(pending[1], unleased);
+        assert_eq!(unleased.load, Some(load(3.5)));
+        assert_eq!(unleased.lease, None);
+        let lease = pending[0].lease.as_ref().unwrap();
+        assert_eq!(lease.lease_id, killed);
+        assert_eq!(lease.command, "cargo build --release");
+        assert_eq!(
+            notice_ids(undelivered_notices(&mut conn, &session).unwrap()),
+            [killed]
+        );
+
+        assert!(mark_session_notice_delivered(&mut conn, unleased.id, 7_000).unwrap());
+        assert!(!mark_session_notice_delivered(&mut conn, unleased.id, 7_500).unwrap());
+        assert!(!mark_session_notice_delivered(&mut conn, NoticeId(404), 7_500).unwrap());
+        let stored = get_session_notice(&mut conn, unleased.id).unwrap().unwrap();
+        assert_eq!(stored.delivered_at_ms, Some(7_000));
+        assert_eq!(get_session_notice(&mut conn, NoticeId(404)).unwrap(), None);
+
+        assert!(mark_notice_delivered(&mut conn, killed, 8_000).unwrap());
+        assert!(!mark_session_notice_delivered(&mut conn, pending[0].id, 8_500).unwrap());
+        assert!(
+            undelivered_session_notices(&mut conn, &session)
+                .unwrap()
+                .is_empty()
+        );
+
+        let recent = recent_session_notices(&mut conn, 10).unwrap();
+        let at: Vec<i64> = recent.iter().map(|notice| notice.at_ms).collect();
+        assert_eq!(at, [6_500, 6_000, 5_000]);
+        assert_eq!(recent_session_notices(&mut conn, 1).unwrap().len(), 1);
+        assert_eq!(notice_ids(recent_notices(&mut conn, 10).unwrap()), [killed]);
+    }
+
+    #[test]
+    fn test_unleased_notice_without_a_busiest_process_round_trips() {
+        let mut conn = memory_conn();
+        let quiet = UnleasedLoad {
+            busiest: None,
+            ..load(2.25)
+        };
+        let stored =
+            add_unleased_notice(&mut conn, &SessionKey("s1".into()), 6_000, &quiet).unwrap();
+        assert_eq!(stored.load, Some(quiet));
+    }
+
+    #[test]
+    fn test_ending_a_lease_twice_keeps_one_notice() {
+        let mut conn = memory_conn();
+        let killed = active_lease(&mut conn, "s1");
+        end_lease(&mut conn, killed, EndCause::Killed, 5_000, "killed").unwrap();
+        end_lease(&mut conn, killed, EndCause::Killed, 5_500, "killed").unwrap();
+        assert_eq!(recent_session_notices(&mut conn, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_prune_drops_old_unleased_notices_and_the_notices_of_pruned_leases() {
+        let mut conn = memory_conn();
+        let session = SessionKey("s1".into());
+        let killed = active_lease(&mut conn, "s1");
+        end_lease(&mut conn, killed, EndCause::Killed, 5_000, "killed").unwrap();
+        add_unleased_notice(&mut conn, &session, 5_000, &load(3.0)).unwrap();
+        let kept = add_unleased_notice(&mut conn, &session, 40 * 86_400_000, &load(3.0)).unwrap();
+
+        let pruned = prune(&mut conn, &retention(20, 5_000), 45 * 86_400_000).unwrap();
+
+        assert_eq!(pruned.leases, 1);
+        assert_eq!(pruned.notices, 1);
+        let left = recent_session_notices(&mut conn, 10).unwrap();
+        assert_eq!(left, [kept]);
+    }
+
+    #[test]
+    fn test_notice_of_an_unknown_kind_is_rejected() {
+        let mut conn = memory_conn();
+        add_unleased_notice(&mut conn, &SessionKey("s1".into()), 6_000, &load(3.0)).unwrap();
+        sql_query("UPDATE notices SET kind = 'resized'")
+            .execute(&mut conn)
+            .unwrap();
+        let error = recent_session_notices(&mut conn, 10).unwrap_err();
+        assert!(format!("{error:#}").contains("unknown value"), "{error:#}");
     }
 
     fn binding(root: Option<BoundProcess>) -> LeaseBinding {

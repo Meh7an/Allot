@@ -62,6 +62,7 @@ lists all have exactly one home:
 | `classifier.light_flags` | Commands | Print-only flags |
 | `benchmark.quiet_cpu_pct`, `quiet_gpu_pct`, `quiet_secs`, `max_quiet_wait_secs` | Benchmarks | Quiet machine |
 | `leases.heartbeat_ttl_secs`, `idle_release_secs` | Leases | Leases |
+| `leases.unleased_cores`, `unleased_secs` | Leases | Work with no lease |
 | `retention.lease_days`, `history_days`, `keep_runs_per_job`, `max_job_runs` | Leases | History (Advanced) |
 | `daemon.port`, `hook.fail_open` | Service | Connection (port under Advanced) |
 | `linux.scopes`, `enforce_cpu`, `enforce_memory` | Service | Linux |
@@ -99,8 +100,8 @@ panels hide it without hard-coding.
 | Count | `min_runs`, `keep_runs_per_job`, `max_job_runs` | NumberBox with spin buttons, unit label after | Stepper + TextField | ActionRow + SpinButton | SpinBox |
 | Days | `lease_days`, `history_days` | NumberBox, "days" | Stepper + TextField, "days" | ActionRow + SpinButton | SpinBox, suffix " days" |
 | Duration | `*_secs` | NumberBox + unit ComboBox (seconds, minutes, hours) | TextField + Picker | ActionRow + SpinButton + DropDown | SpinBox + ComboBox |
-| Duration that can be off | `idle_release_secs` | ToggleSwitch, then the duration row below it (indented) | same | SwitchRow + ActionRow | CheckBox + SpinBox |
-| Cores | `cores`, `min_cores` | NumberBox, step 1, decimals allowed (0.25) | TextField + Stepper | SpinButton, 2 digits | SpinBox (decimal) |
+| Duration that can be off | `idle_release_secs`, `unleased_secs` | ToggleSwitch, then the duration row below it (indented) | same | SwitchRow + ActionRow | CheckBox + SpinBox |
+| Cores | `cores`, `min_cores`, `unleased_cores` | NumberBox, step 1, decimals allowed (0.25) | TextField + Stepper | SpinButton, 2 digits | SpinBox (decimal) |
 | Memory | `ram_mb`, `vram_mb` | NumberBox + unit (MB, GB) | same | SpinButton + DropDown | SpinBox + ComboBox |
 | Port | `daemon.port` | NumberBox, no digit grouping | TextField, no grouping | SpinButton, no grouping | SpinBox, no grouping |
 | Class | rule's `class` | ComboBox | Picker | `Adw.ComboRow` | ComboBox |
@@ -278,6 +279,14 @@ longer than {1 minute}, it starts anyway, marked not quiet."
 | `leases.idle_release_secs` (duration) | Idle for | How long the session must be idle first. | Duration, above 0 | 3 minutes |
 
 Turning the switch on restores the last duration used, or 3 minutes.
+
+**Work with no lease**
+
+| Key | Label | Help | Control, range | Default |
+|-----|-------|------|----------------|---------|
+| `leases.unleased_cores` | Busy at | A session that keeps this many cores busy with no active lease is told so. | Cores, above 0 | 2 |
+| `leases.unleased_secs` (switch) | Warn about work with no lease | Tells a Claude session when it keeps the machine busy without holding a lease. | On/off; off writes 0 | On |
+| `leases.unleased_secs` (duration) | For | How long the session must stay that busy first, and how long it must stay below it before it is told again. | Duration, above 0 | 1 minute |
 
 **History** (Advanced)
 

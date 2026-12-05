@@ -322,8 +322,11 @@ enum HookEvent {
     /// denies heavy commands without a covering lease, and binds the lease to the call.
     PreTool,
     /// PostToolUse and PostToolUseFailure for the Bash and PowerShell tools: tells Claude,
-    /// once, when the user stopped one of its jobs or removed a queued request.
+    /// once, when the user stopped one of its jobs or removed a queued request, or when the
+    /// session ran heavy work with no lease.
     PostTool,
+    /// UserPromptSubmit: tells Claude the same notices, once, with its next turn.
+    Prompt,
 }
 
 #[cfg(windows)]
@@ -445,6 +448,7 @@ fn main() -> ExitCode {
         Command::Hook { event } => match event {
             HookEvent::PreTool => return hook::pre_tool(),
             HookEvent::PostTool => return hook::post_tool(),
+            HookEvent::Prompt => return hook::prompt(),
         },
     };
     match result {

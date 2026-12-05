@@ -12,7 +12,7 @@ use allot_shared::{
     api::{HealthResponse, LeaseQuery},
     stop::StopRecord,
     types::{EndCause, JobClass, Lease, LeaseState, ResourceUsage, SessionKey, Snapshot},
-    ui::Notice,
+    ui::{Notice, NoticeKind, SessionNotice, UnleasedLoad},
     update::{UpdateState, UpdateStatus},
 };
 use anstyle::Style;
@@ -74,13 +74,14 @@ fn status_text(client: &BlockingClient) -> anyhow::Result<String> {
     };
     let health = client.health()?;
     let leases = current_leases(client)?;
-    let (notices, update) = notices_and_update(client)?;
+    let told = notices_and_update(client)?;
     Ok(format_status(
         &health,
-        update.as_ref(),
+        told.update.as_ref(),
         &snapshot,
         &leases,
-        &notices,
+        &told.notices,
+        &told.unleased,
         now_ms(),
     ))
 }
@@ -110,14 +111,31 @@ fn watch(client: &BlockingClient, interval: Duration) -> anyhow::Result<()> {
     }
 }
 
-/// The newest kills and removals, and what allotd says about updates; none of either from an
-/// allotd built before they existed.
-fn notices_and_update(
-    client: &BlockingClient,
-) -> anyhow::Result<(Vec<Notice>, Option<UpdateStatus>)> {
+/// What `allot status` reads from `/ui/state`.
+#[derive(Debug, Default)]
+struct Told {
+    /// The newest kills and removals.
+    notices: Vec<Notice>,
+    /// The newest notices of work run with no lease.
+    unleased: Vec<SessionNotice>,
+    /// What allotd says about updates.
+    update: Option<UpdateStatus>,
+}
+
+/// The newest notices and what allotd says about updates; none of them from an allotd built
+/// before they existed.
+fn notices_and_update(client: &BlockingClient) -> anyhow::Result<Told> {
     match client.ui_state() {
-        Ok(state) => Ok((state.notices, state.update)),
-        Err(error) if error.status() == Some(404) => Ok((Vec::new(), None)),
+        Ok(state) => Ok(Told {
+            notices: state.notices,
+            unleased: state
+                .session_notices
+                .into_iter()
+                .filter(|notice| notice.kind == NoticeKind::UnleasedLoad)
+                .collect(),
+            update: state.update,
+        }),
+        Err(error) if error.status() == Some(404) => Ok(Told::default()),
         Err(error) => Err(error.into()),
     }
 }
@@ -242,6 +260,7 @@ fn format_status(
     snapshot: &Snapshot,
     leases: &[Lease],
     notices: &[Notice],
+    unleased: &[SessionNotice],
     now_ms: i64,
 ) -> String {
     let cpu = snapshot.cpu.usage_pct;
@@ -332,6 +351,33 @@ fn format_status(
             paint(BAD, &format!("{:<8}", notice.cause.as_str())),
             duration(now_ms - notice.ended_at_ms),
             notice.command
+        ));
+    }
+
+    let recent: Vec<(&SessionNotice, &UnleasedLoad)> = unleased
+        .iter()
+        .filter(|notice| now_ms - notice.at_ms <= NOTICES_SHOWN_MS)
+        .filter_map(|notice| Some((notice, notice.load.as_ref()?)))
+        .collect();
+    if !recent.is_empty() {
+        text.push_str(&format!("\n{}\n", paint(HEADING, "work with no lease")));
+    }
+    for (notice, load) in recent {
+        let told = if notice.delivered_at_ms.is_some() {
+            ""
+        } else {
+            "  (session not told yet)"
+        };
+        let busiest = load
+            .busiest
+            .as_ref()
+            .map_or_else(String::new, |process| format!("  {}", process.name));
+        text.push_str(&format!(
+            "  {}  {:.1} cores for {}, {} ago{busiest}{told}\n",
+            short(&notice.session),
+            load.cores,
+            duration(notice.at_ms - load.since_ms),
+            duration(now_ms - load.since_ms),
         ));
     }
     text
@@ -426,8 +472,12 @@ pub(crate) fn now_ms() -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use allot_shared::types::{
-        CpuStats, Holder, JobProfile, LeaseId, LeaseKind, MemStats, Rolling, SessionUsage,
+    use allot_shared::{
+        types::{
+            CpuStats, Holder, JobProfile, LeaseId, LeaseKind, MemStats, NoticeId, Rolling,
+            SessionUsage,
+        },
+        ui::JobProcess,
     };
 
     use super::*;
@@ -568,6 +618,7 @@ mod tests {
             &snapshot(),
             &leases,
             &[],
+            &[],
             62_000,
         ));
         assert!(
@@ -617,12 +668,36 @@ mod tests {
             notice(38, EndCause::Removed, now - 600_000, Some(now - 590_000)),
             notice(37, EndCause::Killed, now - NOTICES_SHOWN_MS - 1, None),
         ];
+        let unleased_load = |id, at_ms, busiest: Option<&str>, delivered_at_ms| SessionNotice {
+            id: NoticeId(id),
+            session: SessionKey("77777777-cccc".into()),
+            kind: NoticeKind::UnleasedLoad,
+            at_ms,
+            delivered_at_ms,
+            lease: None,
+            load: Some(UnleasedLoad {
+                since_ms: at_ms - 75_000,
+                cores: 3.46,
+                busiest: busiest.map(|name| JobProcess {
+                    pid: 4_120,
+                    name: name.into(),
+                    exe: None,
+                    bound: false,
+                }),
+            }),
+        };
+        let unleased = [
+            unleased_load(5, now - 120_000, Some("python.exe"), None),
+            unleased_load(4, now - 900_000, None, Some(now - 800_000)),
+            unleased_load(3, now - NOTICES_SHOWN_MS - 1, None, None),
+        ];
         let text = plain(format_status(
             &health,
             None,
             &snapshot(),
             &[],
             &notices,
+            &unleased,
             now,
         ));
         assert!(
@@ -634,6 +709,13 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("lease 37"), "{text}");
+        assert!(
+            text.contains(
+                "work with no lease\n  77777777  3.5 cores for 1m 15s, 3m 15s ago  python.exe  \
+                 (session not told yet)\n  77777777  3.5 cores for 1m 15s, 16m 15s ago\n"
+            ),
+            "{text}"
+        );
     }
 
     #[test]
@@ -644,7 +726,7 @@ mod tests {
             uptime_secs: 5,
             config_error: Some("config.toml: invalid configuration: x".into()),
         };
-        let text = plain(format_status(&health, None, &snapshot(), &[], &[], 0));
+        let text = plain(format_status(&health, None, &snapshot(), &[], &[], &[], 0));
         assert!(
             text.contains("config  REJECTED, still using the previous one: config.toml:"),
             "{text}"
@@ -678,6 +760,7 @@ mod tests {
             &health,
             Some(&available),
             &snapshot(),
+            &[],
             &[],
             &[],
             0,

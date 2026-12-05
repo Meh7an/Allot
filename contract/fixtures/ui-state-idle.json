@@ -223,5 +223,20 @@
     "reason": null,
     "notes": [],
     "announce": null
-  }
+  },
+  "session_notices": [
+    {
+      "id": 11,
+      "session": "3f2a9c1e-77b0-4f6e-a2d8-5c9e1b4f7a02",
+      "kind": "killed",
+      "at_ms": 1792824180000,
+      "delivered_at_ms": 1792824240000,
+      "lease": {
+        "lease_id": 39,
+        "command": "cargo clippy --workspace",
+        "tool_use_id": null
+      },
+      "load": null
+    }
+  ]
 }

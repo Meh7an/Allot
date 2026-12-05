@@ -1,7 +1,7 @@
 //! `allot hook post-tool`: the PostToolUse and PostToolUseFailure hook for the Bash and
 //! PowerShell tools. Tells Claude, once, when the user stopped one of its jobs or removed a
-//! queued request from Allot, and after a heavy command that the lease it ran under
-//! is still held.
+//! queued request from Allot, or when the session ran heavy work with no lease, and after a
+//! heavy command that the lease it ran under is still held.
 //!
 //! A killed command fails (exit code 255), so PostToolUseFailure carries most notices, and the
 //! daemon ends the lease before it terminates the tree, so the notice is already there. The
@@ -141,13 +141,13 @@ fn held_text(lease: &Lease, idle_release_secs: u64) -> String {
 }
 
 /// A warning that the hook could not run; it never blocks anything.
-fn skipped(why: std::fmt::Arguments<'_>) -> Outcome {
+pub(super) fn skipped(why: std::fmt::Arguments<'_>) -> Outcome {
     Outcome::Warn(format!("{MCP_SERVER}: notice check skipped, {why}"))
 }
 
 #[cfg(test)]
 mod tests {
-    use allot_shared::types::{EndCause, LeaseBinding, LeaseId};
+    use allot_shared::types::{EndCause, LeaseBinding, NoticeId};
     use serde_json::Value;
 
     use super::*;
@@ -212,7 +212,7 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("the exit code comes from that"), "{text}");
-        assert_eq!(daemon.delivered(), [LeaseId(42)]);
+        assert_eq!(daemon.delivered(), [NoticeId(42)]);
     }
 
     #[test]
@@ -274,7 +274,7 @@ mod tests {
         respond(BASH_FAILURE, || Ok(&daemon));
         let payload: Value = serde_json::from_str(BASH_FAILURE).unwrap();
         assert_eq!(payload["session_id"], FIXTURE_SESSION);
-        assert_eq!(daemon.delivered(), [LeaseId(42)]);
+        assert_eq!(daemon.delivered(), [NoticeId(42)]);
     }
 
     #[test]

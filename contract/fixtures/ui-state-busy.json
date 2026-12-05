@@ -278,5 +278,38 @@
     "reason": null,
     "notes": [],
     "announce": "0.3.0"
-  }
+  },
+  "session_notices": [
+    {
+      "id": 12,
+      "session": "7c19e2aa-0d4b-4c8f-b3e5-9a6f2d1c8e47",
+      "kind": "unleased_load",
+      "at_ms": 1792824715000,
+      "delivered_at_ms": null,
+      "lease": null,
+      "load": {
+        "since_ms": 1792824655000,
+        "cores": 3.5,
+        "busiest": {
+          "pid": 30412,
+          "name": "python.exe",
+          "exe": "C:\\Python315\\python.exe",
+          "bound": false
+        }
+      }
+    },
+    {
+      "id": 11,
+      "session": "3f2a9c1e-77b0-4f6e-a2d8-5c9e1b4f7a02",
+      "kind": "killed",
+      "at_ms": 1792824700000,
+      "delivered_at_ms": null,
+      "lease": {
+        "lease_id": 39,
+        "command": "cargo clippy --workspace",
+        "tool_use_id": "toolu_01FixtureBusyNotice"
+      },
+      "load": null
+    }
+  ]
 }

@@ -3,16 +3,20 @@
 //! SQLite has no unsigned integers, so every `u64`/`u32` is stored as `i64` and checked on
 //! the way back out. Enums are stored as their `as_str` names.
 
-use allot_shared::types::{
-    BoundProcess, BusyUsage, EndCause, Holder, JobClass, JobProfile, JobRun, Lease, LeaseBinding,
-    LeaseId, LeaseKind, LeaseState, NoiseReport, ResourceUsage, SessionKey,
+use allot_shared::{
+    types::{
+        BoundProcess, BusyUsage, EndCause, Holder, JobClass, JobProfile, JobRun, Lease,
+        LeaseBinding, LeaseId, LeaseKind, LeaseState, NoiseReport, NoticeId, ResourceUsage,
+        SessionKey,
+    },
+    ui::{JobProcess, NoticeKind, NoticeLease, SessionNotice, UnleasedLoad},
 };
 use anyhow::{Context, anyhow, bail};
 use diesel::prelude::*;
 
 use super::{
     repo::{LeaseDraft, LeaseEvent},
-    schema::{job_runs, lease_bindings, lease_events, leases},
+    schema::{job_runs, lease_bindings, lease_events, leases, notices},
 };
 
 #[derive(Debug, Queryable, Selectable)]
@@ -259,6 +263,113 @@ impl<'a> NewLeaseEventRow<'a> {
             from_state: from_state.map(LeaseState::as_str),
             to_state: to_state.as_str(),
             reason,
+        }
+    }
+}
+
+/// One session notice. A kill or removal names its lease; an unleased-load notice carries the
+/// load columns.
+#[derive(Debug, Queryable, Selectable)]
+#[diesel(table_name = notices, check_for_backend(diesel::sqlite::Sqlite))]
+pub(super) struct NoticeRow {
+    id: i64,
+    session_id: String,
+    kind: String,
+    at_ms: i64,
+    delivered_at_ms: Option<i64>,
+    pub(super) lease_id: Option<i64>,
+    since_ms: Option<i64>,
+    cores: Option<f32>,
+    process_pid: Option<i64>,
+    process_name: Option<String>,
+    process_exe: Option<String>,
+}
+
+impl NoticeRow {
+    /// The notice, with `lease` the lease a kill or removal ended, when it is still stored.
+    pub(super) fn into_notice(self, lease: Option<NoticeLease>) -> anyhow::Result<SessionNotice> {
+        let kind = NoticeKind::parse(&self.kind)
+            .with_context(|| format!("notices.kind holds unknown value {:?}", self.kind))?;
+        let load = match kind {
+            NoticeKind::UnleasedLoad => {
+                let (Some(since_ms), Some(cores)) = (self.since_ms, self.cores) else {
+                    bail!("unleased-load notice {} has no load", self.id);
+                };
+                let busiest = match (self.process_pid, self.process_name) {
+                    (Some(pid), Some(name)) => Some(JobProcess {
+                        pid: from_column(pid, "notices.process_pid")?,
+                        name,
+                        exe: self.process_exe,
+                        bound: false,
+                    }),
+                    _ => None,
+                };
+                Some(UnleasedLoad {
+                    since_ms,
+                    cores,
+                    busiest,
+                })
+            }
+            _ => None,
+        };
+        if kind.end_cause().is_some() && lease.is_none() {
+            bail!("{} notice {} has no lease", kind.as_str(), self.id);
+        }
+        Ok(SessionNotice {
+            id: NoticeId(self.id),
+            session: SessionKey(self.session_id),
+            kind,
+            at_ms: self.at_ms,
+            delivered_at_ms: self.delivered_at_ms,
+            lease,
+            load,
+        })
+    }
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = notices)]
+pub(super) struct NewNoticeRow<'a> {
+    session_id: &'a str,
+    kind: &'static str,
+    at_ms: i64,
+    lease_id: Option<i64>,
+    since_ms: Option<i64>,
+    cores: Option<f32>,
+    process_pid: Option<i64>,
+    process_name: Option<&'a str>,
+    process_exe: Option<&'a str>,
+}
+
+impl<'a> NewNoticeRow<'a> {
+    /// The notice of a lease's end that its session must be told about.
+    pub(super) fn lease_end(lease: &'a Lease, kind: NoticeKind, at_ms: i64) -> Self {
+        Self {
+            session_id: &lease.holder.session.0,
+            kind: kind.as_str(),
+            at_ms,
+            lease_id: Some(lease.id.0),
+            since_ms: None,
+            cores: None,
+            process_pid: None,
+            process_name: None,
+            process_exe: None,
+        }
+    }
+
+    /// The notice of heavy work `session` ran with no active lease.
+    pub(super) fn unleased(session: &'a SessionKey, at_ms: i64, load: &'a UnleasedLoad) -> Self {
+        let busiest = load.busiest.as_ref();
+        Self {
+            session_id: &session.0,
+            kind: NoticeKind::UnleasedLoad.as_str(),
+            at_ms,
+            lease_id: None,
+            since_ms: Some(load.since_ms),
+            cores: Some(load.cores),
+            process_pid: busiest.map(|process| i64::from(process.pid)),
+            process_name: busiest.map(|process| process.name.as_str()),
+            process_exe: busiest.and_then(|process| process.exe.as_deref()),
         }
     }
 }

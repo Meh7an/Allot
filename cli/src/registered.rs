@@ -14,12 +14,21 @@ pub const MCP_NAME: &str = "allot";
 /// A hook entry `settings.json` needs: the event and the `allot` arguments it runs.
 pub type HookSpec = (&'static str, [&'static str; 2]);
 
-/// Every hook entry: the lease check before a call, and the notices after one.
-pub const HOOKS: [HookSpec; 3] = [
+/// Every hook entry: the lease check before a call, the notices after one, and the notices
+/// before a turn.
+pub const HOOKS: [HookSpec; 4] = [
     ("PreToolUse", ["hook", "pre-tool"]),
     ("PostToolUse", ["hook", "post-tool"]),
     ("PostToolUseFailure", ["hook", "post-tool"]),
+    ("UserPromptSubmit", ["hook", "prompt"]),
 ];
+
+/// The tools an `event` entry matches, or `None` for an event that is not about a tool call
+/// and takes no matcher.
+pub fn tool_matcher(event: &str) -> Option<&'static str> {
+    matches!(event, "PreToolUse" | "PostToolUse" | "PostToolUseFailure")
+        .then_some("Bash|PowerShell")
+}
 
 /// Whether `~/.claude.json` registers the MCP server, at user scope, to run `exe`.
 pub fn mcp_registered(config: &Value, exe: &Path) -> bool {

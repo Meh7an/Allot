@@ -148,6 +148,11 @@ impl Config {
             "leases.heartbeat_ttl_secs",
             "must be at least 10",
         );
+        check(
+            self.leases.unleased_cores.is_finite() && self.leases.unleased_cores > 0.0,
+            "leases.unleased_cores",
+            "must be positive",
+        );
         let retention = &self.retention;
         check(
             retention.lease_days > 0,
@@ -335,8 +340,8 @@ impl Default for BenchmarkConfig {
 /// leaves too little room for a heartbeat that arrives late on a busy machine.
 pub const MIN_HEARTBEAT_TTL_SECS: u64 = 10;
 
-/// Lease lifetime settings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Lease lifetime settings, and the warning about work with no lease.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LeaseConfig {
     /// A lease without a heartbeat for this long expires; at least
@@ -345,6 +350,12 @@ pub struct LeaseConfig {
     /// An active lease ends once no command runs under it and its holder's session has been
     /// idle for this long, for holders that forget `release_lease`; 0 turns this off.
     pub idle_release_secs: u64,
+    /// A session whose 10-second average load stays at or above this many cores for
+    /// `unleased_secs`, with no active lease, is told about it.
+    pub unleased_cores: f32,
+    /// How long a session must stay that busy before it is told, and how long it must stay
+    /// below it before it can be told again; 0 turns the warning off.
+    pub unleased_secs: u64,
 }
 
 impl Default for LeaseConfig {
@@ -352,6 +363,8 @@ impl Default for LeaseConfig {
         Self {
             heartbeat_ttl_secs: 60,
             idle_release_secs: 180,
+            unleased_cores: 2.0,
+            unleased_secs: 60,
         }
     }
 }

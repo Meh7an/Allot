@@ -10,7 +10,7 @@ use crate::{
         BoundProcess, EndCause, Holder, JobClass, JobProfile, JobRun, Lease, LeaseKind, LeaseState,
         NoiseReport, SessionKey, SessionUsage,
     },
-    ui::Notice,
+    ui::{Notice, SessionNotice},
 };
 
 /// Response of `GET /health`.
@@ -158,10 +158,12 @@ pub struct WaitRequest {
 }
 
 /// Query string of `POST /leases/{id}/heartbeat`, `POST /leases/{id}/wait`,
-/// `POST /leases/{id}/bind`, `DELETE /leases/{id}`, `GET /notices`, and
-/// `POST /notices/{id}/delivered`.
+/// `POST /leases/{id}/bind`, `DELETE /leases/{id}`, `GET /notices`,
+/// `POST /notices/{id}/delivered`, `GET /session-notices`, and
+/// `POST /session-notices/{id}/delivered`.
 ///
-/// The daemon refuses a lease or notice call when the lease belongs to another session.
+/// The daemon refuses a lease or notice call when the lease or notice belongs to another
+/// session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeaseOwner {
     /// Session that claims to own the lease.
@@ -301,6 +303,13 @@ pub struct GuardRequest {
 pub struct NoticesResponse {
     /// Kills and removals the session has not been told about yet, oldest first.
     pub notices: Vec<Notice>,
+}
+
+/// Response of `GET /session-notices`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionNoticesResponse {
+    /// Notices of every kind the session has not been told about yet, oldest first.
+    pub notices: Vec<SessionNotice>,
 }
 
 /// Response of `POST /notices/{id}/delivered`.

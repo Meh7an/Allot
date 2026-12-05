@@ -14,14 +14,14 @@ use allot_shared::{
         GuardRequest, HealthResponse, HeartbeatResponse, HistoryResponse, HistoryRunsQuery,
         HistoryRunsResponse, KillResponse, KilledProcess, LeaseOwner, LeaseQuery, LeasesResponse,
         NextReservation, NoticesResponse, ProfileSpec, RegisterSessionRequest, ReleaseResponse,
-        RemoveResponse, RunReport, SessionsResponse, ShutdownRequest, UnkilledProcess, Verdict,
-        WaitRequest,
+        RemoveResponse, RunReport, SessionNoticesResponse, SessionsResponse, ShutdownRequest,
+        UnkilledProcess, Verdict, WaitRequest,
     },
     config::{Config, Sizing},
     stop::StopRecord,
     types::{
         EndCause, JobClass, JobProfile, JobRun, Lease, LeaseBinding, LeaseId, LeaseKind,
-        LeaseState, SessionKey, Snapshot,
+        LeaseState, NoticeId, SessionKey, Snapshot,
     },
     ui::UiState,
 };
@@ -93,6 +93,11 @@ pub fn router(state: AppState) -> Router {
         .route("/leases/{id}/remove", post(remove))
         .route("/notices", get(notices))
         .route("/notices/{id}/delivered", post(notice_delivered))
+        .route("/session-notices", get(session_notices))
+        .route(
+            "/session-notices/{id}/delivered",
+            post(session_notice_delivered),
+        )
         .route("/ui/state", get(ui_state))
         .route("/sessions", get(sessions).post(register_session))
         .route("/history", get(job_history))
@@ -990,6 +995,41 @@ async fn notice_delivered(
     let now = now_ms();
     let delivered = state
         .with_db(move |conn| repo::mark_notice_delivered(conn, id, now))
+        .await?;
+    Ok(Json(DeliveredResponse { delivered }))
+}
+
+/// Notices of every kind the session has not been told about yet, oldest first.
+async fn session_notices(
+    State(state): State<AppState>,
+    Query(owner): Query<LeaseOwner>,
+) -> Result<Json<SessionNoticesResponse>, AppError> {
+    let notices = state
+        .with_db(move |conn| repo::undelivered_session_notices(conn, &owner.session))
+        .await?;
+    Ok(Json(SessionNoticesResponse { notices }))
+}
+
+/// Records that the session was told about notice `id`.
+async fn session_notice_delivered(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Query(owner): Query<LeaseOwner>,
+) -> Result<Json<DeliveredResponse>, AppError> {
+    let id = NoticeId(id);
+    let notice = state
+        .with_db(move |conn| repo::get_session_notice(conn, id))
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("notice {} does not exist", id.0)))?;
+    if notice.session != owner.session {
+        return Err(AppError::Forbidden(format!(
+            "notice {} belongs to another session",
+            id.0
+        )));
+    }
+    let now = now_ms();
+    let delivered = state
+        .with_db(move |conn| repo::mark_session_notice_delivered(conn, id, now))
         .await?;
     Ok(Json(DeliveredResponse { delivered }))
 }

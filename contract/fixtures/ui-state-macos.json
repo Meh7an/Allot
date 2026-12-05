@@ -176,5 +176,6 @@
     "reason": "allot install exited with code 1",
     "notes": [],
     "announce": null
-  }
+  },
+  "session_notices": []
 }

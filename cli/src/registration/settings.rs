@@ -9,30 +9,32 @@ use super::{
     HOOKS, HookSpec, is_allot_hook,
     json::{Json, parse, text},
 };
+use crate::registered::tool_matcher;
 
-/// A hook entry that runs `command` with `args`, keys in the order of Claude Code's examples.
-/// Exec form (`args`, no shell), so the hook's parent is the session's `claude.exe`.
-fn hook_entry(command: &str, args: [&str; 2]) -> Json {
-    Json::object(vec![
-        ("matcher", Json::String("Bash|PowerShell".to_owned())),
+/// An `event` entry that runs `command` with `args`, keys in the order of Claude Code's
+/// examples; tool events match the Bash and PowerShell tools. Exec form (`args`, no shell), so
+/// the hook's parent is the session's `claude.exe`.
+fn hook_entry(event: &str, command: &str, args: [&str; 2]) -> Json {
+    let hook = Json::object(vec![
+        ("type", Json::String("command".to_owned())),
+        ("command", Json::String(command.to_owned())),
         (
-            "hooks",
-            Json::Array(vec![Json::object(vec![
-                ("type", Json::String("command".to_owned())),
-                ("command", Json::String(command.to_owned())),
-                (
-                    "args",
-                    Json::Array(args.map(|arg| Json::String(arg.to_owned())).to_vec()),
-                ),
-                ("timeout", Json::Number(10.into())),
-            ])]),
+            "args",
+            Json::Array(args.map(|arg| Json::String(arg.to_owned())).to_vec()),
         ),
-    ])
+        ("timeout", Json::Number(10.into())),
+    ]);
+    let mut fields = Vec::with_capacity(2);
+    if let Some(matcher) = tool_matcher(event) {
+        fields.push(("matcher", Json::String(matcher.to_owned())));
+    }
+    fields.push(("hooks", Json::Array(vec![hook])));
+    Json::object(fields)
 }
 
 /// [`hook_entry`] as pretty JSON, for printing.
-pub(super) fn hook_entry_text(command: &str, args: [&str; 2]) -> String {
-    serde_json::to_string_pretty(&hook_entry(command, args)).unwrap_or_default()
+pub(super) fn hook_entry_text(event: &str, command: &str, args: [&str; 2]) -> String {
+    serde_json::to_string_pretty(&hook_entry(event, command, args)).unwrap_or_default()
 }
 
 /// `settings` (the file's text, empty when it does not exist) with an entry for each of
@@ -55,7 +57,7 @@ pub(super) fn add_hooks(
             .entry(event, Json::Array(Vec::new()))
             .and_then(Json::array_mut)
             .with_context(|| format!("\"hooks\" or \"hooks.{event}\" has an unexpected type"))?
-            .push(hook_entry(command, args));
+            .push(hook_entry(event, command, args));
     }
     text(&tree, settings)
 }
@@ -178,6 +180,17 @@ mod tests {
         let added = add_hooks("", &HOOKS, COMMAND).unwrap();
         let entry = added.find("\"matcher\"").unwrap();
         assert!(entry < added.find("\"timeout\"").unwrap(), "{added}");
+        let tree: serde_json::Value = serde_json::from_str(&added).unwrap();
+        assert_eq!(
+            tree["hooks"]["PostToolUse"][0]["matcher"],
+            "Bash|PowerShell"
+        );
+        let prompt = &tree["hooks"]["UserPromptSubmit"][0];
+        assert!(prompt.get("matcher").is_none(), "{added}");
+        assert_eq!(
+            prompt["hooks"][0]["args"],
+            serde_json::json!(["hook", "prompt"])
+        );
 
         let removed = remove_hooks(&added, &exe()).unwrap().unwrap();
         assert_eq!(removed, "{\n  \"hooks\": {}\n}\n");

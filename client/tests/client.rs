@@ -20,6 +20,7 @@ use allot_shared::{
     types::{
         EndCause, Holder, JobClass, LeaseKind, LeaseState, MemStats, ResourceUsage, SessionKey,
     },
+    ui::NoticeKind,
 };
 use allotd::{DaemonOptions, Maintenance, Scopes, UpdateOptions, db::open_pool};
 use tempfile::TempDir;
@@ -252,12 +253,31 @@ async fn test_client_binds_kills_removes_and_delivers_notices() {
         .iter()
         .map(|notice| notice.lease_id)
         .collect();
-    assert_eq!(ids, [active.id, queued.id]);
+    // Oldest first: the removal happened before the kill.
+    assert_eq!(ids, [queued.id, active.id]);
     assert!(client.mark_delivered(active.id, &session).await.unwrap());
     assert!(!client.mark_delivered(active.id, &session).await.unwrap());
+    let pending = client.session_notices(&session).await.unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].kind, NoticeKind::Removed);
+    let id = pending[0].id;
+    assert!(
+        client
+            .mark_session_notice_delivered(id, &session)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !client
+            .mark_session_notice_delivered(id, &session)
+            .await
+            .unwrap()
+    );
+    assert!(client.notices(&session).await.unwrap().is_empty());
     let state = client.ui_state().await.unwrap();
     assert_eq!(state.service.pid, std::process::id());
     assert_eq!(state.notices.len(), 2);
+    assert_eq!(state.session_notices.len(), 2);
     daemon.stop().await;
 }
 

@@ -771,6 +771,53 @@
           ]
         },
         {
+          "id": "unleased",
+          "label": "Work with no lease",
+          "settings": [
+            {
+              "key": "leases.unleased_cores",
+              "label": "Busy at",
+              "help": "A session that keeps this many cores busy with no active lease is told so.",
+              "control": {
+                "kind": "number",
+                "quantity": "cores",
+                "integer": false,
+                "default": 2.0,
+                "min": {
+                  "value": 0.0,
+                  "exclusive": true
+                }
+              },
+              "advanced": false,
+              "needs_restart": false,
+              "platforms": []
+            },
+            {
+              "key": "leases.unleased_secs",
+              "label": "For",
+              "help": "How long the session must stay that busy first, and how long it must stay below it before it is told again.",
+              "control": {
+                "kind": "number",
+                "quantity": "seconds",
+                "integer": true,
+                "default": 60.0,
+                "min": {
+                  "value": 0.0,
+                  "exclusive": true
+                },
+                "off": {
+                  "value": 0.0,
+                  "label": "Warn about work with no lease",
+                  "help": "Tells a Claude session when it keeps the machine busy without holding a lease."
+                }
+              },
+              "advanced": false,
+              "needs_restart": false,
+              "platforms": []
+            }
+          ]
+        },
+        {
           "id": "history",
           "label": "History",
           "settings": [

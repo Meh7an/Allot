@@ -8,6 +8,12 @@ use serde::{Deserialize, Serialize};
 #[serde(transparent)]
 pub struct LeaseId(pub i64);
 
+/// Identifies a session notice. Assigned by the daemon's database when the notice is stored.
+#[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct NoticeId(pub i64);
+
 /// Identifies a Claude Code session by its `CLAUDE_CODE_SESSION_ID`.
 ///
 /// The MCP server reads the value from its environment and the hook reads `session_id` from

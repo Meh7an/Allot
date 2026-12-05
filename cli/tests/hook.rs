@@ -1,4 +1,4 @@
-//! Runs the built `allot hook pre-tool` and `allot hook post-tool` the way Claude Code does:
+//! Runs the built `allot hook pre-tool`, `post-tool` and `prompt` the way Claude Code does:
 //! payload on stdin, decision on stdout, and always exit code 0.
 
 use std::{
@@ -131,6 +131,18 @@ fn test_post_tool_daemon_down_prints_nothing() {
     let home = Home::new("post-down", "");
     let output = run(&home, &["hook", "post-tool"], POST_BASH_FAILURE);
     assert!(output.stdout.is_empty(), "{output:?}");
+}
+
+#[test]
+fn test_prompt_daemon_down_prints_nothing_and_garbage_warns() {
+    let home = Home::new("prompt", "");
+    let prompt = r#"{"session_id":"00000000-0000-4000-8000-000000000001",
+        "hook_event_name":"UserPromptSubmit","prompt":"hello"}"#;
+    let output = run(&home, &["hook", "prompt"], prompt);
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let json = stdout_json(&run(&home, &["hook", "prompt"], "{\"session_id\":"));
+    let message = json["systemMessage"].as_str().unwrap();
+    assert!(message.contains("notice check skipped"), "{message}");
 }
 
 #[test]

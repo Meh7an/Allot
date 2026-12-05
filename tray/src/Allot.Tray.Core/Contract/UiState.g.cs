@@ -45,7 +45,8 @@ public sealed record UiState
     public required Meters Meters { get; init; }
 
     /// <summary>
-    /// Kills and removals, with whether Claude has been told yet.
+    /// Kills and removals, with whether Claude has been told yet, for clients that know only
+    /// these two kinds; <c>UiState::session_notices</c> carries every kind.
     /// </summary>
     public required IReadOnlyList<Notice> Notices { get; init; }
 
@@ -63,6 +64,12 @@ public sealed record UiState
     /// The daemon itself.
     /// </summary>
     public required HealthResponse Service { get; init; }
+
+    /// <summary>
+    /// Recent notices of every kind, newest first, with whether Claude has been told yet.
+    /// Older allotd builds send none.
+    /// </summary>
+    public IReadOnlyList<SessionNotice> SessionNotices { get; set; } = [];
 
     /// <summary>
     /// Every registered session, with or without leases.
@@ -1511,6 +1518,53 @@ public sealed record Notice
 }
 
 /// <summary>
+/// What a session notice is about.
+/// </summary>
+[JsonConverter(typeof(StrictEnumConverter<NoticeKind>))]
+public enum NoticeKind
+{
+    /// <summary>
+    /// The user stopped one of the session's jobs.
+    /// </summary>
+    [JsonStringEnumMemberName("killed")]
+    Killed,
+
+    /// <summary>
+    /// The user removed one of the session's queued requests.
+    /// </summary>
+    [JsonStringEnumMemberName("removed")]
+    Removed,
+
+    /// <summary>
+    /// The session kept the machine busy with no active lease.
+    /// </summary>
+    [JsonStringEnumMemberName("unleased_load")]
+    UnleasedLoad,
+}
+
+/// <summary>
+/// The lease a kill or removal notice is about.
+/// </summary>
+public sealed record NoticeLease
+{
+    /// <summary>
+    /// The lease's label, usually the command.
+    /// </summary>
+    public required string Command { get; init; }
+
+    /// <summary>
+    /// The lease.
+    /// </summary>
+    public required long LeaseId { get; init; }
+
+    /// <summary>
+    /// Claude Code's ID for the newest tool call the lease was bound to, or <c>null</c> when no hook
+    /// reported one. A hook compares it with its own call to say "this command".
+    /// </summary>
+    public string? ToolUseId { get; init; }
+}
+
+/// <summary>
 /// A switch that turns a numeric feature off by writing one value.
 /// </summary>
 public sealed record OffSwitch
@@ -1796,6 +1850,48 @@ public sealed record RunStats
     /// Runs the statistics come from.
     /// </summary>
     public required uint Runs { get; init; }
+}
+
+/// <summary>
+/// Something a Claude session must hear about once, through a hook or a tool result.
+/// </summary>
+public sealed record SessionNotice
+{
+    /// <summary>
+    /// When it happened: when the lease ended for a kill or removal, when allotd raised it
+    /// otherwise. Milliseconds since the Unix epoch.
+    /// </summary>
+    public required long AtMs { get; init; }
+
+    /// <summary>
+    /// When a hook or tool result told the session, or <c>null</c> while it has not been told.
+    /// </summary>
+    public long? DeliveredAtMs { get; init; }
+
+    /// <summary>
+    /// Identifies the notice.
+    /// </summary>
+    public required long Id { get; init; }
+
+    /// <summary>
+    /// What happened.
+    /// </summary>
+    public required NoticeKind Kind { get; init; }
+
+    /// <summary>
+    /// The lease a kill or removal ended; <c>null</c> for the other kinds.
+    /// </summary>
+    public NoticeLease? Lease { get; init; }
+
+    /// <summary>
+    /// What an unleased-load notice saw; <c>null</c> for the other kinds.
+    /// </summary>
+    public UnleasedLoad? Load { get; init; }
+
+    /// <summary>
+    /// Session to tell.
+    /// </summary>
+    public required string Session { get; init; }
 }
 
 /// <summary>
@@ -2296,6 +2392,30 @@ public sealed record UnkilledProcess
     /// Why it is still running.
     /// </summary>
     public required string Reason { get; init; }
+}
+
+/// <summary>
+/// Heavy work a session ran with no active lease.
+/// </summary>
+public sealed record UnleasedLoad
+{
+    /// <summary>
+    /// The session's busiest process when the notice was raised, or <c>null</c> when the sample
+    /// showed none.
+    /// </summary>
+    public JobProcess? Busiest { get; init; }
+
+    /// <summary>
+    /// The session's average load from <c>since_ms</c> until the notice was raised, in logical
+    /// cores.
+    /// </summary>
+    public required float Cores { get; init; }
+
+    /// <summary>
+    /// When the session became busy, or when its last active lease ended if that was later.
+    /// Milliseconds since the Unix epoch.
+    /// </summary>
+    public required long SinceMs { get; init; }
 }
 
 /// <summary>

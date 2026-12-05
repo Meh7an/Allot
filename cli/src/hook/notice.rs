@@ -1,20 +1,24 @@
-//! What the hooks tell Claude about the user's kills and removals, each exactly once.
+//! What the hooks tell Claude, each exactly once: the user's kills and removals, and heavy work
+//! the session ran with no lease.
 //!
-//! The text states facts only. How to react (ask retry or skip, or say the request was
-//! cancelled) is in the resource-guard skill, because imperatives injected into a tool result
+//! The text states facts only. How to react (ask retry or skip, say the request was cancelled,
+//! take a lease) is in the resource-guard skill, because imperatives injected into a tool result
 //! can trip prompt-injection defenses.
 
+use std::fmt::Write as _;
+
 use allot_shared::{
-    types::{EndCause, SessionKey},
-    ui::Notice,
+    types::SessionKey,
+    ui::{NoticeKind, SessionNotice, UnleasedLoad},
 };
 
 use super::HookDaemon;
+use crate::status::{duration, now_ms};
 
 /// The text for the session's undelivered notices, or `None` when there is nothing new to tell
 /// or the daemon cannot be asked. Each notice is marked delivered before it is included, and
 /// one another channel already delivered is left out. `current` is the hook's own tool call,
-/// and `failed` says whether that call failed.
+/// and `failed` says whether that call failed; a hook with no tool call passes `None`.
 pub fn deliver(
     daemon: &impl HookDaemon,
     session: &SessionKey,
@@ -22,72 +26,103 @@ pub fn deliver(
     failed: bool,
 ) -> Option<String> {
     let notices = daemon.notices(session).ok()?;
+    let now_ms = now_ms();
     let lines: Vec<String> = notices
         .iter()
-        .filter(|notice| {
-            daemon
-                .mark_delivered(notice.lease_id, session)
-                .unwrap_or(false)
-        })
-        .map(|notice| describe(notice, current, failed))
+        .filter(|notice| daemon.mark_delivered(notice.id, session).unwrap_or(false))
+        .filter_map(|notice| describe(notice, current, failed, now_ms))
         .collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-/// One notice as a sentence for Claude.
-pub fn describe(notice: &Notice, current: Option<&str>, failed: bool) -> String {
-    let (command, id) = (&notice.command, notice.lease_id.0);
-    if notice.cause == EndCause::Removed {
-        return format!(
-            "The user removed the queued request for `{command}` (lease {id}) in Allot; it \
-             did not run."
+/// One notice as a sentence for Claude, or `None` for a notice that lacks what its kind needs.
+pub fn describe(
+    notice: &SessionNotice,
+    current: Option<&str>,
+    failed: bool,
+    now_ms: i64,
+) -> Option<String> {
+    match notice.kind {
+        NoticeKind::Killed | NoticeKind::Removed => {
+            let lease = notice.lease.as_ref()?;
+            let (command, id) = (&lease.command, lease.lease_id.0);
+            if notice.kind == NoticeKind::Removed {
+                return Some(format!(
+                    "The user removed the queued request for `{command}` (lease {id}) in Allot; \
+                     it did not run."
+                ));
+            }
+            let this_call = current.is_some() && lease.tool_use_id.as_deref() == current;
+            let mut text = if this_call {
+                format!("The user stopped this command (`{command}`, lease {id}) in Allot")
+            } else {
+                format!("The user stopped `{command}` (lease {id}) in Allot")
+            };
+            if this_call && failed {
+                text.push_str("; the exit code comes from that, not from the command itself");
+            }
+            text.push_str(". They have not said whether to retry or skip.");
+            Some(text)
+        }
+        NoticeKind::UnleasedLoad => {
+            Some(unleased_text(notice.at_ms, notice.load.as_ref()?, now_ms))
+        }
+        _ => None,
+    }
+}
+
+fn unleased_text(raised_at_ms: i64, load: &UnleasedLoad, now_ms: i64) -> String {
+    let mut text = format!(
+        "Allot saw this session keep about {:.1} cores busy with no active lease for {}, \
+         starting {} ago",
+        load.cores,
+        duration(raised_at_ms.saturating_sub(load.since_ms)),
+        duration(now_ms.saturating_sub(load.since_ms)),
+    );
+    if let Some(process) = &load.busiest {
+        // Writing to a String cannot fail.
+        let _ = write!(
+            text,
+            "; its busiest process was `{}` (pid {})",
+            process.name, process.pid
         );
     }
-    let this_call = current.is_some() && notice.tool_use_id.as_deref() == current;
-    let mut text = if this_call {
-        format!("The user stopped this command (`{command}`, lease {id}) in Allot")
-    } else {
-        format!("The user stopped `{command}` (lease {id}) in Allot")
-    };
-    if this_call && failed {
-        text.push_str("; the exit code comes from that, not from the command itself");
-    }
-    text.push_str(". They have not said whether to retry or skip.");
+    text.push('.');
     text
 }
 
 #[cfg(test)]
 mod tests {
-    use allot_shared::types::LeaseId;
+    use allot_shared::types::{EndCause, NoticeId};
 
     use super::*;
-    use crate::hook::test_support::{FakeDaemon, notice};
+    use crate::hook::test_support::{FakeDaemon, NOTICE_AT_MS, notice, unleased_notice};
+
+    fn text(notice: &SessionNotice, current: Option<&str>, failed: bool) -> String {
+        describe(notice, current, failed, NOTICE_AT_MS).unwrap()
+    }
 
     #[test]
     fn test_describe_kill_of_another_call_names_command_and_lease() {
-        let text = describe(&notice(42, EndCause::Killed, Some("toolu_a")), None, false);
+        let killed = notice(42, EndCause::Killed, Some("toolu_a"));
+        let line = text(&killed, None, false);
         assert_eq!(
-            text,
+            line,
             "The user stopped `cargo build` (lease 42) in Allot. They have not \
              said whether to retry or skip."
         );
-        let other = describe(
-            &notice(42, EndCause::Killed, Some("toolu_a")),
-            Some("toolu_b"),
-            true,
-        );
-        assert_eq!(other, text);
+        assert_eq!(text(&killed, Some("toolu_b"), true), line);
     }
 
     #[test]
     fn test_describe_kill_of_the_failed_call_explains_the_exit_code() {
-        let text = describe(
+        let line = text(
             &notice(42, EndCause::Killed, Some("toolu_a")),
             Some("toolu_a"),
             true,
         );
         assert_eq!(
-            text,
+            line,
             "The user stopped this command (`cargo build`, lease 42) in Allot; \
              the exit code comes from that, not from the command itself. They have not said \
              whether to retry or skip."
@@ -96,29 +131,54 @@ mod tests {
 
     #[test]
     fn test_describe_kill_of_a_call_that_succeeded_says_this_command_only() {
-        let text = describe(
+        let line = text(
             &notice(42, EndCause::Killed, Some("toolu_a")),
             Some("toolu_a"),
             false,
         );
-        assert!(text.starts_with("The user stopped this command"), "{text}");
-        assert!(!text.contains("exit code"), "{text}");
+        assert!(line.starts_with("The user stopped this command"), "{line}");
+        assert!(!line.contains("exit code"), "{line}");
     }
 
     #[test]
     fn test_describe_kill_without_binding_never_matches_a_call() {
-        let text = describe(&notice(42, EndCause::Killed, None), None, true);
-        assert!(text.starts_with("The user stopped `cargo build`"), "{text}");
+        let line = text(&notice(42, EndCause::Killed, None), None, true);
+        assert!(line.starts_with("The user stopped `cargo build`"), "{line}");
     }
 
     #[test]
     fn test_describe_removal_says_it_did_not_run() {
-        let text = describe(&notice(43, EndCause::Removed, None), None, false);
         assert_eq!(
-            text,
+            text(&notice(43, EndCause::Removed, None), None, false),
             "The user removed the queued request for `cargo build` (lease 43) in Allot; it \
              did not run."
         );
+    }
+
+    #[test]
+    fn test_describe_unleased_load_gives_cores_span_age_and_busiest_process() {
+        let raised = unleased_notice(7, true);
+        let later = describe(&raised, None, false, NOTICE_AT_MS + 120_000).unwrap();
+        assert_eq!(
+            later,
+            "Allot saw this session keep about 3.5 cores busy with no active lease for \
+             1m 15s, starting 3m 15s ago; its busiest process was `python.exe` (pid 4120)."
+        );
+        assert_eq!(
+            text(&unleased_notice(7, false), None, false),
+            "Allot saw this session keep about 3.5 cores busy with no active lease for \
+             1m 15s, starting 1m 15s ago."
+        );
+    }
+
+    #[test]
+    fn test_describe_notice_without_its_details_says_nothing() {
+        let mut bare = notice(42, EndCause::Killed, None);
+        bare.lease = None;
+        assert_eq!(describe(&bare, None, false, NOTICE_AT_MS), None);
+        let mut bare = unleased_notice(7, true);
+        bare.load = None;
+        assert_eq!(describe(&bare, None, false, NOTICE_AT_MS), None);
     }
 
     #[test]
@@ -127,14 +187,20 @@ mod tests {
             notices: vec![
                 notice(42, EndCause::Killed, None),
                 notice(43, EndCause::Removed, None),
+                unleased_notice(44, true),
             ],
             ..FakeDaemon::default()
         };
         let session = SessionKey("s".into());
-        let text = deliver(&daemon, &session, None, false).unwrap();
-        assert_eq!(text.lines().count(), 2);
-        assert!(text.lines().next().unwrap().contains("lease 42"));
-        assert_eq!(daemon.delivered(), [LeaseId(42), LeaseId(43)]);
+        let told = deliver(&daemon, &session, None, false).unwrap();
+        let lines: Vec<&str> = told.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].contains("lease 42"), "{told}");
+        assert!(lines[2].starts_with("Allot saw this session"), "{told}");
+        assert_eq!(
+            daemon.delivered(),
+            [NoticeId(42), NoticeId(43), NoticeId(44)]
+        );
         assert_eq!(deliver(&daemon, &session, None, false), None);
     }
 
@@ -145,13 +211,13 @@ mod tests {
                 notice(42, EndCause::Killed, None),
                 notice(43, EndCause::Removed, None),
             ],
-            taken_elsewhere: vec![LeaseId(42)],
+            taken_elsewhere: vec![NoticeId(42)],
             ..FakeDaemon::default()
         };
-        let text = deliver(&daemon, &SessionKey("s".into()), None, false).unwrap();
+        let told = deliver(&daemon, &SessionKey("s".into()), None, false).unwrap();
         assert!(
-            !text.contains("lease 42") && text.contains("lease 43"),
-            "{text}"
+            !told.contains("lease 42") && told.contains("lease 43"),
+            "{told}"
         );
     }
 

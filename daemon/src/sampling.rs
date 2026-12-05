@@ -13,6 +13,7 @@ use allot_core::{
     ledger::Ledger,
     process::ProcessTable,
     sampler::{RawSample, Sampler, SnapshotBuilder},
+    unleased::{Raised, UnleasedRule, UnleasedWatch},
 };
 use allot_shared::types::{
     BoundProcess, EndCause, Holder, JobRun, Lease, LeaseBinding, LeaseId, LeaseState, SessionKey,
@@ -107,11 +108,12 @@ pub async fn run(
 ) {
     let mut builder = SnapshotBuilder::new();
     let mut cpu_history = VecDeque::with_capacity(CPU_HISTORY);
-    let mut idle = IdleWatch::new();
+    let mut watches = Watches::default();
     while let Some(sample) = samples.recv().await {
         match sample {
             Ok(raw) => {
-                let holders = ingest(&state, &mut builder, &mut cpu_history, &mut idle, raw).await;
+                let holders =
+                    ingest(&state, &mut builder, &mut cpu_history, &mut watches, raw).await;
                 tracked.send_replace(Tracked {
                     holders,
                     strict_jobs: state.settings().config.windows.strict_jobs,
@@ -123,11 +125,18 @@ pub async fn run(
     tracing::warn!("sampling stopped");
 }
 
+/// What the sampling task remembers about sessions between samples.
+#[derive(Debug, Default)]
+struct Watches {
+    idle: IdleWatch,
+    unleased: UnleasedWatch,
+}
+
 async fn ingest(
     state: &AppState,
     builder: &mut SnapshotBuilder,
     cpu_history: &mut VecDeque<f32>,
-    idle: &mut IdleWatch,
+    watches: &mut Watches,
     raw: RawSample,
 ) -> Vec<Holder> {
     let processes = ProcessTable::at(&raw.processes, raw.taken_at_ms);
@@ -163,7 +172,7 @@ async fn ingest(
     if let Err(error) = rebind(state, &mut ledger).await {
         tracing::error!("persisting command bindings failed: {error:#}");
     }
-    let runs = match release_idle(state, &mut ledger, idle).await {
+    let runs = match release_idle(state, &mut ledger, &mut watches.idle).await {
         Ok(runs) => runs,
         Err(error) => {
             tracing::error!("ending idle leases failed: {error:#}");
@@ -176,11 +185,49 @@ async fn ingest(
             .iter()
             .any(|lease| lease.id == id && lease.state == LeaseState::Active)
     });
+    let raised = unleased_load(state, &ledger, &mut watches.unleased);
     drop(ledger);
     for run in runs {
         routes::store_job_run(state, run).await;
     }
+    if let Err(error) = store_unleased(state, raised).await {
+        tracing::error!("storing unleased-load notices failed: {error:#}");
+    }
     sessions
+}
+
+/// The sessions that have been busy with no active lease for `leases.unleased_secs`.
+fn unleased_load(state: &AppState, ledger: &Ledger, watch: &mut UnleasedWatch) -> Vec<Raised> {
+    let Some(latest) = state.latest() else {
+        return Vec::new();
+    };
+    let leases = &state.settings().config.leases;
+    let rule = UnleasedRule {
+        cores: leases.unleased_cores,
+        hold: Duration::from_secs(leases.unleased_secs),
+    };
+    watch.observe(ledger.leases(), &latest.snapshot, &rule)
+}
+
+/// Stores a notice for each session in `raised`, for its hooks to deliver.
+async fn store_unleased(state: &AppState, raised: Vec<Raised>) -> anyhow::Result<()> {
+    if raised.is_empty() {
+        return Ok(());
+    }
+    let now = now_ms();
+    for Raised { session, load } in raised {
+        tracing::info!(
+            session = %session.0,
+            cores = load.cores,
+            since_ms = load.since_ms,
+            "unleased load noticed"
+        );
+        state
+            .with_db(move |conn| repo::add_unleased_notice(conn, &session, now, &load))
+            .await?;
+    }
+    state.notify_changes();
+    Ok(())
 }
 
 /// The session of each process in a lease's scope, from `members` by lease.

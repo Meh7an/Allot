@@ -8,7 +8,7 @@ use allot_shared::{
     types::{Holder, Lease, LeaseId, LeaseState, SessionKey, Snapshot},
     ui::{
         ActiveJob, CpuMeter, EndedLease, GpuMeter, JobProcess, Meters, Notice, QueuedJob, RamMeter,
-        RecentRun, UiSession, UiState,
+        RecentRun, SessionNotice, UiSession, UiState,
     },
 };
 
@@ -23,7 +23,8 @@ use crate::{
 /// Finished runs the idle flyout lists.
 const RECENT_RUNS: u32 = 5;
 
-/// Kills and removals the flyout keeps, delivered or not.
+/// Notices the flyout keeps, delivered or not: this many kills and removals, and this many of
+/// every kind.
 const RECENT_NOTICES: u32 = 20;
 
 /// How far back the flyout hears about ended leases: long enough to hold their cards, and to
@@ -39,6 +40,7 @@ struct Stored {
     cwds: HashMap<SessionKey, String>,
     recent: Vec<RecentRun>,
     notices: Vec<Notice>,
+    session_notices: Vec<SessionNotice>,
     ended: Vec<EndedLease>,
 }
 
@@ -89,6 +91,7 @@ pub async fn ui_state(state: &AppState, service: HealthResponse) -> Result<UiSta
                 cwds,
                 recent: repo::recent_runs(conn, RECENT_RUNS, ESTIMATE_SCAN, history::stats)?,
                 notices: repo::recent_notices(conn, RECENT_NOTICES)?,
+                session_notices: repo::recent_session_notices(conn, RECENT_NOTICES)?,
                 ended: repo::recently_ended(conn, now - ENDED_WINDOW_MS, ENDED_LIMIT)?,
             })
         })
@@ -139,6 +142,7 @@ pub async fn ui_state(state: &AppState, service: HealthResponse) -> Result<UiSta
         notices: stored.notices,
         ended: stored.ended,
         update: Some(updates::status(state)),
+        session_notices: stored.session_notices,
     })
 }
 

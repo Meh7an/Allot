@@ -697,6 +697,39 @@ fn leases(config: &Config) -> SettingsPageSpec {
                 ],
             ),
             group(
+                "unleased",
+                "Work with no lease",
+                vec![
+                    setting(
+                        "leases.unleased_cores",
+                        "Busy at",
+                        "A session that keeps this many cores busy with no active lease is \
+                         told so.",
+                        number(
+                            Quantity::Cores,
+                            f64::from(config.leases.unleased_cores),
+                            Limits::default().above(0.0),
+                        ),
+                    ),
+                    setting(
+                        "leases.unleased_secs",
+                        "For",
+                        "How long the session must stay that busy first, and how long it must \
+                         stay below it before it is told again.",
+                        number(
+                            Quantity::Seconds,
+                            whole(config.leases.unleased_secs),
+                            Limits::default().above(0.0).off(
+                                0.0,
+                                "Warn about work with no lease",
+                                "Tells a Claude session when it keeps the machine busy without \
+                                 holding a lease.",
+                            ),
+                        ),
+                    ),
+                ],
+            ),
+            group(
                 "history",
                 "History",
                 vec![

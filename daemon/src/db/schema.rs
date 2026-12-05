@@ -78,7 +78,6 @@ diesel::table! {
         expires_at_ms -> BigInt,
         cwd -> Text,
         end_cause -> Nullable<Text>,
-        notified_at_ms -> Nullable<BigInt>,
         asked_cores -> Nullable<Float>,
         min_cores -> Nullable<Float>,
         declared_cores -> Nullable<Float>,
@@ -92,8 +91,32 @@ diesel::table! {
     }
 }
 
+diesel::table! {
+    notices (id) {
+        id -> BigInt,
+        session_id -> Text,
+        kind -> Text,
+        at_ms -> BigInt,
+        delivered_at_ms -> Nullable<BigInt>,
+        lease_id -> Nullable<BigInt>,
+        since_ms -> Nullable<BigInt>,
+        cores -> Nullable<Float>,
+        process_pid -> Nullable<BigInt>,
+        process_name -> Nullable<Text>,
+        process_exe -> Nullable<Text>,
+    }
+}
+
 diesel::joinable!(job_runs -> leases (lease_id));
 diesel::joinable!(lease_bindings -> leases (lease_id));
 diesel::joinable!(lease_events -> leases (lease_id));
+diesel::joinable!(notices -> leases (lease_id));
 
-diesel::allow_tables_to_appear_in_same_query!(job_runs, lease_bindings, lease_events, leases, meta,);
+diesel::allow_tables_to_appear_in_same_query!(
+    job_runs,
+    lease_bindings,
+    lease_events,
+    leases,
+    meta,
+    notices,
+);

@@ -113,7 +113,8 @@ The setup:
 - copies the `resource-guard` skill to `~/.claude/skills/resource-guard/`;
 - registers the MCP server at user scope, with `claude mcp add` when `claude` is on `PATH` and
   otherwise in `~/.claude.json` directly;
-- adds the PreToolUse, PostToolUse, and PostToolUseFailure hooks to `~/.claude/settings.json`;
+- adds the PreToolUse, PostToolUse, PostToolUseFailure, and UserPromptSubmit hooks to
+  `~/.claude/settings.json`;
 - writes the rule to `~/.claude/allot.md` and imports it into `~/.claude/CLAUDE.md`
   with the line `@allot.md`. A copy of the rule pasted by hand before is replaced
   by that line;

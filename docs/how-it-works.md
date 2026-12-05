@@ -8,7 +8,7 @@ flowchart LR
     subgraph session["Each Claude Code session"]
         skill["resource-guard skill"]
         mcp["allot-mcp<br/>(MCP server)"]
-        hook["allot hook pre-tool / post-tool<br/>(hooks)"]
+        hook["allot hook pre-tool / post-tool / prompt<br/>(hooks)"]
     end
     panel["Panel<br/>(tray, menu bar, GNOME, KDE)"]
     allotd["allotd daemon<br/>127.0.0.1 + token"]
@@ -30,7 +30,8 @@ flowchart LR
 | `allotd` | The daemon: samples the machine every second, keeps the lease ledger in SQLite, and serves an HTTP API on `127.0.0.1` with a bearer token; on Linux also a D-Bus interface on the session bus (`tech.mehran.Allot`), which the GNOME extension uses. No window; it logs to a file. Once a day it asks github.com whether a newer release exists (the `update.check` setting turns that off) and starts `allot update` when a panel asks; see the runbook's [Updates](runbook.md#updates). |
 | `allot-mcp` | The MCP server each session starts (`allot`): `system_snapshot`, `can_fit`, `acquire_lease`, `release_lease`, `list_leases`. It heartbeats its leases and releases them when the session ends. |
 | `allot hook pre-tool` | A PreToolUse hook for the Bash and PowerShell tools. It denies a heavy command when the session holds no covering lease, and lets it through with a warning when allotd is down. |
-| `allot hook post-tool` | A PostToolUse and PostToolUseFailure hook that tells the session when you stopped its job. |
+| `allot hook post-tool` | A PostToolUse and PostToolUseFailure hook that tells the session, once, when you stopped its job or removed its request, or when it kept the machine busy with no lease. |
+| `allot hook prompt` | A UserPromptSubmit hook that tells the session the same notices with its next turn, such as the one a finished background command starts. |
 | `allot-tray` | The Windows tray app: an icon that shows how busy the machine is, and a flyout with every session's jobs, Kill and Remove, resource meters, and notifications. Only a client of allotd. |
 | Menu bar app, GNOME extension, KDE widget | The same for macOS and Linux desktops, also only clients of allotd. |
 | `resource-guard` skill | Tells Claude when and how to lease. A CLAUDE.md rule points sessions to it. |

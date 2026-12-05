@@ -20,16 +20,16 @@ use allot_shared::{
         AcquireRequest, AcquireResponse, BenchmarkProgress, BindRequest, CanFitRequest,
         DeliveredResponse, GuardRequest, HealthResponse, HeartbeatResponse, HistoryResponse,
         HistoryRunsResponse, KillResponse, LeasesResponse, NoticesResponse, ProfileSpec,
-        RegisterSessionRequest, ReleaseResponse, RemoveResponse, SessionsResponse, Verdict,
-        WaitRequest,
+        RegisterSessionRequest, ReleaseResponse, RemoveResponse, SessionNoticesResponse,
+        SessionsResponse, Verdict, WaitRequest,
     },
     config::Config,
     platform::CLI_EXE,
     types::{
         BoundProcess, EndCause, GapCause, Holder, JobClass, JobProfile, Lease, LeaseBinding,
-        LeaseId, LeaseKind, LeaseState, ResourceUsage, SessionKey, Snapshot,
+        LeaseId, LeaseKind, LeaseState, NoticeId, ResourceUsage, SessionKey, Snapshot,
     },
-    ui::{Notice, UiState},
+    ui::{Notice, NoticeKind, SessionNotice, UiState},
 };
 use allotd::db::{
     open_pool,
@@ -1427,6 +1427,26 @@ impl Daemon {
         send(self.post(&format!("/notices/{}/delivered?session={session}", id.0))).await
     }
 
+    async fn session_notices(&self, session: &str) -> Vec<SessionNotice> {
+        let response = self
+            .get(&format!("/session-notices?session={session}"))
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        response
+            .json::<SessionNoticesResponse>()
+            .await
+            .unwrap()
+            .notices
+    }
+
+    async fn deliver_session_notice(&self, id: NoticeId, session: &str) -> Response {
+        send(self.post(&format!(
+            "/session-notices/{}/delivered?session={session}",
+            id.0
+        )))
+        .await
+    }
+
     async fn ui_state(&self) -> UiState {
         let response = self.get("/ui/state").await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -1856,6 +1876,94 @@ async fn test_notice_is_delivered_once_and_only_to_its_session() {
         daemon.deliver(LeaseId(404), "alice").await.status(),
         StatusCode::NOT_FOUND
     );
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn test_session_notices_carry_a_kill_by_id_and_share_its_delivery() {
+    let daemon = Daemon::start().await;
+    let lease = daemon.acquire_build(alice(), 0).await.lease;
+    assert_eq!(daemon.kill(lease.id).await.status(), StatusCode::OK);
+    assert!(daemon.session_notices("bob").await.is_empty());
+    let pending = daemon.session_notices("alice").await;
+    assert_eq!(pending.len(), 1);
+    let notice = &pending[0];
+    assert_eq!(notice.kind, NoticeKind::Killed);
+    assert_eq!(notice.lease.as_ref().unwrap().lease_id, lease.id);
+    assert_eq!(
+        daemon
+            .deliver_session_notice(notice.id, "bob")
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+
+    let first: DeliveredResponse = daemon
+        .deliver_session_notice(notice.id, "alice")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(first.delivered);
+    assert!(daemon.notices("alice").await.is_empty());
+    assert!(daemon.session_notices("alice").await.is_empty());
+    let again: DeliveredResponse = daemon
+        .deliver(lease.id, "alice")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(!again.delivered);
+    let shown = daemon.ui_state().await.session_notices;
+    assert_eq!(shown[0].id, notice.id);
+    assert!(shown[0].delivered_at_ms.is_some());
+    assert_eq!(
+        daemon
+            .deliver_session_notice(NoticeId(404), "alice")
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn test_busy_session_with_no_lease_is_told_once_and_a_leased_one_never() {
+    let mut config = Config::default();
+    config.leases.unleased_secs = 1;
+    let daemon = Daemon::start_with(config, |_| {}).await;
+    let set_cores = |index: usize, cores| {
+        daemon.machine.lock().unwrap().processes[index].usage.cores = cores;
+    };
+    // Bob builds under a lease; Alice runs a script the hook did not recognise.
+    let bobs = daemon.acquire_build(bob(), 0).await.lease;
+    assert_eq!(bobs.state, LeaseState::Active);
+    let request = RegisterSessionRequest { holder: alice() };
+    let response = send(daemon.post("/sessions").json(&request)).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    set_cores(0, 6.0);
+    set_cores(1, 6.0);
+
+    eventually("alice's unleased-load notice", || async {
+        !daemon.session_notices("alice").await.is_empty()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let pending = daemon.session_notices("alice").await;
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert_eq!(pending[0].kind, NoticeKind::UnleasedLoad);
+    let load = pending[0].load.as_ref().unwrap();
+    assert!(load.cores >= 2.0, "{load:?}");
+    assert!(
+        pending[0].at_ms - load.since_ms >= 1_000,
+        "{:?}",
+        pending[0]
+    );
+    assert!(daemon.session_notices("bob").await.is_empty());
+    assert!(daemon.notices("alice").await.is_empty());
+    let shown = daemon.ui_state().await;
+    assert_eq!(shown.session_notices.len(), 1);
+    assert!(shown.notices.is_empty());
     daemon.stop().await;
 }
 

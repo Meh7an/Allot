@@ -535,6 +535,8 @@ are rejected. `allot classes` prints the classifier rules and class profiles in 
 | `benchmark.max_quiet_wait_secs` | 60 | After this, a benchmark is granted without quiet. |
 | `leases.heartbeat_ttl_secs` | 60 | A lease without a heartbeat for this long expires. At least 10. |
 | `leases.idle_release_secs` | 180 | An active lease ends once no command runs under it and its session has been idle this long, for holders that forget `release_lease`. 0 turns it off. |
+| `leases.unleased_cores` | 2.0 | A session whose 10-second average stays at or above this many cores for `leases.unleased_secs`, with no active lease, is told so once through its hooks; a queued lease does not count. |
+| `leases.unleased_secs` | 60 | How long a session must stay that busy before it is told, counted from the end of its last active lease at the earliest, and how long it must stay below it before it can be told again. 0 turns the warning off. |
 | `retention.lease_days`, `history_days` | 30, 90 | Age at which ended leases and job runs are pruned (hourly). |
 | `retention.keep_runs_per_job`, `max_job_runs` | 20, 5000 | Runs kept per job regardless of age, and in total. |
 | `hook.fail_open` | true | See Fail-open behavior. |

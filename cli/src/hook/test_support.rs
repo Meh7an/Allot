@@ -5,8 +5,10 @@ use std::cell::RefCell;
 use allot_client::ClientError;
 use allot_shared::{
     api::BindRequest,
-    types::{EndCause, Holder, JobProfile, Lease, LeaseId, LeaseKind, LeaseState, SessionKey},
-    ui::Notice,
+    types::{
+        EndCause, Holder, JobProfile, Lease, LeaseId, LeaseKind, LeaseState, NoticeId, SessionKey,
+    },
+    ui::{JobProcess, NoticeKind, NoticeLease, SessionNotice, UnleasedLoad},
 };
 
 use super::HookDaemon;
@@ -17,15 +19,15 @@ pub const FIXTURE_SESSION: &str = "00000000-0000-4000-8000-000000000001";
 #[derive(Debug, Default)]
 pub struct FakeDaemon {
     pub leases: Vec<Lease>,
-    pub notices: Vec<Notice>,
+    pub notices: Vec<SessionNotice>,
     /// Notices another channel marks delivered between the list and the mark.
-    pub taken_elsewhere: Vec<LeaseId>,
+    pub taken_elsewhere: Vec<NoticeId>,
     /// Every call fails as if allotd were not running.
     pub down: bool,
     pub fail_bind: bool,
     pub(in crate::hook) asked: RefCell<Vec<String>>,
     pub(in crate::hook) binds: RefCell<Vec<(LeaseId, BindRequest)>>,
-    pub(in crate::hook) delivered: RefCell<Vec<LeaseId>>,
+    pub(in crate::hook) delivered: RefCell<Vec<NoticeId>>,
 }
 
 impl FakeDaemon {
@@ -39,7 +41,7 @@ impl FakeDaemon {
     }
 
     /// The notices marked delivered, in order.
-    pub fn delivered(&self) -> Vec<LeaseId> {
+    pub fn delivered(&self) -> Vec<NoticeId> {
         self.delivered.borrow().clone()
     }
 
@@ -72,18 +74,18 @@ impl HookDaemon for FakeDaemon {
         Ok(())
     }
 
-    fn notices(&self, _session: &SessionKey) -> allot_client::Result<Vec<Notice>> {
+    fn notices(&self, _session: &SessionKey) -> allot_client::Result<Vec<SessionNotice>> {
         self.up()?;
         let delivered = self.delivered.borrow();
         Ok(self
             .notices
             .iter()
-            .filter(|notice| !delivered.contains(&notice.lease_id))
+            .filter(|notice| !delivered.contains(&notice.id))
             .cloned()
             .collect())
     }
 
-    fn mark_delivered(&self, id: LeaseId, _session: &SessionKey) -> allot_client::Result<bool> {
+    fn mark_delivered(&self, id: NoticeId, _session: &SessionKey) -> allot_client::Result<bool> {
         self.up()?;
         if self.taken_elsewhere.contains(&id) || self.delivered.borrow().contains(&id) {
             return Ok(false);
@@ -107,11 +109,11 @@ impl HookDaemon for &FakeDaemon {
         (*self).bind(id, session, request)
     }
 
-    fn notices(&self, session: &SessionKey) -> allot_client::Result<Vec<Notice>> {
+    fn notices(&self, session: &SessionKey) -> allot_client::Result<Vec<SessionNotice>> {
         (*self).notices(session)
     }
 
-    fn mark_delivered(&self, id: LeaseId, session: &SessionKey) -> allot_client::Result<bool> {
+    fn mark_delivered(&self, id: NoticeId, session: &SessionKey) -> allot_client::Result<bool> {
         (*self).mark_delivered(id, session)
     }
 }
@@ -180,15 +182,45 @@ pub fn gpu() -> JobProfile {
     }
 }
 
-/// A notice for `cargo build` in the fixture session.
-pub fn notice(id: i64, cause: EndCause, tool_use_id: Option<&str>) -> Notice {
-    Notice {
-        lease_id: LeaseId(id),
+/// When the sample notices were raised.
+pub const NOTICE_AT_MS: i64 = 1_793_000_090_000;
+
+/// Notice `id` of the kill or removal of lease `id`, for `cargo build` in the fixture session.
+pub fn notice(id: i64, cause: EndCause, tool_use_id: Option<&str>) -> SessionNotice {
+    SessionNotice {
+        id: NoticeId(id),
         session: SessionKey(FIXTURE_SESSION.into()),
-        cause,
-        command: "cargo build".into(),
-        tool_use_id: tool_use_id.map(str::to_owned),
-        ended_at_ms: 1_793_000_090_000,
+        kind: NoticeKind::of_end(cause).expect("a kill or removal"),
+        at_ms: NOTICE_AT_MS,
         delivered_at_ms: None,
+        lease: Some(NoticeLease {
+            lease_id: LeaseId(id),
+            command: "cargo build".into(),
+            tool_use_id: tool_use_id.map(str::to_owned),
+        }),
+        load: None,
+    }
+}
+
+/// Notice `id` that the fixture session kept 3.46 cores busy with no lease for 75 s, raised at
+/// [`NOTICE_AT_MS`], with `python.exe` its busiest process when `busiest` is set.
+pub fn unleased_notice(id: i64, busiest: bool) -> SessionNotice {
+    SessionNotice {
+        id: NoticeId(id),
+        session: SessionKey(FIXTURE_SESSION.into()),
+        kind: NoticeKind::UnleasedLoad,
+        at_ms: NOTICE_AT_MS,
+        delivered_at_ms: None,
+        lease: None,
+        load: Some(UnleasedLoad {
+            since_ms: NOTICE_AT_MS - 75_000,
+            cores: 3.46,
+            busiest: busiest.then(|| JobProcess {
+                pid: 4_120,
+                name: "python.exe".into(),
+                exe: None,
+                bound: false,
+            }),
+        }),
     }
 }

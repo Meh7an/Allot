@@ -180,5 +180,6 @@
     "reason": null,
     "notes": [],
     "announce": null
-  }
+  },
+  "session_notices": []
 }

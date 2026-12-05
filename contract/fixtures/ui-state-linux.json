@@ -221,5 +221,6 @@
       "The GNOME Shell extension was updated to 0.2.0 and loads at your next login."
     ],
     "announce": null
-  }
+  },
+  "session_notices": []
 }

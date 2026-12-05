@@ -41,7 +41,7 @@
       ]
     },
     "notices": {
-      "description": "Kills and removals, with whether Claude has been told yet.",
+      "description": "Kills and removals, with whether Claude has been told yet, for clients that know only\nthese two kinds; [`UiState::session_notices`] carries every kind.",
       "type": "array",
       "items": {
         "$ref": "#/definitions/Notice"
@@ -68,6 +68,14 @@
           "$ref": "#/definitions/HealthResponse"
         }
       ]
+    },
+    "session_notices": {
+      "description": "Recent notices of every kind, newest first, with whether Claude has been told yet.\nOlder allotd builds send none.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/definitions/SessionNotice"
+      }
     },
     "sessions": {
       "description": "Every registered session, with or without leases.",
@@ -1135,6 +1143,61 @@
         "ended_at_ms"
       ]
     },
+    "NoticeId": {
+      "description": "Identifies a session notice. Assigned by the daemon's database when the notice is stored.",
+      "type": "integer",
+      "format": "int64"
+    },
+    "NoticeKind": {
+      "description": "What a session notice is about.",
+      "oneOf": [
+        {
+          "description": "The user stopped one of the session's jobs.",
+          "type": "string",
+          "const": "killed"
+        },
+        {
+          "description": "The user removed one of the session's queued requests.",
+          "type": "string",
+          "const": "removed"
+        },
+        {
+          "description": "The session kept the machine busy with no active lease.",
+          "type": "string",
+          "const": "unleased_load"
+        }
+      ]
+    },
+    "NoticeLease": {
+      "description": "The lease a kill or removal notice is about.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "description": "The lease's label, usually the command.",
+          "type": "string"
+        },
+        "lease_id": {
+          "description": "The lease.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/LeaseId"
+            }
+          ]
+        },
+        "tool_use_id": {
+          "description": "Claude Code's ID for the newest tool call the lease was bound to, or `None` when no hook\nreported one. A hook compares it with its own call to say \"this command\".",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "lease_id",
+        "command"
+      ]
+    },
     "QueuedJob": {
       "description": "A queued lease and why it waits.",
       "type": "object",
@@ -1371,6 +1434,79 @@
       "description": "Identifies a Claude Code session by its `CLAUDE_CODE_SESSION_ID`.\n\nThe MCP server reads the value from its environment and the hook reads `session_id` from\nits stdin JSON; both see the same string.",
       "type": "string"
     },
+    "SessionNotice": {
+      "description": "Something a Claude session must hear about once, through a hook or a tool result.",
+      "type": "object",
+      "properties": {
+        "at_ms": {
+          "description": "When it happened: when the lease ended for a kill or removal, when allotd raised it\notherwise. Milliseconds since the Unix epoch.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "delivered_at_ms": {
+          "description": "When a hook or tool result told the session, or `None` while it has not been told.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "id": {
+          "description": "Identifies the notice.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/NoticeId"
+            }
+          ]
+        },
+        "kind": {
+          "description": "What happened.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/NoticeKind"
+            }
+          ]
+        },
+        "lease": {
+          "description": "The lease a kill or removal ended; `None` for the other kinds.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/NoticeLease"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "load": {
+          "description": "What an unleased-load notice saw; `None` for the other kinds.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UnleasedLoad"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "session": {
+          "description": "Session to tell.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SessionKey"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "session",
+        "kind",
+        "at_ms"
+      ]
+    },
     "UiSession": {
       "description": "One registered Claude session.",
       "type": "object",
@@ -1402,6 +1538,37 @@
       "required": [
         "session",
         "usage"
+      ]
+    },
+    "UnleasedLoad": {
+      "description": "Heavy work a session ran with no active lease.",
+      "type": "object",
+      "properties": {
+        "busiest": {
+          "description": "The session's busiest process when the notice was raised, or `None` when the sample\nshowed none.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/JobProcess"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cores": {
+          "description": "The session's average load from `since_ms` until the notice was raised, in logical\ncores.",
+          "type": "number",
+          "format": "float"
+        },
+        "since_ms": {
+          "description": "When the session became busy, or when its last active lease ended if that was later.\nMilliseconds since the Unix epoch.",
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "since_ms",
+        "cores"
       ]
     },
     "UpdateState": {

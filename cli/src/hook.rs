@@ -7,7 +7,9 @@
 //! through `allot guard --lease N` is never denied, since the guard checks lease N itself, and
 //! the call is bound to lease N. `post-tool`
 //! (PostToolUse and PostToolUseFailure) tells Claude once when the user stopped one of its jobs
-//! or removed a queued request, and after a heavy command that its lease is still held.
+//! or removed a queued request, or when the session ran heavy work with no lease, and after a
+//! heavy command that its lease is still held. `prompt` (UserPromptSubmit) tells the same
+//! notices with the next turn, for a session that runs no Bash or PowerShell call meanwhile.
 //!
 //! Exit code 2 from a hook blocks the tool call, and clap uses 2 for argument errors, so the
 //! hooks always exit 0 and deny only through their JSON output. Light commands are never
@@ -16,6 +18,7 @@
 
 mod notice;
 mod post_tool;
+mod prompt;
 #[cfg(test)]
 mod test_support;
 
@@ -33,12 +36,13 @@ use allot_shared::{
     api::{BindRequest, LeaseQuery},
     config::Config,
     paths::Paths,
-    types::{JobClass, Lease, LeaseId, LeaseKind, LeaseState, SessionKey},
-    ui::Notice,
+    types::{JobClass, Lease, LeaseId, LeaseKind, LeaseState, NoticeId, SessionKey},
+    ui::SessionNotice,
 };
 use serde::{Deserialize, Serialize};
 
 pub use post_tool::post_tool;
+pub use prompt::prompt;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
@@ -210,10 +214,10 @@ trait HookDaemon {
         session: &SessionKey,
         request: &BindRequest,
     ) -> allot_client::Result<()>;
-    /// See [`BlockingClient::notices`].
-    fn notices(&self, session: &SessionKey) -> allot_client::Result<Vec<Notice>>;
-    /// See [`BlockingClient::mark_delivered`].
-    fn mark_delivered(&self, id: LeaseId, session: &SessionKey) -> allot_client::Result<bool>;
+    /// See [`BlockingClient::session_notices`].
+    fn notices(&self, session: &SessionKey) -> allot_client::Result<Vec<SessionNotice>>;
+    /// See [`BlockingClient::mark_session_notice_delivered`].
+    fn mark_delivered(&self, id: NoticeId, session: &SessionKey) -> allot_client::Result<bool>;
 }
 
 impl HookDaemon for BlockingClient {
@@ -236,12 +240,12 @@ impl HookDaemon for BlockingClient {
         BlockingClient::bind(self, id, session, request)
     }
 
-    fn notices(&self, session: &SessionKey) -> allot_client::Result<Vec<Notice>> {
-        BlockingClient::notices(self, session)
+    fn notices(&self, session: &SessionKey) -> allot_client::Result<Vec<SessionNotice>> {
+        BlockingClient::session_notices(self, session)
     }
 
-    fn mark_delivered(&self, id: LeaseId, session: &SessionKey) -> allot_client::Result<bool> {
-        BlockingClient::mark_delivered(self, id, session)
+    fn mark_delivered(&self, id: NoticeId, session: &SessionKey) -> allot_client::Result<bool> {
+        BlockingClient::mark_session_notice_delivered(self, id, session)
     }
 }
 
@@ -916,7 +920,7 @@ mod tests {
             context.starts_with("The user stopped `cargo build` (lease 42)"),
             "{context}"
         );
-        assert_eq!(daemon.delivered(), [LeaseId(42)]);
+        assert_eq!(daemon.delivered(), [NoticeId(42)]);
 
         let again = evaluate(BASH_CARGO_BUILD, &Config::default(), || Ok(&daemon));
         assert_eq!(again, Outcome::Pass);
