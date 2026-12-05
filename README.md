@@ -117,7 +117,10 @@ PATH is updated by its own tool, and `allot update` names the command.
 ## What a session looks like
 
 Once installed, there is nothing to call by hand. The skill and the CLAUDE.md rule make each session
-lease before a heavy command, and a hook stops the ones that forget.
+lease before a heavy command, and a hook stops the ones that forget. While a session holds a lease,
+every command it runs is tied to the lease, so a script the rules do not recognize keeps its lease
+as long as it runs and can be stopped from the panel. A session that keeps the machine busy with no
+lease is told so once, and the panels show it.
 
 This is a real run of 0.5.0 on a 16-core Windows PC with the default settings. Two sessions, each
 with its own `allot-mcp`, ran `cargo build --release` in their own project, and a build script kept
@@ -206,9 +209,14 @@ same things: every session's jobs, how long they have left, and what the machine
 </p>
 
 **Kill** stops a running job and **Remove** takes a queued one out of the queue, each after asking
-once more. Kill ends only the process tree that the lease's command started, never Claude Code
-itself. The session is told you stopped the job, and asks you whether to retry or skip. It never
-retries on its own.
+once more. Kill ends only the processes that the lease's commands started, also those a script
+moved out of its process tree, never Claude Code itself. The session is told you stopped the job,
+and asks you whether to retry or skip. It never retries on its own.
+
+A **No lease** line names the sessions that keep the machine busy with no active lease, with what
+they run when you point at it, and a warning mark on a running job says its measurement may miss load,
+such as work in a container. A notification for work with no lease is on the Panel page, off by
+default.
 
 **Settings** in the panel's More options menu edits every setting: headroom and learned estimates,
 sizes for each class and preset with how many jobs fit on this machine, the heavy-command

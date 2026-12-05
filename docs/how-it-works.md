@@ -17,7 +17,7 @@ flowchart LR
 
     skill -- "acquire_lease / release_lease" --> mcp
     mcp -- "HTTP + heartbeat" --> allotd
-    hook -- "covering lease? stopped jobs?" --> allotd
+    hook -- "covering lease? bind the call, notices" --> allotd
     panel -- "state, kill, remove, settings<br/>(GNOME over D-Bus)" --> allotd
     allotd --- db
     os -- "samples every second" --> allotd
@@ -29,13 +29,13 @@ flowchart LR
 |------|--------------|
 | `allotd` | The daemon: samples the machine every second, keeps the lease ledger in SQLite, and serves an HTTP API on `127.0.0.1` with a bearer token; on Linux also a D-Bus interface on the session bus (`tech.mehran.Allot`), which the GNOME extension uses. No window; it logs to a file. Once a day it asks github.com whether a newer release exists (the `update.check` setting turns that off) and starts `allot update` when a panel asks; see the runbook's [Updates](runbook.md#updates). |
 | `allot-mcp` | The MCP server each session starts (`allot`): `system_snapshot`, `can_fit`, `acquire_lease`, `release_lease`, `list_leases`. It heartbeats its leases and releases them when the session ends. |
-| `allot hook pre-tool` | A PreToolUse hook for the Bash and PowerShell tools. It denies a heavy command when the session holds no covering lease, and lets it through with a warning when allotd is down. |
+| `allot hook pre-tool` | A PreToolUse hook for the Bash and PowerShell tools. It denies a heavy command when the session holds no covering lease, and lets it through with a warning when allotd is down. While the session holds an active lease it ties every call to it, heavy or not, so the lease lasts as long as the command runs. |
 | `allot hook post-tool` | A PostToolUse and PostToolUseFailure hook that tells the session, once, when you stopped its job or removed its request, or when it kept the machine busy with no lease. |
 | `allot hook prompt` | A UserPromptSubmit hook that tells the session the same notices with its next turn, such as the one a finished background command starts. |
 | `allot-tray` | The Windows tray app: an icon that shows how busy the machine is, and a flyout with every session's jobs, Kill and Remove, resource meters, and notifications. Only a client of allotd. |
 | Menu bar app, GNOME extension, KDE widget | The same for macOS and Linux desktops, also only clients of allotd. |
 | `resource-guard` skill | Tells Claude when and how to lease. A CLAUDE.md rule points sessions to it. |
-| `allot` | The CLI: status, leases, history, kill, remove, daemon control, install. |
+| `allot` | The CLI: status, leases, history, kill, remove, daemon control, install, and `allot guard`, which runs a script's launch only under an active lease of its session. |
 
 ## What the daemon does with a request
 
@@ -55,6 +55,17 @@ flowchart LR
   the run is recorded on release.
 - **Liveness.** Leases are kept alive by heartbeats and tied to the session's process. A
   session that ends or crashes loses its leases within a second or two, so they never leak.
+- **Bound commands.** Each command run under a lease is bound to it: the process the call
+  started, or an `allot guard`'s own process. The lease stays active while any of them runs,
+  and ends by itself once none does and the session has been idle for 3 minutes, for sessions
+  that forget to release.
+- **Counting a session.** A session's load is its processes, including what a command moved
+  out of the process tree: on Windows each Claude Code process runs in a job object its
+  children cannot leave; on Linux and macOS a call's Unix session ID, plus the lease's scope on
+  Linux. Work in containers, WSL, services or scheduled tasks is counted as background, and the
+  session's measurement is marked incomplete while such a command runs.
+- **Work with no lease.** A session that keeps 2 or more cores busy for a minute with no
+  active lease is told so once through its hooks, and the panels show it on a No lease line.
 - **Fail-open.** If allotd is down, the hook lets commands run with a warning instead of
   blocking every shell call.
 
@@ -75,15 +86,20 @@ open the panel:
   a bar fills toward the estimate. Finished and stopped jobs stay for a moment with how they
   ended.
 - **Kill** (running jobs) and **Remove** (queued ones) ask once more (Kill?) before they act.
-  Kill ends only the process tree the lease's command started: never Claude Code itself,
-  allotd, allot, allot-mcp, or a process older than the command. The lease ends and its session is
+  Kill ends only the process trees the lease's commands started, and what they moved out of
+  them: never Claude Code itself, allotd, allot, allot-mcp, or a process older than the
+  command. The lease ends and its session is
   told that you stopped the job, so Claude says so and asks you whether to retry or skip; it
   never retries on its own.
 - **Benchmarks** show their phase: draining the machine, waiting for quiet, running alone.
 - **Resources** shows CPU, RAM, GPU, VRAM, and drives, with what is used, reserved by leases,
   and free; Settings picks the meters.
+- **No lease** lists the sessions that keep the machine busy with no active lease, with how
+  many cores and which process when you point at it. A warning mark on a running job's strip
+  says its measurement may miss load.
 - **Notifications** for a stopped service, a job running well past its estimate, finished jobs,
-  and jobs stopped from outside the panel; each can be turned off in Settings.
+  jobs stopped from outside the panel, and work with no lease (off by default); each can be
+  turned on or off in Settings.
 - **Pin** keeps the panel up.
 - **Settings** (More options) edits every setting of allotd and of the panel; see the runbook's
   [Settings window](runbook.md#the-settings-window).

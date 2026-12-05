@@ -6,8 +6,10 @@ description: >
   before running any build, test suite, benchmark, training run, render, or other command that
   loads the CPU or GPU for more than a few seconds; whenever a tool call is "Blocked by
   allot"; when an acquire_lease result says "queued"; when a note or tool result says the
-  user stopped a job or removed a request from Allot; and when the user asks for timing or
-  performance numbers or about machine load.
+  user stopped a job or removed a request from Allot, or that Allot saw this session busy with
+  no active lease; when a script or loop launches heavy jobs itself; after stopping a
+  background task that ran heavy work; and when the user asks for timing or performance
+  numbers or about machine load.
 ---
 
 # Resource Guard
@@ -143,6 +145,12 @@ acquire again only to lower the minimum.
    and its lease is still held is your cue: release it right then, unless the next heavy
    command of the batch follows at once.
 
+While you hold an active lease, every Bash and PowerShell call is bound to it, not only the
+ones the rules call heavy: the newest granted lease, or the one that covers a heavy command.
+The lease then stays active while that call's command runs, a `bash script.sh` or a
+background call included, and the user's Kill stops it. So acquire the lease before the call
+that starts the work, never after it.
+
 If a lease is never released, allotd ends it by itself once no command runs under it and the
 session has been idle for a few minutes (3 by default). That is a backstop, not a substitute
 for releasing. A heavy command blocked after that is normal: acquire again as usual, and
@@ -167,6 +175,40 @@ If the tools return a connection error, the hook lets heavy commands through wit
 then continue. If the hook instead blocks because allotd is unavailable (fail-closed config), ask
 the user to run `allot daemon start`. If this session has no `acquire_lease` tool at all, it was
 started before the MCP server was registered: tell the user to restart the session.
+
+## Scripts, loops and long series
+
+**One lease per launch.** Run a series of heavy jobs (benchmark runs, game or app launches,
+builds of several projects) as one tool call per job, each under its own lease: acquire, run,
+release, then the next. Never write a batch loop that runs them all under one lease. Such a
+lease holds its reservation for the whole series, history records the series as one run of
+one command, and a benchmark lease keeps every other session waiting until the last run ends.
+
+When the launches have to come from a script (an unattended series, a launcher that starts
+jobs later), run each launch inside it through `allot guard`, with an active lease of this
+session:
+
+```bash
+for run in 1 2 3; do
+  allot guard --lease 42 -- ./bench --run "$run" || break
+done
+```
+
+- The guard runs the command only while lease 42 is active and held by this session. Its
+  process becomes a root of the lease, so the lease stays active while the command runs, the
+  command's whole tree counts in your session even where it leaves Claude Code's tree, and the
+  user's Kill ends it.
+- It passes on the command's exit code. It exits 125 without running anything when the lease
+  is not active, is another session's, or allotd is down, so check it and stop launching;
+  126 or 127 means the command could not start. The `--` is required.
+- The hook never blocks a command run through `allot guard`, since the guard checks the lease
+  itself; the rest of the line is judged as usual.
+- Size the lease for the heaviest launch and acquire it before the call that starts the
+  script; that call is bound too, so the lease stays while the script runs. A script that
+  detaches itself (`nohup ... &`, `start`) leaves only its guards to hold the lease: while it
+  waits minutes between launches, allotd may end the idle lease, and the next guard exits 125.
+  Then acquire a new lease and start the script again from where it stopped.
+- Release the lease when the script ends.
 
 ## Waiting on a queued lease
 
@@ -198,9 +240,9 @@ the Allot app if they want to.
 
 The user can stop a running job (its whole process tree) or remove a queued request from the
 Allot app, or with `allot kill` and `allot remove`. You hear about it once: as a note
-after a Bash or PowerShell call ("The user stopped `cargo build` (lease 42) from Allot. ..."),
-or in a tool result whose `end_cause` is `killed` or `removed` (`acquire_lease`,
-`release_lease`, or `stopped_by_user` in `list_leases`).
+after a Bash or PowerShell call or with your next turn ("The user stopped `cargo build`
+(lease 42) in Allot. ..."), or in a tool result whose `end_cause` is `killed` or `removed`
+(`acquire_lease`, `release_lease`, or `stopped_by_user` in `list_leases`).
 
 - **Stopped:** the command failed because the user stopped it, usually with exit code 255.
   It is not a bug in the command or the code, so do not debug it. Say in one line that it
@@ -209,6 +251,31 @@ or in a tool result whose `end_cause` is `killed` or `removed` (`acquire_lease`,
   ended, and releasing it is harmless); on skip, carry on without that result.
 - **Removed from the queue:** do not run the command and do not acquire it again. Say in one
   line that it was cancelled, without asking, and continue with work that does not need it.
+
+## When you stop a background task yourself
+
+Stopping a background task (`TaskStop`, `KillShell`) can report success while its processes
+keep running: on Windows a script's tree survives it. Before you release the task's lease or
+start anything else heavy, check that the work really ended: `allot status` (light) shows
+your session's cores, and a session still busy after a few seconds, or a lease still
+active, means it runs on. Then tell the user in one line which command still runs and that
+Kill in Allot (or `allot kill <id>`, which asks them first) ends it. Do not hunt the
+processes down yourself, and do not release the lease while its command still runs.
+
+## Work with no lease
+
+A note such as "Allot saw this session keep about 3.5 cores busy with no active lease for
+1m 15s, starting 3m 15s ago; its busiest process was `python.exe` (pid 4120)." means heavy work of
+this session ran while it held no active lease: a command the rules do not call heavy, a
+script that kept launching after its lease ended, or a background task that outlived
+`TaskStop`. The note comes once per episode, after a Bash or PowerShell call or with your
+next turn, and states facts only.
+
+- If the work still runs and is yours to run, acquire a lease sized to it now (the note's
+  cores are a fair guide), so other sessions' jobs stop counting on that room.
+- If it should not run any more, check as in "When you stop a background task yourself".
+- In either case, say it in one line to the user, and from then on lease that command before
+  you start it.
 
 ## Reading the machine
 
@@ -229,6 +296,14 @@ never handed out.
 So `can_fit` is the authority on whether a job starts; the snapshot explains why (who is
 busy, whether the load is another session's lease or unrelated background like a game).
 Mention it to the user when unrelated background load is what blocks you.
+
+A session's processes include what its commands moved out of their process tree: a script
+that Git Bash cut from the tree, `start`, `Start-Process`, `nohup ... &`. Work that runs in
+another system's processes does not: WSL, Docker or Podman containers, scheduled tasks,
+services, `systemd-run` or `launchctl` jobs. That load counts as `other`, which admission
+already holds back as background, and the panels mark your session's measurement as possibly
+incomplete while such a command runs under a lease. History lowers such a lease to what the
+session measured over its runs, so the load is not counted twice.
 
 The daemon also learns from history. Every released lease records what its session used,
 keyed by the command and its directory, so `label` must be the real command. When earlier
@@ -296,5 +371,9 @@ Keep it to one line per event, in plain words:
 - Benchmark: "Waiting for a quiet machine for the benchmark; other sessions' builds are
   held until it finishes." Once it ends, give the noise report with the results.
 - Granted after a wait: "Lease granted after 2 min; running `cargo test`."
+- Work with no lease: "Allot saw `python bench.py` keep about 3.5 cores busy without a
+  lease; I've leased it now."
+- Stopped task still running: "`bash runs.sh` is still running after I stopped it; Kill on
+  lease 42 in Allot ends it."
 
 Do not report routine grants that came back `active` at once.

@@ -147,6 +147,25 @@ brew uninstall allot
 
 `--purge` on the first command also removes `~/.allot`.
 
+## Commands a lease keeps
+
+While a session holds an active lease, the PreToolUse hook binds every Bash and PowerShell call
+to it, not only the commands the rules call heavy: a heavy command to the lease that covers it,
+any other to the session's newest granted lease. The binding's root is the first new child of the
+session's `claude.exe` after the hook reported the call. A lease keeps one binding per call, so
+calls that run side by side all keep it.
+
+- The lease stays active while any bound command may still run, a `bash script.sh` the rules do
+  not know, a background call, a dev server or a watcher included. `leases.idle_release_secs`
+  ends it only once none runs and the session has been idle that long; a lease no call was bound
+  to needs only the idle session.
+- A light call waits on allotd at most about 150 ms (50 ms to connect, 75 ms per request). When
+  allotd is slower, down or stopped, the call runs unbound, with no warning.
+- A call that only asks the user (`allot kill`, `allot remove`, `allot daemon stop`) binds
+  nothing.
+- On Linux with `linux.scopes` on, the shell of every bound call moves into the lease's scope.
+- `logs\allotd.log` has a "command reported" line for every bound call.
+
 ## Guarding a script's launches
 
 The PreToolUse hook sees only the command line Claude runs, not what a script starts later. A
@@ -173,14 +192,16 @@ does when the hook bound the call.
 
 Kill (in the flyout, or `allot kill <id>`) works on an active lease, whichever session holds it:
 
-1. allotd looks up the process tree the lease is bound to: the first new child of the session's
-   `claude.exe` after the hook reported the command.
-2. It refuses, and the lease stays, when that root is protected (Claude Code and its
-   ancestors, `allotd`, `allot`, `allot-mcp`) or started before the command was reported.
-3. Otherwise the lease ends as killed, and the tree is ended root first. A Claude Code
-   session inside the tree, such as a `claude -p` the command started, is spared with
-   everything below it, whether or not it holds a lease. When nothing is bound or the root has
-   already exited, the lease still ends and nothing is terminated; the response says so.
+1. allotd looks up every process tree the lease is bound to (see Commands a lease keeps): one
+   per reported call that still runs, and the command below each `allot guard`.
+2. A root that is protected (Claude Code and its ancestors, `allotd`, `allot`, `allot-mcp`) or
+   that started before its call was reported spares only its own tree. allotd refuses, and the
+   lease stays, only when no tree can be ended for that reason.
+3. Otherwise the lease ends as killed, and each tree is ended root first; a guard's tree is
+   ended below the guard, which then exits with the command's code. A Claude Code session
+   inside a tree, such as a `claude -p` the command started, is spared with everything below
+   it, whether or not it holds a lease. When nothing is bound or every root has already
+   exited, the lease still ends and nothing is terminated; the response says so.
 
 A session's agent cannot run `allot kill`, `allot remove` or `allot daemon stop` on its own:
 the PreToolUse hook asks you first, since each can end another session's job or stop allotd
@@ -202,13 +223,41 @@ Each session in `GET /snapshot` lists `gaps` while a bound command runs and allo
 measurement may miss load: `no_holder_job` (Windows, the session runs without a strict job),
 `left_job` (Windows, a process of the command runs outside the job, as the Microsoft Store
 `pwsh.exe` does), or `launcher` (`wsl`, `docker`, `podman`, `schtasks`, `systemd-run`,
-`launchctl` and similar run load where no session's processes are). On Linux and macOS a process
-whose parent exited still counts in its session through the Unix session ID of the call's shell,
-and on Linux through the lease's scope.
+`launchctl` and similar run load where no session's processes are). `GET /ui/state` carries the
+same list, and the panels show it as a warning mark on the running job's strip, with the cause
+when you point at it. On Linux and macOS a process whose parent exited still counts in its
+session through the Unix session ID of the call's shell, and on Linux through the lease's scope.
 
 Remove (`allot remove <id>`) ends a queued lease before it starts. Either way the session gets
-a notice through its next hook call or MCP tool result, and Claude tells you and asks whether
-to retry or skip. The notice is delivered once.
+a notice through its next Bash or PowerShell call (PostToolUse), the next turn (UserPromptSubmit:
+your next message, or the turn a finished background command starts) or an MCP tool result,
+whichever comes first, and Claude tells you and asks whether to retry or skip. The notice is
+delivered once. `allot status` lists the kills and removals of the last hour, marked "session
+not told yet" until one of those delivered it.
+
+## Work with no lease
+
+allotd watches each session that holds no active lease. When its 10-second average stays at or
+above `leases.unleased_cores` (2.0) for `leases.unleased_secs` (60), counted from the end of its
+last active lease at the earliest, it raises one notice for the episode: the session's average
+cores over that time and its busiest process. A queued lease does not stop the watch. The
+session must stay below the threshold for the same time before it can be told again.
+`leases.unleased_secs = 0` turns the watch off. Load allotd cannot attribute to a session (a
+container, a service) is never warned about.
+
+- **The session** hears it once, through the same hooks as a kill: "Allot saw this session keep
+  about 3.5 cores busy with no active lease for 1m 15s, ...". The skill has Claude lease the work
+  or check that a stopped task really ended, and say so in one line.
+- **`allot status`** lists the episodes of the last hour under "work with no lease", marked
+  "session not told yet" until the hooks delivered them.
+- **The panels** show a No lease line while the episode lasts, after the Idle line: the count,
+  each session's short ID and usage, and per session its project, cores, how long, the busiest
+  process and whether Claude was told when you point at it. The line goes once the session has
+  stayed quiet for the hold time, or at once when it takes a lease. allotd keeps the open episodes
+  in memory, so after an allotd restart the line comes back only when the watch tells the session
+  again.
+- **The notification** "Work with no lease" (Panel page > Notifications, off by default;
+  `notifications.unleased_load` in `tray.json`) raises one per episode.
 
 Only one allotd runs per user: a second one finds `allotd.lock` taken and exits. When allotd
 stops without `allot daemon stop` or a panel's Stop service, such as a crash or ending it in Task
@@ -217,8 +266,10 @@ and any session does on its next tool call. After `allot daemon stop` no session
 
 ## Fail-open behavior
 
-The hook asks allotd for the session's leases with a 1 s budget. When that fails (allotd down,
-starting, or answering with an error):
+For a heavy command, the hook asks allotd for the session's leases with a 1 s budget (300 ms to
+connect). A light command never waits longer than about 150 ms and never warns: it runs unbound
+(see Commands a lease keeps). When the heavy check fails (allotd down, starting, or answering
+with an error):
 
 - `hook.fail_open = true` (default): the command runs, and the session shows the warning
   "allotd is unavailable, `<command>` runs unchecked: <reason>". Nothing is coordinated until

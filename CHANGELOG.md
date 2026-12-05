@@ -6,6 +6,73 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-05
+
+### Added
+
+- `allot guard --lease ID -- CMD` runs a command only while lease `ID` of the calling Claude
+  session is active, and makes it part of that lease: the lease stays while it runs, its whole
+  tree counts in the session, and Kill ends it. It exits 125 without running the command when
+  the lease is not active, belongs to another session, or allotd is down, so a script that
+  launches jobs itself stops launching once its lease ends. The hook never blocks a command run
+  through it.
+- Work with no lease: a session that keeps its 10-second average at or above
+  `leases.unleased_cores` (2.0) for `leases.unleased_secs` (60 s) with no active lease is told
+  once through its hooks, with the cores and the busiest process. `leases.unleased_secs = 0`
+  turns it off; both keys are on the Leases page of Settings. `allot status` lists the last
+  hour's cases under "work with no lease".
+- A UserPromptSubmit hook, `allot hook prompt`, delivers Allot's notices with the session's next
+  turn, also the turn a finished background command starts, so a session that runs no shell
+  call still hears that its job was stopped. `allot install` adds it.
+- The Windows tray app, the macOS menu bar app, the GNOME extension and the KDE widget show a
+  No lease line with the sessions that are busy with no lease, a warning mark on a running job
+  whose measurement may miss load, and an optional "Work with no lease" notification (Panel
+  page, off by default).
+- `windows.strict_jobs` (on by default, Settings > Service): each Claude Code process runs in a
+  job object its processes cannot leave, so what a command moves out of its process tree still
+  counts in its session and Kill reaches it. Turn it off if a program fails to start with
+  "access denied" inside a session.
+- Measurement gaps: each session in `GET /snapshot` and `GET /ui/state` lists `gaps` while a
+  bound command runs and allotd knows it may miss load (`no_holder_job`, `left_job`,
+  `launcher`, such as `wsl` or `docker`).
+- `POST /leases/{id}/guard`, `GET /session-notices`, `POST /session-notices/{id}/delivered`,
+  `session_notices` and each session's `unleased` and `gaps` in `GET /ui/state`, with their
+  schemas in `contract/`.
+- The `resource-guard` skill covers one lease per launch, `allot guard` for scripts, checking
+  that a stopped background task really ended, and what the no-lease notice means.
+
+### Changed
+
+- While a session holds an active lease, the hook binds every Bash and PowerShell call to it,
+  not only the commands the rules call heavy, and a lease keeps one binding per call. A light
+  call waits on allotd at most about 150 ms and runs unbound when allotd is slower or down. On
+  Linux with `linux.scopes` on, each bound call's shell moves into the lease's scope.
+- `Lease.binding` became `Lease.bindings`, a list, oldest call first; a binding made by
+  `allot guard` has `guard: true`.
+- Kill ends every process tree bound to the lease, and on Windows also what its commands moved
+  out of their trees, such as the script Git Bash cuts from the tree in `bash script.sh`. A
+  protected root spares only its own tree.
+- A session's load includes what its commands moved out of their process tree: on Windows
+  through its strict job, on Linux and macOS through the Unix session ID of each call's shell,
+  and on Linux also through the lease's scope. Restart Claude Code sessions that were running
+  during the update, so allotd tracks them with a strict job.
+- Notices are stored with their own ID and kind (`killed`, `removed`, `unleased_load`). The
+  `notices` list and `/notices` routes stay for older panels and show only kills and removals.
+  Notice kinds and gap causes are open: a panel skips a kind it does not know instead of
+  failing on it.
+- The database gains three migrations that move lease bindings and notices into tables of their
+  own and drop the old `leases` columns, so an older allotd cannot use it. Going back to 0.7.0,
+  even with `--allow-downgrade`, needs the database reset (see the runbook).
+
+### Fixed
+
+- A lease no longer ends after 3 minutes while a command the rules do not call heavy, such as
+  `bash script.sh`, still runs under it, and Kill stops such a command instead of refusing a
+  lease with no binding.
+- Windows: the load of a script that Git Bash cut from the process tree, and of `start` or
+  `Start-Process` launches, counts in its session instead of as background, so its lease, its
+  job history and admission see it.
+
 ## [0.7.0] - 2026-12-04
 
 ### Added
@@ -408,7 +475,8 @@ First public release.
 - A logon task for autostart, and a runbook for health checks, troubleshooting, and
   configuration.
 
-[Unreleased]: https://github.com/meh7an/allot/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/meh7an/allot/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/meh7an/allot/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/meh7an/allot/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/meh7an/allot/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/meh7an/allot/compare/v0.4.0...v0.5.0
