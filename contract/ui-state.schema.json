@@ -487,6 +487,27 @@
         }
       }
     },
+    "GapCause": {
+      "description": "What hides load from a session's measurement while a bound command runs. Generated\nclients read a cause they do not know as `unknown`.",
+      "oneOf": [
+        {
+          "description": "Windows: the holder runs without a strict job, so processes that leave its tree are\nnot counted.",
+          "type": "string",
+          "const": "no_holder_job"
+        },
+        {
+          "description": "Windows: a process of the bound command runs outside the holder's job (a Microsoft\nStore app such as its `pwsh.exe`), so what it leaves behind is not counted.",
+          "type": "string",
+          "const": "left_job"
+        },
+        {
+          "description": "A program that runs load in a VM, a service or a scheduler (`wsl`, `docker`,\n`schtasks`, `systemd-run`, ...) runs in the session.",
+          "type": "string",
+          "const": "launcher"
+        }
+      ],
+      "x-open-enum": true
+    },
     "GpuMeter": {
       "description": "One GPU adapter.",
       "type": "object",
@@ -996,6 +1017,39 @@
         }
       ]
     },
+    "MeasurementGap": {
+      "description": "One reason a session's usage may be missing load.",
+      "type": "object",
+      "properties": {
+        "cause": {
+          "description": "What hides the load.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/GapCause"
+            }
+          ]
+        },
+        "name": {
+          "description": "That process's executable name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pid": {
+          "description": "The process that shows it, when one does.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "cause"
+      ]
+    },
     "Meters": {
       "description": "Machine meters with the share that leases reserve.",
       "type": "object",
@@ -1149,7 +1203,7 @@
       "format": "int64"
     },
     "NoticeKind": {
-      "description": "What a session notice is about.",
+      "description": "What a session notice is about. Generated clients read a kind they do not know as\n`unknown`, so a later allotd can add kinds that older panels skip.",
       "oneOf": [
         {
           "description": "The user stopped one of the session's jobs.",
@@ -1166,7 +1220,8 @@
           "type": "string",
           "const": "unleased_load"
         }
-      ]
+      ],
+      "x-open-enum": true
     },
     "NoticeLease": {
       "description": "The lease a kill or removal notice is about.",
@@ -1518,6 +1573,14 @@
             "null"
           ]
         },
+        "gaps": {
+          "description": "Why the session's usage may be missing load; empty when the measurement is complete.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/MeasurementGap"
+          }
+        },
         "session": {
           "description": "Session ID.",
           "allOf": [
@@ -1525,6 +1588,18 @@
               "$ref": "#/definitions/SessionKey"
             }
           ]
+        },
+        "unleased": {
+          "description": "The unleased-load notice of the session's ongoing episode: raised, and the session has\nneither taken an active lease nor stayed below the threshold for the hold time since.\n`None` otherwise, and from allotd builds before panels showed it.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SessionNotice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "usage": {
           "description": "Live usage of the session's whole process subtree.",

@@ -71,6 +71,9 @@ public enum PanelToggles {
                 "Killed outside the panel", key: \.notifications.killedOutsidePanel,
                 help: "When a job is stopped by something other than this panel."),
             PanelToggle(
+                "Work with no lease", key: \.notifications.unleasedLoad,
+                help: "When a session keeps the machine busy without a lease."),
+            PanelToggle(
                 "Update available", key: \.notifications.updateAvailable,
                 help: "When a newer version of Allot is released."),
         ]

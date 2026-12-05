@@ -48,6 +48,7 @@ const SILENT = {
   job_finished: false,
   killed_outside_flyout: false,
   update_available: false,
+  unleased_load: false,
 };
 
 /**
@@ -66,6 +67,8 @@ export class NotificationRules {
   #runs = new Set();
   /** @type {Set<number>} */
   #notices = new Set();
+  /** @type {Set<number>} */
+  #unleased = new Set();
   /** @type {Set<number>} */
   #localKills = new Set();
   /** @type {RecentRun[]} */
@@ -199,6 +202,9 @@ export class NotificationRules {
     for (const notice of live.notices) {
       this.#notices.add(notice.lease_id);
     }
+    for (const notice of live.session_notices) {
+      this.#unleased.add(notice.id);
+    }
   }
 
   /**
@@ -264,6 +270,21 @@ export class NotificationRules {
       }
     }
     keepOnly(this.#notices, live.notices.map((notice) => notice.lease_id));
+
+    for (const notice of [...live.session_notices].reverse()) {
+      const isNew = !this.#unleased.has(notice.id);
+      this.#unleased.add(notice.id);
+      if (
+        isNew &&
+        notice.kind === "unleased_load" &&
+        notice.load !== null &&
+        allowed.unleased_load
+      ) {
+        const session = sessions.get(notice.session) ?? null;
+        show.push(text.unleasedLoad(notice, notice.load, session));
+      }
+    }
+    keepOnly(this.#unleased, live.session_notices.map((notice) => notice.id));
   }
 
   /**

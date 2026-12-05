@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     api::{HealthResponse, RunStats, Verdict},
     types::{
-        Accuracy, DriveUsage, EndCause, JobProfile, JobRun, Lease, LeaseId, NoiseReport, NoticeId,
-        ResourceUsage, SessionKey, is_default,
+        Accuracy, DriveUsage, EndCause, JobProfile, JobRun, Lease, LeaseId, MeasurementGap,
+        NoiseReport, NoticeId, ResourceUsage, SessionKey, is_default,
     },
     update::UpdateStatus,
 };
@@ -64,6 +64,14 @@ pub struct UiSession {
     pub cwd: Option<String>,
     /// Live usage of the session's whole process subtree.
     pub usage: ResourceUsage,
+    /// The unleased-load notice of the session's ongoing episode: raised, and the session has
+    /// neither taken an active lease nor stayed below the threshold for the hold time since.
+    /// `None` otherwise, and from allotd builds before panels showed it.
+    #[serde(default)]
+    pub unleased: Option<SessionNotice>,
+    /// Why the session's usage may be missing load; empty when the measurement is complete.
+    #[serde(default)]
+    pub gaps: Vec<MeasurementGap>,
 }
 
 /// An active lease and the process its command runs as.
@@ -312,8 +320,10 @@ impl SessionNotice {
     }
 }
 
-/// What a session notice is about.
+/// What a session notice is about. Generated clients read a kind they do not know as
+/// `unknown`, so a later allotd can add kinds that older panels skip.
 #[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
+#[cfg_attr(any(feature = "schema", test), schemars(extend("x-open-enum" = true)))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]

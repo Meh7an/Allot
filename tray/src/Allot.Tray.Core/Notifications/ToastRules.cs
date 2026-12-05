@@ -37,12 +37,14 @@ public sealed class ToastRules(TimeProvider time)
         BenchmarkFinished = false,
         JobFinished = false,
         KilledOutsideFlyout = false,
+        UnleasedLoad = false,
         UpdateAvailable = false,
     };
 
     private readonly HashSet<long> _long = [];
     private readonly HashSet<RunKey> _runs = [];
     private readonly HashSet<long> _notices = [];
+    private readonly HashSet<long> _unleased = [];
     private readonly HashSet<long> _localKills = [];
     private readonly List<RecentRun> _merged = [];
     private DateTimeOffset _mergeStart;
@@ -194,6 +196,7 @@ public sealed class ToastRules(TimeProvider time)
 
         _runs.UnionWith(live.Recent.Select(RunKey.Of));
         _notices.UnionWith(live.Notices.Select(notice => notice.LeaseId));
+        _unleased.UnionWith(live.SessionNotices.Select(notice => notice.Id));
     }
 
     private void ObserveJobs(UiState live, NotificationToggles allowed, List<ToastMessage> show)
@@ -256,6 +259,20 @@ public sealed class ToastRules(TimeProvider time)
         }
 
         _notices.IntersectWith(live.Notices.Select(notice => notice.LeaseId));
+
+        // A kind this build does not know is skipped, but still counts as seen.
+        foreach (var notice in live.SessionNotices.Reverse())
+        {
+            if (_unleased.Add(notice.Id)
+                && notice is { Kind: NoticeKind.UnleasedLoad, Load: not null }
+                && allowed.UnleasedLoad)
+            {
+                var session = sessions.GetValueOrDefault(notice.Session);
+                show.Add(ToastText.UnleasedLoad(notice, session));
+            }
+        }
+
+        _unleased.IntersectWith(live.SessionNotices.Select(notice => notice.Id));
     }
 
     // The first finish opens a window; later ones within it replace its toast with the count.

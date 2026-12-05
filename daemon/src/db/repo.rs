@@ -408,6 +408,25 @@ pub fn undelivered_session_notices(
     load_notices(conn, rows)
 }
 
+/// The newest unleased-load notice of `session`, delivered or not, or `None` when it has none.
+///
+/// # Errors
+///
+/// Returns an error when the query fails or the row holds values the shared types reject.
+pub fn latest_unleased_notice(
+    conn: &mut SqliteConnection,
+    session: &SessionKey,
+) -> anyhow::Result<Option<SessionNotice>> {
+    let rows = notices::table
+        .filter(notices::session_id.eq(session.0.as_str()))
+        .filter(notices::kind.eq(NoticeKind::UnleasedLoad.as_str()))
+        .order((notices::at_ms.desc(), notices::id.desc()))
+        .limit(1)
+        .select(NoticeRow::as_select())
+        .load(conn)?;
+    Ok(load_notices(conn, rows)?.pop())
+}
+
 /// Up to `limit` kills and removals of any session, delivered or not, newest end first, for
 /// clients that know only these two kinds.
 ///
@@ -1544,6 +1563,22 @@ mod tests {
         assert_eq!(at, [6_500, 6_000, 5_000]);
         assert_eq!(recent_session_notices(&mut conn, 1).unwrap().len(), 1);
         assert_eq!(notice_ids(recent_notices(&mut conn, 10).unwrap()), [killed]);
+    }
+
+    #[test]
+    fn test_latest_unleased_notice_is_the_sessions_newest_of_that_kind() {
+        let mut conn = memory_conn();
+        let session = SessionKey("s1".into());
+        assert_eq!(latest_unleased_notice(&mut conn, &session).unwrap(), None);
+        add_unleased_notice(&mut conn, &session, 6_000, &load(3.5)).unwrap();
+        let newest = add_unleased_notice(&mut conn, &session, 9_000, &load(2.5)).unwrap();
+        add_unleased_notice(&mut conn, &SessionKey("s2".into()), 9_500, &load(2.0)).unwrap();
+        let killed = active_lease(&mut conn, "s1");
+        end_lease(&mut conn, killed, EndCause::Killed, 10_000, "killed").unwrap();
+        assert_eq!(
+            latest_unleased_notice(&mut conn, &session).unwrap(),
+            Some(newest)
+        );
     }
 
     #[test]

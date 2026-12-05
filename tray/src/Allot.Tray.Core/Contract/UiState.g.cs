@@ -909,6 +909,79 @@ public sealed record Fits
 }
 
 /// <summary>
+/// What hides load from a session's measurement while a bound command runs. Generated
+/// clients read a cause they do not know as <c>unknown</c>.
+/// </summary>
+[JsonConverter(typeof(GapCauseConverter))]
+public enum GapCause
+{
+    /// <summary>
+    /// A value this build does not know, from a newer allotd.
+    /// </summary>
+    Unknown,
+
+    /// <summary>
+    /// Windows: the holder runs without a strict job, so processes that leave its tree are
+    /// not counted.
+    /// </summary>
+    NoHolderJob,
+
+    /// <summary>
+    /// Windows: a process of the bound command runs outside the holder's job (a Microsoft
+    /// Store app such as its <c>pwsh.exe</c>), so what it leaves behind is not counted.
+    /// </summary>
+    LeftJob,
+
+    /// <summary>
+    /// A program that runs load in a VM, a service or a scheduler (<c>wsl</c>, <c>docker</c>,
+    /// <c>schtasks</c>, <c>systemd-run</c>, ...) runs in the session.
+    /// </summary>
+    Launcher,
+}
+
+/// <summary>
+/// Reads <c>GapCause</c> by its serde name, and a name this build does not know as
+/// <c>Unknown</c>; never a number.
+/// </summary>
+public sealed class GapCauseConverter : JsonConverter<GapCause>
+{
+    /// <inheritdoc/>
+    public override GapCause Read(
+        ref System.Text.Json.Utf8JsonReader reader,
+        System.Type typeToConvert,
+        System.Text.Json.JsonSerializerOptions options)
+    {
+        if (reader.TokenType != System.Text.Json.JsonTokenType.String)
+        {
+            throw new System.Text.Json.JsonException("GapCause must be a string");
+        }
+
+        return reader.GetString() switch
+        {
+            "no_holder_job" => GapCause.NoHolderJob,
+            "left_job" => GapCause.LeftJob,
+            "launcher" => GapCause.Launcher,
+            _ => GapCause.Unknown,
+        };
+    }
+
+    /// <inheritdoc/>
+    public override void Write(
+        System.Text.Json.Utf8JsonWriter writer,
+        GapCause value,
+        System.Text.Json.JsonSerializerOptions options)
+    {
+        writer.WriteStringValue(value switch
+        {
+            GapCause.NoHolderJob => "no_holder_job",
+            GapCause.LeftJob => "left_job",
+            GapCause.Launcher => "launcher",
+            _ => "unknown",
+        });
+    }
+}
+
+/// <summary>
 /// One GPU adapter.
 /// </summary>
 public sealed record GpuMeter
@@ -1409,6 +1482,27 @@ public enum LeaseState
 }
 
 /// <summary>
+/// One reason a session's usage may be missing load.
+/// </summary>
+public sealed record MeasurementGap
+{
+    /// <summary>
+    /// What hides the load.
+    /// </summary>
+    public required GapCause Cause { get; init; }
+
+    /// <summary>
+    /// That process's executable name.
+    /// </summary>
+    public string? Name { get; init; }
+
+    /// <summary>
+    /// The process that shows it, when one does.
+    /// </summary>
+    public uint? Pid { get; init; }
+}
+
+/// <summary>
 /// Machine meters with the share that leases reserve.
 /// </summary>
 public sealed record Meters
@@ -1518,28 +1612,73 @@ public sealed record Notice
 }
 
 /// <summary>
-/// What a session notice is about.
+/// What a session notice is about. Generated clients read a kind they do not know as
+/// <c>unknown</c>, so a later allotd can add kinds that older panels skip.
 /// </summary>
-[JsonConverter(typeof(StrictEnumConverter<NoticeKind>))]
+[JsonConverter(typeof(NoticeKindConverter))]
 public enum NoticeKind
 {
     /// <summary>
+    /// A value this build does not know, from a newer allotd.
+    /// </summary>
+    Unknown,
+
+    /// <summary>
     /// The user stopped one of the session's jobs.
     /// </summary>
-    [JsonStringEnumMemberName("killed")]
     Killed,
 
     /// <summary>
     /// The user removed one of the session's queued requests.
     /// </summary>
-    [JsonStringEnumMemberName("removed")]
     Removed,
 
     /// <summary>
     /// The session kept the machine busy with no active lease.
     /// </summary>
-    [JsonStringEnumMemberName("unleased_load")]
     UnleasedLoad,
+}
+
+/// <summary>
+/// Reads <c>NoticeKind</c> by its serde name, and a name this build does not know as
+/// <c>Unknown</c>; never a number.
+/// </summary>
+public sealed class NoticeKindConverter : JsonConverter<NoticeKind>
+{
+    /// <inheritdoc/>
+    public override NoticeKind Read(
+        ref System.Text.Json.Utf8JsonReader reader,
+        System.Type typeToConvert,
+        System.Text.Json.JsonSerializerOptions options)
+    {
+        if (reader.TokenType != System.Text.Json.JsonTokenType.String)
+        {
+            throw new System.Text.Json.JsonException("NoticeKind must be a string");
+        }
+
+        return reader.GetString() switch
+        {
+            "killed" => NoticeKind.Killed,
+            "removed" => NoticeKind.Removed,
+            "unleased_load" => NoticeKind.UnleasedLoad,
+            _ => NoticeKind.Unknown,
+        };
+    }
+
+    /// <inheritdoc/>
+    public override void Write(
+        System.Text.Json.Utf8JsonWriter writer,
+        NoticeKind value,
+        System.Text.Json.JsonSerializerOptions options)
+    {
+        writer.WriteStringValue(value switch
+        {
+            NoticeKind.Killed => "killed",
+            NoticeKind.Removed => "removed",
+            NoticeKind.UnleasedLoad => "unleased_load",
+            _ => "unknown",
+        });
+    }
 }
 
 /// <summary>
@@ -2363,9 +2502,21 @@ public sealed record UiSession
     public string? Cwd { get; init; }
 
     /// <summary>
+    /// Why the session's usage may be missing load; empty when the measurement is complete.
+    /// </summary>
+    public IReadOnlyList<MeasurementGap> Gaps { get; set; } = [];
+
+    /// <summary>
     /// Session ID.
     /// </summary>
     public required string Session { get; init; }
+
+    /// <summary>
+    /// The unleased-load notice of the session's ongoing episode: raised, and the session has
+    /// neither taken an active lease nor stayed below the threshold for the hold time since.
+    /// <c>null</c> otherwise, and from allotd builds before panels showed it.
+    /// </summary>
+    public SessionNotice? Unleased { get; init; }
 
     /// <summary>
     /// Live usage of the session's whole process subtree.

@@ -43,6 +43,63 @@ public static class Format
             $"{usage.Cores:0.0} cores · {Gigabytes(usage.RamMb)} GB");
 
     /// <summary>
+    /// What a No lease line says of one session:
+    /// <c>b81d44f0 · ml-trainer · about 3.5 cores for 4 min · python.exe · Claude was told</c>.
+    /// The project and the busiest process are left out when unknown.
+    /// </summary>
+    /// <param name="session">A session with an open unleased-load notice.</param>
+    /// <param name="nowMs">The moment the time since the load began is counted to.</param>
+    public static string Unleased(UiSession session, long nowMs)
+    {
+        var parts = new List<string>(5) { ShortId(session.Session) };
+        var project = Project(session.Cwd);
+        if (project.Length > 0)
+        {
+            parts.Add(project);
+        }
+
+        var notice = session.Unleased;
+        if (notice?.Load is { } load)
+        {
+            var seconds = (ulong)Math.Max(0, (nowMs - load.SinceMs) / 1000);
+            parts.Add($"about {Cores(load.Cores)} for {Minutes(seconds)}");
+            if (load.Busiest is { Name.Length: > 0 } busiest)
+            {
+                parts.Add(busiest.Name);
+            }
+        }
+
+        parts.Add(notice?.DeliveredAtMs is null ? "Claude not told yet" : "Claude was told");
+        return string.Join(" · ", parts);
+    }
+
+    /// <summary>
+    /// The strip's measurement warning: <c>Measurement may be incomplete: </c> and each cause's
+    /// text, separated by <c>; </c>. Empty without gaps.
+    /// </summary>
+    public static string Gaps(IReadOnlyList<MeasurementGap> gaps)
+    {
+        var causes = gaps.Select(Cause).Distinct(StringComparer.Ordinal).ToList();
+        return causes.Count == 0
+            ? ""
+            : $"Measurement may be incomplete: {string.Join("; ", causes)}";
+    }
+
+    private static string Cause(MeasurementGap gap) => gap.Cause switch
+    {
+        GapCause.NoHolderJob =>
+            "the session is not in a job, so work that leaves its tree is missed",
+        GapCause.LeftJob =>
+            $"{NameOr(gap.Name, "a process")} left the session's job, so what it starts is missed",
+        GapCause.Launcher =>
+            $"{NameOr(gap.Name, "a launcher")} may run work outside the session",
+        _ => "allotd reports a cause this panel does not know",
+    };
+
+    private static string NameOr(string? name, string fallback) =>
+        string.IsNullOrEmpty(name) ? fallback : name;
+
+    /// <summary>
     /// Megabytes as gigabytes with one decimal, divided by 1024 as Task Manager does.
     /// </summary>
     public static string Gigabytes(ulong megabytes) =>

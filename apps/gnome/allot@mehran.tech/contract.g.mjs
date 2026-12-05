@@ -537,6 +537,21 @@
  */
 
 /**
+ * What hides load from a session's measurement while a bound command runs. Generated
+ * clients read a cause they do not know as `unknown`.
+ *
+ * - `no_holder_job`: Windows: the holder runs without a strict job, so processes that leave its tree are
+ *   not counted.
+ * - `left_job`: Windows: a process of the bound command runs outside the holder's job (a Microsoft
+ *   Store app such as its `pwsh.exe`), so what it leaves behind is not counted.
+ * - `launcher`: A program that runs load in a VM, a service or a scheduler (`wsl`, `docker`,
+ *   `schtasks`, `systemd-run`, ...) runs in the session.
+ * - `unknown`: A value this build does not know, from a newer allotd.
+ *
+ * @typedef {"no_holder_job" | "left_job" | "launcher" | "unknown"} GapCause
+ */
+
+/**
  * One GPU adapter.
  *
  * @typedef {object} GpuMeter
@@ -794,6 +809,18 @@
  */
 
 /**
+ * One reason a session's usage may be missing load.
+ *
+ * @typedef {object} MeasurementGap
+ * @property {GapCause} cause
+ *   What hides the load.
+ * @property {string | null} name
+ *   That process's executable name.
+ * @property {number | null} pid
+ *   The process that shows it, when one does.
+ */
+
+/**
  * Machine meters with the share that leases reserve.
  *
  * @typedef {object} Meters
@@ -852,13 +879,15 @@
  */
 
 /**
- * What a session notice is about.
+ * What a session notice is about. Generated clients read a kind they do not know as
+ * `unknown`, so a later allotd can add kinds that older panels skip.
  *
  * - `killed`: The user stopped one of the session's jobs.
  * - `removed`: The user removed one of the session's queued requests.
  * - `unleased_load`: The session kept the machine busy with no active lease.
+ * - `unknown`: A value this build does not know, from a newer allotd.
  *
- * @typedef {"killed" | "removed" | "unleased_load"} NoticeKind
+ * @typedef {"killed" | "removed" | "unleased_load" | "unknown"} NoticeKind
  */
 
 /**
@@ -1327,8 +1356,14 @@
  * @property {string | null} cwd
  *   Working directory of the session's most recent lease, which names its project; `null`
  *   when no lease gave one.
+ * @property {MeasurementGap[]} gaps
+ *   Why the session's usage may be missing load; empty when the measurement is complete.
  * @property {string} session
  *   Session ID.
+ * @property {SessionNotice | null} unleased
+ *   The unleased-load notice of the session's ongoing episode: raised, and the session has
+ *   neither taken an active lease nor stayed below the threshold for the hold time since.
+ *   `null` otherwise, and from allotd builds before panels showed it.
  * @property {ResourceUsage} usage
  *   Live usage of the session's whole process subtree.
  */
@@ -1445,7 +1480,7 @@
 /**
  * @typedef {(
  *   | RecordSpec
- *   | { values: readonly string[] }
+ *   | { values: readonly string[], open?: boolean }
  *   | { tag: string, variants: Readonly<Record<string, RecordSpec>> }
  * )} DefinitionSpec
  */
@@ -1718,6 +1753,7 @@ const TYPES = {
       shrunk: { type: "uint32" },
     },
   },
+  GapCause: { values: ["no_holder_job", "left_job", "launcher"], open: true },
   GpuMeter: {
     fields: {
       busiest_pct: { type: "float" },
@@ -1827,6 +1863,13 @@ const TYPES = {
   },
   LeaseKind: { values: ["normal", "benchmark_exclusive"] },
   LeaseState: { values: ["queued", "active", "released", "expired"] },
+  MeasurementGap: {
+    fields: {
+      cause: { type: "GapCause" },
+      name: { type: "string", nullable: true, absent: null },
+      pid: { type: "uint32", nullable: true, absent: null },
+    },
+  },
   Meters: {
     fields: {
       cpu: { type: "CpuMeter" },
@@ -1856,7 +1899,7 @@ const TYPES = {
       tool_use_id: { type: "string", nullable: true, absent: null },
     },
   },
-  NoticeKind: { values: ["killed", "removed", "unleased_load"] },
+  NoticeKind: { values: ["killed", "removed", "unleased_load"], open: true },
   NoticeLease: {
     fields: {
       command: { type: "string" },
@@ -2083,7 +2126,9 @@ const TYPES = {
   UiSession: {
     fields: {
       cwd: { type: "string", nullable: true, absent: null },
+      gaps: { array: { type: "MeasurementGap" }, absent: [] },
       session: { type: "string" },
+      unleased: { type: "SessionNotice", nullable: true, absent: null },
       usage: { type: "ResourceUsage" },
     },
   },
@@ -2237,10 +2282,14 @@ function decodeType(value, type, path) {
  */
 function decodeDefinition(value, definition, path) {
   if ("values" in definition) {
-    if (typeof value !== "string" || definition.values.indexOf(value) < 0) {
-      throw new ContractError(path, `unknown value ${JSON.stringify(value)}`);
+    if (typeof value === "string" && definition.values.indexOf(value) >= 0) {
+      return value;
     }
-    return value;
+    // An open enum reads a value from a newer allotd as "unknown" instead of failing the body.
+    if (typeof value === "string" && definition.open === true) {
+      return "unknown";
+    }
+    throw new ContractError(path, `unknown value ${JSON.stringify(value)}`);
   }
   const object = decodeObject(value, path);
   if ("tag" in definition) {

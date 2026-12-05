@@ -50,9 +50,23 @@
 }
 
 .allot-idle-line,
-.allot-nothing {
+.allot-nothing,
+.allot-unleased-line {
   padding: 4px 6px 2px;
   font-size: 0.85em;
+}
+
+.allot-unleased-line {
+  spacing: 6px;
+}
+
+.allot-unleased-icon {
+  icon-size: 14px;
+}
+
+.allot-strip-gap {
+  icon-size: 12px;
+  margin-left: 6px;
 }
 
 /* Cards */

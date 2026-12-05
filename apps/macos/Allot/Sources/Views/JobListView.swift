@@ -17,9 +17,10 @@ struct CardActions {
 }
 
 /// The service-down banner, the update banner, the groups with one card per job, then the idle
-/// line, the first-run card, and Recently finished while nothing runs or waits. Rows enter and
-/// leave by their height and opacity over 240 ms; Recently finished and the empty line wait for
-/// the rows leaving before them. Cards carry the row keys a notification's Show scrolls to.
+/// line, the No lease line, the first-run card, and Recently finished while nothing runs or
+/// waits. Rows enter and leave by their height and opacity over 240 ms; Recently finished and
+/// the empty line wait for the rows leaving before them. Cards carry the row keys a
+/// notification's Show scrolls to.
 struct JobListView: View {
     let snapshot: PanelSnapshot
     let banner: ServiceBanner?
@@ -54,6 +55,11 @@ struct JobListView: View {
             }
             if let idle = snapshot.idle {
                 IdleLineView(idle: idle)
+                    .opacity(dimming)
+                    .listRow(rowTransition)
+            }
+            if let unleased = snapshot.unleased {
+                UnleasedLineView(line: unleased)
                     .opacity(dimming)
                     .listRow(rowTransition)
             }
@@ -101,6 +107,9 @@ struct JobListView: View {
         }
         if snapshot.idle != nil {
             keys.append("idle")
+        }
+        if snapshot.unleased != nil {
+            keys.append("unleased")
         }
         if snapshot.welcome != nil {
             keys.append("welcome")
@@ -193,6 +202,13 @@ private struct SessionStripView: View {
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+            if !strip.gaps.isEmpty {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Tokens.waiting)
+                    .help(strip.gaps)
+                    .accessibilityLabel(strip.gaps)
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
@@ -226,6 +242,39 @@ private struct IdleLineView: View {
         .foregroundStyle(.secondary)
         .padding(EdgeInsets(top: 4, leading: 6, bottom: 2, trailing: 6))
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// The `No lease` line: a warning glyph and the label in the waiting colour, the IDs, and the
+/// usage of a single session. Each session's details are its tooltip and spoken text.
+private struct UnleasedLineView: View {
+    let line: UnleasedLine
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 14))
+                Text(line.label)
+                    .font(Tokens.Font.body)
+                    .monospacedDigit()
+            }
+            .foregroundStyle(Tokens.waiting)
+            Text(line.ids)
+                .font(Tokens.Font.idInLine)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if !line.usage.isEmpty {
+                Text(line.usage)
+                    .font(Tokens.Font.body)
+                    .monospacedDigit()
+            }
+        }
+        .foregroundStyle(.secondary)
+        .padding(EdgeInsets(top: 4, leading: 6, bottom: 2, trailing: 6))
+        .help(line.details.joined(separator: "\n"))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(line.label): \(line.details.joined(separator: "; "))")
     }
 }
 

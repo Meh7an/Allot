@@ -201,6 +201,14 @@
   <FontFamily x:Key="AllotIconFilledFontFamily">ms-appx:///Assets/Fonts/FluentSystemIcons-Filled.ttf#FluentSystemIcons-Filled</FontFamily>
 
   <!--
+    The warning triangle is not in the subset fonts below, which a font tool must recut to add a
+    glyph; Windows' own icon font has it (Warning, U+E7BA) until the subsets are cut again. It is
+    not an AllotGlyph key, so the subset test does not look for it there.
+  -->
+  <FontFamily x:Key="AllotSystemIconFontFamily">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+  <x:String x:Key="AllotWarningGlyph">&#xE7BA;</x:String>
+
+  <!--
     Glyphs, by Fluent System Icons name. *Regular ones are in AllotIconRegularFontFamily, *Filled in
     AllotIconFilledFontFamily. Codepoints from the fonts' JSON maps at commit 463d58b.
   -->

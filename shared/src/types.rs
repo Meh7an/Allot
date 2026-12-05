@@ -229,6 +229,7 @@ pub struct SessionUsage {
 }
 
 /// One reason a session's usage may be missing load.
+#[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MeasurementGap {
     /// What hides the load.
@@ -241,7 +242,10 @@ pub struct MeasurementGap {
     pub name: Option<String>,
 }
 
-/// What hides load from a session's measurement while a bound command runs.
+/// What hides load from a session's measurement while a bound command runs. Generated
+/// clients read a cause they do not know as `unknown`.
+#[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
+#[cfg_attr(any(feature = "schema", test), schemars(extend("x-open-enum" = true)))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]

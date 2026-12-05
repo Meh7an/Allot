@@ -43,6 +43,7 @@ export function notificationToggles() {
         toggle("Job finished", "notifications", "job_finished", "When any job ends."),
         toggle("Killed outside the popup", "notifications", "killed_outside_flyout", "When a job is stopped by something other than this popup."),
         toggle("Update available", "notifications", "update_available", "When a newer version of Allot is released."),
+        toggle("Work with no lease", "notifications", "unleased_load", "When a session keeps the machine busy without a lease."),
     ];
 }
 /**

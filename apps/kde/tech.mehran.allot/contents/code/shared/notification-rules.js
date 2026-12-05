@@ -42,6 +42,7 @@ const SILENT = {
     job_finished: false,
     killed_outside_flyout: false,
     update_available: false,
+    unleased_load: false,
 };
 /**
  * Decides from each poll which notifications to show, as the Windows tray
@@ -60,6 +61,8 @@ export class NotificationRules {
         this._runs = new Set();
         /** @type {Set<number>} */
         this._notices = new Set();
+        /** @type {Set<number>} */
+        this._unleased = new Set();
         /** @type {Set<number>} */
         this._localKills = new Set();
         /** @type {RecentRun[]} */
@@ -186,6 +189,9 @@ export class NotificationRules {
         for (const notice of live.notices) {
             this._notices.add(notice.lease_id);
         }
+        for (const notice of live.session_notices) {
+            this._unleased.add(notice.id);
+        }
     }
     /**
      * Jobs, then runs and notices, each oldest first: allotd lists runs and notices newest first.
@@ -195,7 +201,7 @@ export class NotificationRules {
      * @param {NotificationMessage[]} show
      */
     _observeJobs(live, allowed, show) {
-        var _a;
+        var _a, _b;
         /** @type {Map<string, UiSession>} */
         const sessions = new Map();
         for (const session of live.sessions) {
@@ -247,6 +253,18 @@ export class NotificationRules {
             }
         }
         keepOnly(this._notices, live.notices.map((notice) => notice.lease_id));
+        for (const notice of [...live.session_notices].reverse()) {
+            const isNew = !this._unleased.has(notice.id);
+            this._unleased.add(notice.id);
+            if (isNew &&
+                notice.kind === "unleased_load" &&
+                notice.load !== null &&
+                allowed.unleased_load) {
+                const session = (_b = sessions.get(notice.session)) !== null && _b !== void 0 ? _b : null;
+                show.push(text.unleasedLoad(notice, notice.load, session));
+            }
+        }
+        keepOnly(this._unleased, live.session_notices.map((notice) => notice.id));
     }
     /**
      * The first finish opens a window; later ones within it replace its notification with the

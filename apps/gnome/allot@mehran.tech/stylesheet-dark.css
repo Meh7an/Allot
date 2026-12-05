@@ -27,6 +27,9 @@
 }
 
 .allot-group-waiting .allot-group-icon,
+.allot-unleased-icon,
+.allot-unleased-label,
+.allot-strip-gap,
 .allot-warning {
   color: #f8e45c;
 }

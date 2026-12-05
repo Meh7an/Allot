@@ -193,6 +193,10 @@ async fn ingest(
     if let Err(error) = store_unleased(state, raised).await {
         tracing::error!("storing unleased-load notices failed: {error:#}");
     }
+    // After the store, so a panel that sees a session as told also finds its notice.
+    if state.set_unleased(watches.unleased.told().cloned().collect()) {
+        state.notify_changes();
+    }
     sessions
 }
 

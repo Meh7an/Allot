@@ -58,7 +58,14 @@ public sealed record HeaderViewModel(HeaderGlyph Glyph, string Summary);
 /// <param name="Project">The project folder name, or empty.</param>
 /// <param name="ProjectPath">The full working directory, for the project's tooltip.</param>
 /// <param name="Usage">Live session usage, or empty when the session is not registered.</param>
-public sealed record SessionStrip(string ShortId, string Project, string ProjectPath, string Usage);
+/// <param name="Gaps">Why the usage may miss load (<see cref="Format.Gaps"/>), or empty when the
+/// measurement is complete.</param>
+public sealed record SessionStrip(
+    string ShortId,
+    string Project,
+    string ProjectPath,
+    string Usage,
+    string Gaps = "");
 
 /// <summary>
 /// One card. Exactly one of <paramref name="Active"/>, <paramref name="Queued"/> and
@@ -92,6 +99,21 @@ public sealed record JobGroup(JobGroupKind Kind, string Heading, IReadOnlyList<J
 /// <param name="Ids">Short session IDs separated by two spaces.</param>
 /// <param name="Usage">Live usage, shown only when exactly one session is idle.</param>
 public sealed record IdleLine(string Label, string Ids, string Usage);
+
+/// <summary>
+/// The plain <c>No lease · N  ids  usage</c> line after the Idle line: sessions whose load runs
+/// with no active lease.
+/// </summary>
+/// <param name="Label">For example <c>No lease · 2</c>.</param>
+/// <param name="Ids">Short session IDs separated by two spaces.</param>
+/// <param name="Usage">Live usage, shown only when exactly one session is listed.</param>
+/// <param name="Details">One line per session, in the order of <paramref name="Ids"/>: the
+/// line's tooltip and accessible name.</param>
+public sealed record UnleasedLine(
+    string Label,
+    string Ids,
+    string Usage,
+    IReadOnlyList<string> Details);
 
 /// <summary>
 /// One row of the Recently finished card.
@@ -142,6 +164,8 @@ public sealed record WelcomeCard(bool LaunchAtLogon, bool NotificationsOff = fal
 /// they show dimmed and without actions.</param>
 /// <param name="Welcome">The first-run card, shown while no session has ever connected and Done
 /// was not pressed; never for last known state.</param>
+/// <param name="Unleased">The No lease line, or <c>null</c> when no session has an open
+/// unleased-load notice.</param>
 public sealed record FlyoutSnapshot(
     HeaderViewModel Header,
     IReadOnlyList<JobGroup> Groups,
@@ -150,7 +174,8 @@ public sealed record FlyoutSnapshot(
     bool ShowNothing,
     BenchmarkPhase? Benchmark,
     bool IsLastKnown,
-    WelcomeCard? Welcome)
+    WelcomeCard? Welcome,
+    UnleasedLine? Unleased = null)
 {
     /// <summary>
     /// The fewest runs whose statistics a Recently finished row shows: the median and max of a
@@ -237,13 +262,23 @@ public sealed record FlyoutSnapshot(
         var phase = PhaseOf(benchmark);
         var header = HeaderOf(status, Alive(running), Alive(waiting), phase);
         var idle = IdleOf(state, sessions);
+        var unleased = UnleasedOf(state, sessions, now);
         var recent = groups.Count == 0 ? RecentOf(state, now) : [];
         var welcome = !lastKnown && state is { FirstSessionAtMs: null }
             && firstRun is { Done: false }
                 ? new WelcomeCard(firstRun.LaunchAtLogon, firstRun.NotificationsOff)
                 : null;
         var nothing = !lastKnown && groups.Count == 0 && recent.Count == 0 && welcome is null;
-        return new FlyoutSnapshot(header, groups, idle, recent, nothing, phase, lastKnown, welcome);
+        return new FlyoutSnapshot(
+            header,
+            groups,
+            idle,
+            recent,
+            nothing,
+            phase,
+            lastKnown,
+            welcome,
+            unleased);
 
         StopView? StopOf(Lease lease) => stops.GetValueOrDefault(lease.Id);
 
@@ -331,7 +366,9 @@ public sealed record FlyoutSnapshot(
         var busy = state.Active.Select(job => job.Lease.Holder.Session)
             .Concat(state.Queue.Select(job => job.Lease.Holder.Session))
             .ToHashSet(StringComparer.Ordinal);
-        var idle = sessions.Values.Where(session => !busy.Contains(session.Session)).ToList();
+        var idle = sessions.Values
+            .Where(session => !busy.Contains(session.Session) && session.Unleased is null)
+            .ToList();
         if (idle.Count == 0)
         {
             return null;
@@ -340,6 +377,29 @@ public sealed record FlyoutSnapshot(
         var ids = string.Join("  ", idle.Select(session => Format.ShortId(session.Session)));
         var usage = idle.Count == 1 ? Format.Usage(idle[0].Usage) : "";
         return new IdleLine($"Idle · {idle.Count}", ids, usage);
+    }
+
+    // A queued lease does not cover a session's unleased load, so only the notice decides.
+    private static UnleasedLine? UnleasedOf(
+        UiState? state,
+        Dictionary<string, UiSession> sessions,
+        long now)
+    {
+        if (state is null)
+        {
+            return null;
+        }
+
+        var listed = sessions.Values.Where(session => session.Unleased is not null).ToList();
+        if (listed.Count == 0)
+        {
+            return null;
+        }
+
+        var ids = string.Join("  ", listed.Select(session => Format.ShortId(session.Session)));
+        var usage = listed.Count == 1 ? Format.Usage(listed[0].Usage) : "";
+        var details = listed.Select(session => Format.Unleased(session, now)).ToList();
+        return new UnleasedLine($"No lease · {listed.Count}", ids, usage, details);
     }
 
     // Benchmarks that finished on their own in the last FinishedHoldMs, from allotd's recent runs,
@@ -420,6 +480,7 @@ public sealed record FlyoutSnapshot(
         var usage = alsoRunning ? "also running"
             : session is null ? ""
             : Format.Usage(session.Usage);
-        return new SessionStrip(Format.ShortId(key), Format.Project(cwd), cwd, usage);
+        var gaps = session is null ? "" : Format.Gaps(session.Gaps);
+        return new SessionStrip(Format.ShortId(key), Format.Project(cwd), cwd, usage, gaps);
     }
 }

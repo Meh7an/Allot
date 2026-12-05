@@ -12,7 +12,8 @@ import { DO_NOT_DISTURB_TEXT, WELCOME_BODY, WELCOME_TITLE } from "./lib/snapshot
 /** @import { JobCard } from "./lib/job-card.js" */
 /** @import { ServiceBanner } from "./lib/service-banner.js" */
 /** @import { UpdateView } from "./lib/update-view.js" */
-/** @import { JobGroup, JobRow, RecentLine, WelcomeCard } from "./lib/snapshot.js" */
+/** @import { HoverLabel } from "./hover-label.js" */
+/** @import { JobGroup, JobRow, RecentLine, UnleasedLine, WelcomeCard } from "./lib/snapshot.js" */
 
 const GROUP_ICONS = {
   benchmark: "alarm-symbolic",
@@ -24,6 +25,7 @@ const BAR_MS = 900;
 const STEP_RUN_MS = 700;
 const ENDED_OPACITY = 128;
 const DASH_PX = 6;
+const WARNING_ICON = "dialog-warning-symbolic";
 
 /**
  * Turns a card's action press into a model call: Kill and Kill? press Kill, Remove presses
@@ -88,6 +90,41 @@ export class GroupHeading {
   }
 }
 
+/**
+ * The `No lease · N  ids  usage` line: a warning glyph and the line, whose hover label lists
+ * each session's load.
+ */
+export class UnleasedLineView {
+  actor;
+  #label;
+
+  /** @param {HoverLabel} hover */
+  constructor(hover) {
+    this.actor = hover.attach(
+      new St.BoxLayout({ style_class: "allot-unleased-line", x_expand: true }),
+    );
+    this.actor.add_child(
+      new St.Icon({
+        style_class: "allot-unleased-icon",
+        icon_name: WARNING_ICON,
+        y_align: Clutter.ActorAlign.CENTER,
+      }),
+    );
+    this.#label = label("allot-unleased-label");
+    this.#label.x_expand = true;
+    this.actor.add_child(this.#label);
+  }
+
+  /** @param {UnleasedLine} line */
+  update(line) {
+    this.#label.text = [line.label, line.ids, line.usage]
+      .filter((part) => part !== "")
+      .join("  ");
+    this.actor.allotHover = line.details.join("\n");
+    this.actor.accessible_name = `${line.label}: ${line.details.join("; ")}`;
+  }
+}
+
 /** One job's card: the session strip, the job row, the stepper and the edge bar. */
 export class JobCardView {
   #actions;
@@ -99,6 +136,7 @@ export class JobCardView {
   #shortId;
   #project;
   #usage;
+  #gapIcon;
   #tile;
   #tileLabel;
   #tileIcon;
@@ -115,8 +153,9 @@ export class JobCardView {
 
   /**
    * @param {CardActions} actions
+   * @param {HoverLabel} hover Shows why the session's measurement may be incomplete.
    */
-  constructor(actions) {
+  constructor(actions, hover) {
     this.#actions = actions;
     this.actor = new St.BoxLayout({
       style_class: "allot-card",
@@ -128,8 +167,16 @@ export class JobCardView {
     this.#project = label("allot-strip-project");
     this.#project.x_expand = true;
     this.#usage = label("allot-strip-usage");
+    this.#gapIcon = hover.attach(
+      new St.Icon({
+        style_class: "allot-strip-gap",
+        icon_name: WARNING_ICON,
+        y_align: Clutter.ActorAlign.CENTER,
+        visible: false,
+      }),
+    );
     this.#strip = new St.BoxLayout({ style_class: "allot-strip" });
-    for (const child of [this.#shortId, this.#project, this.#usage]) {
+    for (const child of [this.#shortId, this.#project, this.#usage, this.#gapIcon]) {
       this.#strip.add_child(child);
     }
 
@@ -227,6 +274,9 @@ export class JobCardView {
     this.#project.text = session.project;
     this.#usage.text = session.usage;
     this.#usage.visible = session.usage !== "";
+    this.#gapIcon.visible = session.gaps !== "";
+    this.#gapIcon.accessible_name = session.gaps;
+    this.#gapIcon.allotHover = session.gaps;
 
     this.#showTile(card);
     this.#command.accessible_name = row.command;

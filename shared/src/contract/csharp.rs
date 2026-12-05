@@ -6,8 +6,8 @@ use std::fmt::Write;
 use serde_json::{Map, Value};
 
 use super::schema::{
-    Absent, Contract, Primitive, PropertyType, Shape, Type, enum_value, pascal_case, properties,
-    shape, tag_property, tag_value,
+    Absent, Contract, Primitive, PropertyType, Shape, Type, UNKNOWN_VALUE, enum_value, is_open,
+    pascal_case, properties, shape, tag_property, tag_value,
 };
 
 const NAMESPACE: &str = "Allot.Tray.Core.Contract";
@@ -98,20 +98,110 @@ fn emit_definition(out: &mut String, definitions: &Map<String, Value>, name: &st
 }
 
 fn emit_enum(out: &mut String, name: &str, schema: &Value, variants: &[Value]) {
+    let open = is_open(schema, variants);
     out.push('\n');
     write_doc(out, "", schema);
-    writeln!(out, "[JsonConverter(typeof(StrictEnumConverter<{name}>))]").unwrap();
+    if open {
+        writeln!(out, "[JsonConverter(typeof({name}Converter))]").unwrap();
+    } else {
+        writeln!(out, "[JsonConverter(typeof(StrictEnumConverter<{name}>))]").unwrap();
+    }
     writeln!(out, "public enum {name}\n{{").unwrap();
+    if open {
+        // First, so that it is also the enum's default value.
+        out.push_str(
+            "    /// <summary>\n    /// A value this build does not know, from a newer allotd.\n    \
+             /// </summary>\n",
+        );
+        writeln!(out, "    {},\n", pascal_case(UNKNOWN_VALUE)).unwrap();
+    }
     for (index, variant) in variants.iter().enumerate() {
         let value = enum_value(variant);
         if index > 0 {
             out.push('\n');
         }
         write_doc(out, "    ", variant);
-        writeln!(out, "    [JsonStringEnumMemberName(\"{value}\")]").unwrap();
+        if !open {
+            writeln!(out, "    [JsonStringEnumMemberName(\"{value}\")]").unwrap();
+        }
         writeln!(out, "    {},", pascal_case(value)).unwrap();
     }
     out.push_str("}\n");
+    if open {
+        emit_open_enum_converter(out, name, variants);
+    }
+}
+
+/// A converter that reads an open enum by its serde name, a name it does not know as
+/// `Unknown`, and never a number. A switch rather than reflection keeps it trim-safe.
+fn emit_open_enum_converter(out: &mut String, name: &str, variants: &[Value]) {
+    let unknown = pascal_case(UNKNOWN_VALUE);
+    writeln!(
+        out,
+        "
+/// <summary>
+/// Reads <c>{name}</c> by its serde name, and a name this build does not know as
+/// <c>{unknown}</c>; never a number.
+/// </summary>
+public sealed class {name}Converter : JsonConverter<{name}>
+{{
+    /// <inheritdoc/>
+    public override {name} Read(
+        ref System.Text.Json.Utf8JsonReader reader,
+        System.Type typeToConvert,
+        System.Text.Json.JsonSerializerOptions options)
+    {{
+        if (reader.TokenType != System.Text.Json.JsonTokenType.String)
+        {{
+            throw new System.Text.Json.JsonException(\"{name} must be a string\");
+        }}
+
+        return reader.GetString() switch
+        {{"
+    )
+    .unwrap();
+    for variant in variants {
+        let value = enum_value(variant);
+        writeln!(
+            out,
+            "            \"{value}\" => {name}.{},",
+            pascal_case(value)
+        )
+        .unwrap();
+    }
+    writeln!(
+        out,
+        "            _ => {name}.{unknown},
+        }};
+    }}
+
+    /// <inheritdoc/>
+    public override void Write(
+        System.Text.Json.Utf8JsonWriter writer,
+        {name} value,
+        System.Text.Json.JsonSerializerOptions options)
+    {{
+        writer.WriteStringValue(value switch
+        {{"
+    )
+    .unwrap();
+    for variant in variants {
+        let value = enum_value(variant);
+        writeln!(
+            out,
+            "            {name}.{} => \"{value}\",",
+            pascal_case(value)
+        )
+        .unwrap();
+    }
+    writeln!(
+        out,
+        "            _ => \"{UNKNOWN_VALUE}\",
+        }});
+    }}
+}}"
+    )
+    .unwrap();
 }
 
 /// A serde internally tagged enum: one nested record per variant, told apart by the tag.

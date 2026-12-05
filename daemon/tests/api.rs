@@ -1621,6 +1621,14 @@ async fn test_kill_also_ends_what_the_command_moved_out_of_its_tree() {
         Vec::new()
     };
     assert_eq!(causes, expected);
+    let shown = daemon.ui_state().await;
+    let alice = shown
+        .sessions
+        .iter()
+        .find(|session| session.session.0 == "alice")
+        .unwrap();
+    let shown_causes: Vec<GapCause> = alice.gaps.iter().map(|gap| gap.cause).collect();
+    assert_eq!(shown_causes, expected, "the panels see the same gaps");
 
     let response = daemon.kill(lease.id).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -1964,6 +1972,25 @@ async fn test_busy_session_with_no_lease_is_told_once_and_a_leased_one_never() {
     let shown = daemon.ui_state().await;
     assert_eq!(shown.session_notices.len(), 1);
     assert!(shown.notices.is_empty());
+    let told = |state: &UiState, key: &str| {
+        state
+            .sessions
+            .iter()
+            .find(|session| session.session.0 == key)
+            .and_then(|session| session.unleased.as_ref())
+            .map(|notice| notice.id)
+    };
+    assert_eq!(told(&shown, "alice"), Some(pending[0].id));
+    assert_eq!(told(&shown, "bob"), None);
+
+    // Quiet for the hold time ends the episode, so the panels stop showing it.
+    set_cores(0, 0.0);
+    set_cores(1, 0.0);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while told(&daemon.ui_state().await, "alice").is_some() {
+        assert!(Instant::now() < deadline, "alice's episode never ended");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     daemon.stop().await;
 }
 

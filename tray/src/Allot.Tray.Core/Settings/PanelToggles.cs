@@ -101,6 +101,11 @@ public static class PanelToggles
             settings => settings.Notifications.KilledOutsideFlyout,
             (settings, on) => settings.Notifications.KilledOutsideFlyout = on),
         new(
+            "Work with no lease",
+            "When a session keeps the machine busy without a lease.",
+            settings => settings.Notifications.UnleasedLoad,
+            (settings, on) => settings.Notifications.UnleasedLoad = on),
+        new(
             "Update available",
             "When a newer version of Allot is released.",
             settings => settings.Notifications.UpdateAvailable,

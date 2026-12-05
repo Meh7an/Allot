@@ -7,6 +7,9 @@ public enum NotificationKind: Sendable, Equatable {
     case jobFinished
     case killedOutsidePanel
 
+    /// A session ran heavy work with no lease.
+    case unleasedLoad
+
     /// The app installed the service it carries, or failed to; no toggle, since the user
     /// installed the app or pressed Update Service.
     case serviceUpdate

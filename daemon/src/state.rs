@@ -110,6 +110,8 @@ pub struct Shared {
     settings: RwLock<Arc<Settings>>,
     config_error: Mutex<Option<String>>,
     latest: RwLock<Option<Arc<Latest>>>,
+    /// Sessions told about unleased load whose episode goes on, for the panels.
+    unleased: RwLock<HashSet<SessionKey>>,
     sessions: Mutex<HashMap<SessionKey, Registered>>,
     /// The request of each lease acquired since the daemon started, until its release. Kept
     /// in memory only: a lease restored across a restart has none.
@@ -168,6 +170,7 @@ impl Shared {
             settings: RwLock::new(Arc::new(Settings::new(config))),
             config_error: Mutex::new(None),
             latest: RwLock::new(None),
+            unleased: RwLock::new(HashSet::new()),
             sessions: Mutex::new(HashMap::new()),
             requests: Mutex::new(HashMap::new()),
             first_session_noted: AtomicBool::new(false),
@@ -284,6 +287,25 @@ impl Shared {
     /// Replaces the most recent sample.
     pub fn set_latest(&self, latest: Latest) {
         *self.latest.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(latest));
+    }
+
+    /// The sessions told about unleased load whose episode goes on.
+    pub fn unleased(&self) -> HashSet<SessionKey> {
+        self.unleased
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replaces the sessions told about unleased load, and returns whether they changed.
+    pub fn set_unleased(&self, sessions: HashSet<SessionKey>) -> bool {
+        let mut unleased = self
+            .unleased
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let changed = *unleased != sessions;
+        *unleased = sessions;
+        changed
     }
 
     /// The heartbeat TTL in effect.

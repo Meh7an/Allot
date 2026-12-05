@@ -46,6 +46,7 @@ public sealed class JobCardRow : FlyoutRow
     private string _project;
     private string _projectPath;
     private string _usage;
+    private string _gaps;
     private string _command;
     private JobCard _card;
 
@@ -57,6 +58,7 @@ public sealed class JobCardRow : FlyoutRow
         _project = job.Session.Project;
         _projectPath = job.Session.ProjectPath;
         _usage = job.Session.Usage;
+        _gaps = job.Session.Gaps;
         _command = job.Command;
         _card = job.Card;
     }
@@ -88,6 +90,15 @@ public sealed class JobCardRow : FlyoutRow
     {
         get => _usage;
         private set => Set(ref _usage, value);
+    }
+
+    /// <summary>
+    /// The measurement warning shown as a glyph after the usage, or empty.
+    /// </summary>
+    public string Gaps
+    {
+        get => _gaps;
+        private set => Set(ref _gaps, value);
     }
 
     public string Command
@@ -157,6 +168,7 @@ public sealed class JobCardRow : FlyoutRow
         Project = card.Project;
         ProjectPath = card.ProjectPath;
         Usage = card.Usage;
+        Gaps = card.Gaps;
         Command = card.Command;
         UpdateCard(card._card);
     }
@@ -238,6 +250,71 @@ public sealed class IdleRow(IdleLine line) : FlyoutRow
         Ids = idle.Ids;
         Usage = idle.Usage;
     }
+}
+
+/// <summary>
+/// The No lease line, after the Idle line.
+/// </summary>
+public sealed class UnleasedRow(UnleasedLine line) : FlyoutRow
+{
+    private string _label = line.Label;
+    private string _ids = line.Ids;
+    private string _usage = line.Usage;
+    private string _tooltip = TooltipOf(line);
+    private string _accessibleName = NameOf(line);
+
+    public string Label
+    {
+        get => _label;
+        private set => Set(ref _label, value);
+    }
+
+    public string Ids
+    {
+        get => _ids;
+        private set => Set(ref _ids, value);
+    }
+
+    public string Usage
+    {
+        get => _usage;
+        private set => Set(ref _usage, value);
+    }
+
+    /// <summary>
+    /// The details, one session per line.
+    /// </summary>
+    public string Tooltip
+    {
+        get => _tooltip;
+        private set => Set(ref _tooltip, value);
+    }
+
+    /// <summary>
+    /// <c>No lease · 2: first; second</c>, for screen readers.
+    /// </summary>
+    public string AccessibleName
+    {
+        get => _accessibleName;
+        private set => Set(ref _accessibleName, value);
+    }
+
+    public override string Key => "unleased";
+
+    public override void Update(FlyoutRow fresh)
+    {
+        var unleased = (UnleasedRow)fresh;
+        Label = unleased.Label;
+        Ids = unleased.Ids;
+        Usage = unleased.Usage;
+        Tooltip = unleased.Tooltip;
+        AccessibleName = unleased.AccessibleName;
+    }
+
+    private static string TooltipOf(UnleasedLine line) => string.Join('\n', line.Details);
+
+    private static string NameOf(UnleasedLine line) =>
+        $"{line.Label}: {string.Join("; ", line.Details)}";
 }
 
 /// <summary>

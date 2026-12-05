@@ -93,6 +93,7 @@ public struct NotificationToggles: Codable, Sendable, Equatable {
     public var benchmarkFinished = true
     public var jobFinished = false
     public var killedOutsidePanel = false
+    public var unleasedLoad = false
     public var updateAvailable = true
 
     public init() {}
@@ -108,6 +109,7 @@ public struct NotificationToggles: Codable, Sendable, Equatable {
         benchmarkFinished = try toggle(.benchmarkFinished, defaults.benchmarkFinished)
         jobFinished = try toggle(.jobFinished, defaults.jobFinished)
         killedOutsidePanel = try toggle(.killedOutsidePanel, defaults.killedOutsidePanel)
+        unleasedLoad = try toggle(.unleasedLoad, defaults.unleasedLoad)
         updateAvailable = try toggle(.updateAvailable, defaults.updateAvailable)
     }
 
@@ -118,6 +120,7 @@ public struct NotificationToggles: Codable, Sendable, Equatable {
         case benchmarkFinished = "benchmark_finished"
         case jobFinished = "job_finished"
         case killedOutsidePanel = "killed_outside_flyout"
+        case unleasedLoad = "unleased_load"
         case updateAvailable = "update_available"
     }
 }

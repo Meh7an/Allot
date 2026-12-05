@@ -15,7 +15,9 @@
         "ram_mb": 640,
         "gpu_pct": 0.0,
         "vram_mb": 0
-      }
+      },
+      "unleased": null,
+      "gaps": []
     },
     {
       "session": "b81d44f0-5a3e-4d2b-9c61-0e7f2a9d3c15",
@@ -25,7 +27,9 @@
         "ram_mb": 512,
         "gpu_pct": 0.0,
         "vram_mb": 0
-      }
+      },
+      "unleased": null,
+      "gaps": []
     }
   ],
   "active": [],

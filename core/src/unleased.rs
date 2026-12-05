@@ -144,6 +144,15 @@ impl UnleasedWatch {
         }
         raised
     }
+
+    /// The sessions told in their ongoing episode: still busy, or not yet quiet for the hold
+    /// time, and holding no active lease.
+    pub fn told(&self) -> impl Iterator<Item = &SessionKey> {
+        self.episodes
+            .iter()
+            .filter(|(_, episode)| matches!(episode, Episode::Told { .. }))
+            .map(|(session, _)| session)
+    }
 }
 
 fn holds_active_lease(leases: &[Lease], session: &SessionKey) -> bool {
@@ -227,6 +236,36 @@ mod tests {
             })
         );
         assert!(run(&mut watch, &[], 61_000, 600_000, 3.0).is_empty());
+    }
+
+    fn told(watch: &UnleasedWatch) -> Vec<SessionKey> {
+        watch.told().cloned().collect()
+    }
+
+    #[test]
+    fn test_told_session_stays_told_until_quiet_for_the_hold() {
+        let mut watch = UnleasedWatch::new();
+        run(&mut watch, &[], 0, 59_000, 3.0);
+        assert!(told(&watch).is_empty(), "busy but not yet told");
+        run(&mut watch, &[], 60_000, 60_000, 3.0);
+        assert_eq!(told(&watch), [SessionKey(SESSION.into())]);
+        run(&mut watch, &[], 61_000, 120_000, 0.5);
+        assert_eq!(
+            told(&watch),
+            [SessionKey(SESSION.into())],
+            "quiet for less than the hold"
+        );
+        run(&mut watch, &[], 121_000, 121_000, 0.5);
+        assert!(told(&watch).is_empty());
+    }
+
+    #[test]
+    fn test_told_session_that_takes_a_lease_is_no_longer_told() {
+        let mut watch = UnleasedWatch::new();
+        run(&mut watch, &[], 0, 60_000, 3.0);
+        let leased = [active_lease(1, SESSION, profile(4.0, 1_024))];
+        run(&mut watch, &leased, 61_000, 61_000, 3.0);
+        assert!(told(&watch).is_empty());
     }
 
     #[test]

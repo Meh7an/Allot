@@ -48,6 +48,10 @@ public struct SessionStrip: Sendable, Equatable {
     /// Live session usage, `also running` on a queued card of a session that runs a job, or
     /// empty when the session is not registered.
     public let usage: String
+
+    /// `Measurement may be incomplete: ` and the causes, or empty when the session's usage
+    /// misses nothing.
+    public let gaps: String
 }
 
 /// One card: an active lease, a queued request, or a benchmark that finished a moment ago.
@@ -92,6 +96,22 @@ public struct IdleLine: Sendable, Equatable {
 
     /// Live usage, shown only when exactly one session is idle.
     public let usage: String
+}
+
+/// The plain `No lease · N  ids  usage` line after the idle line: sessions whose load runs
+/// with no active lease.
+public struct UnleasedLine: Sendable, Equatable {
+    /// For example `No lease · 2`.
+    public let label: String
+
+    /// Short session IDs separated by two spaces.
+    public let ids: String
+
+    /// Live usage, shown only when exactly one session is listed.
+    public let usage: String
+
+    /// One line per session, in the order of the IDs, for the tooltip and the accessible name.
+    public let details: [String]
 }
 
 /// One row of the Recently finished card.
@@ -167,6 +187,9 @@ public struct PanelSnapshot: Sendable, Equatable {
 
     /// The idle line, or `nil` when no session is idle.
     public let idle: IdleLine?
+
+    /// The No lease line, or `nil` when no session has an open unleased-load notice.
+    public let unleased: UnleasedLine?
 
     /// Recently finished runs, newest first; only while no job runs or waits.
     public let recent: [RecentLine]
@@ -292,6 +315,7 @@ public struct PanelSnapshot: Sendable, Equatable {
                 status, running: alive(running), waiting: alive(waiting), phase: benchmarkPhase),
             groups: groups,
             idle: idleLine(ordered, state),
+            unleased: unleasedLine(ordered, state, now: now),
             recent: recent,
             showNothing: !lastKnown && groups.isEmpty && recent.isEmpty && welcome == nil,
             benchmark: benchmarkPhase,
@@ -368,7 +392,7 @@ public struct PanelSnapshot: Sendable, Equatable {
         }
         let busy = Set(state.active.map(\.lease.holder.session))
             .union(state.queue.map(\.lease.holder.session))
-        let idle = sessions.filter { !busy.contains($0.session) }
+        let idle = sessions.filter { !busy.contains($0.session) && $0.unleased == nil }
         guard !idle.isEmpty else {
             return nil
         }
@@ -376,6 +400,68 @@ public struct PanelSnapshot: Sendable, Equatable {
             label: "Idle · \(idle.count)",
             ids: idle.map { Format.shortId($0.session) }.joined(separator: "  "),
             usage: idle.count == 1 ? Format.usage(idle[0].usage) : "")
+    }
+
+    // A queued request does not cover load that runs with no lease, so a session with one still
+    // shows here.
+    private static func unleasedLine(
+        _ sessions: [UiSession],
+        _ state: UiState?,
+        now: Int64
+    ) -> UnleasedLine? {
+        guard state != nil else {
+            return nil
+        }
+        let listed = sessions.filter { $0.unleased != nil }
+        guard !listed.isEmpty else {
+            return nil
+        }
+        return UnleasedLine(
+            label: "No lease · \(listed.count)",
+            ids: listed.map { Format.shortId($0.session) }.joined(separator: "  "),
+            usage: listed.count == 1 ? Format.usage(listed[0].usage) : "",
+            details: listed.map { unleasedDetail($0, now: now) })
+    }
+
+    private static func unleasedDetail(_ session: UiSession, now: Int64) -> String {
+        var parts = [Format.shortId(session.session)]
+        let project = Format.project(session.cwd)
+        if !project.isEmpty {
+            parts.append(project)
+        }
+        if let notice = session.unleased {
+            if let load = notice.load {
+                let secs = UInt64(max(0, now - load.sinceMs) / 1000)
+                parts.append("about \(Format.cores(load.cores)) for \(Format.minutes(secs))")
+                if let name = load.busiest?.name {
+                    parts.append(name)
+                }
+            }
+            parts.append(notice.deliveredAtMs == nil ? "Claude not told yet" : "Claude was told")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    // The distinct causes in the order allotd lists them.
+    private static func gapsText(_ gaps: [MeasurementGap]) -> String {
+        var causes: [String] = []
+        for gap in gaps {
+            let text = switch gap.cause {
+            case .noHolderJob:
+                "the session is not in a job, so work that leaves its tree is missed"
+            case .leftJob:
+                "\(gap.name ?? "a process") left the session's job, so what it starts is missed"
+            case .launcher:
+                "\(gap.name ?? "a launcher") may run work outside the session"
+            case .unknown:
+                "allotd reports a cause this panel does not know"
+            }
+            if !causes.contains(text) {
+                causes.append(text)
+            }
+        }
+        return causes.isEmpty
+            ? "" : "Measurement may be incomplete: " + causes.joined(separator: "; ")
     }
 
     // Benchmarks that finished on their own in the last finishedHoldMs, from allotd's recent
@@ -449,6 +535,7 @@ public struct PanelSnapshot: Sendable, Equatable {
             shortId: Format.shortId(key),
             project: Format.project(cwd),
             projectPath: cwd,
-            usage: usage)
+            usage: usage,
+            gaps: session.map { gapsText($0.gaps) } ?? "")
     }
 }

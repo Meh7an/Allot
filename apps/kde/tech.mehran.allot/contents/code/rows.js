@@ -5,6 +5,7 @@
  *   JobRow,
  *   PanelSnapshot,
  *   RecentLine,
+ *   UnleasedLine,
  * } from "./shared/snapshot.js"
  */
 /**
@@ -15,6 +16,7 @@
  *   | { key: string, kind: "heading", group: JobGroup }
  *   | { key: string, kind: "job", job: JobRow, icon: string | null }
  *   | { key: string, kind: "idle", text: string }
+ *   | { key: string, kind: "unleased", text: string, tooltip: string, accessible: string }
  *   | { key: string, kind: "welcome", doNotDisturb: boolean, notificationsOff: boolean }
  *   | { key: string, kind: "recent", lines: RecentLine[] }
  *   | { key: string, kind: "nothing", text: string }
@@ -53,6 +55,9 @@ export function listRows(snapshot, appIcon, text, notificationsOff = false) {
     if (snapshot.idle !== null) {
         rows.push({ key: "idle", kind: "idle", text: text.idle });
     }
+    if (snapshot.unleased !== null) {
+        rows.push(unleasedRow(snapshot.unleased));
+    }
     if (snapshot.welcome !== null) {
         const { doNotDisturb } = snapshot.welcome;
         rows.push({ key: "welcome", kind: "welcome", doNotDisturb, notificationsOff });
@@ -64,6 +69,21 @@ export function listRows(snapshot, appIcon, text, notificationsOff = false) {
         rows.push({ key: "nothing", kind: "nothing", text: text.nothing });
     }
     return rows;
+}
+/**
+ * The No lease line: its text, a tooltip with one line per session, and its accessible name.
+ *
+ * @param {UnleasedLine} line
+ * @returns {Row}
+ */
+function unleasedRow(line) {
+    return {
+        key: "unleased",
+        kind: "unleased",
+        text: [line.label, line.ids, line.usage].filter((part) => part !== "").join("  "),
+        tooltip: line.details.join("\n"),
+        accessible: `${line.label}: ${line.details.join("; ")}`,
+    };
 }
 /**
  * Keeps a ListModel of `{ key, kind, leaving, entering }` in step with the rows, so that a view is

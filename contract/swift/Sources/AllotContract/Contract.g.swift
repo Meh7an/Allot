@@ -868,6 +868,27 @@ public struct Fits: Codable, Sendable, Equatable {
     }
 }
 
+/// What hides load from a session's measurement while a bound command runs. Generated
+/// clients read a cause they do not know as `unknown`.
+public enum GapCause: String, Codable, Sendable, Equatable {
+    /// Windows: the holder runs without a strict job, so processes that leave its tree are
+    /// not counted.
+    case noHolderJob = "no_holder_job"
+    /// Windows: a process of the bound command runs outside the holder's job (a Microsoft
+    /// Store app such as its `pwsh.exe`), so what it leaves behind is not counted.
+    case leftJob = "left_job"
+    /// A program that runs load in a VM, a service or a scheduler (`wsl`, `docker`,
+    /// `schtasks`, `systemd-run`, ...) runs in the session.
+    case launcher
+    /// A value this build does not know, from a newer allotd.
+    case unknown
+
+    public init(from decoder: any Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        self = GapCause(rawValue: value) ?? .unknown
+    }
+}
+
 /// One GPU adapter.
 public struct GpuMeter: Codable, Sendable, Equatable {
     /// Load of the busiest engine group over the last second, in percent.
@@ -1298,6 +1319,24 @@ public enum LeaseState: String, Codable, Sendable, Equatable {
     case expired
 }
 
+/// One reason a session's usage may be missing load.
+public struct MeasurementGap: Codable, Sendable, Equatable {
+    /// What hides the load.
+    public let cause: GapCause
+
+    /// That process's executable name.
+    public let name: String?
+
+    /// The process that shows it, when one does.
+    public let pid: UInt32?
+
+    private enum CodingKeys: String, CodingKey {
+        case cause
+        case name
+        case pid
+    }
+}
+
 /// Machine meters with the share that leases reserve.
 public struct Meters: Codable, Sendable, Equatable {
     /// Processor load.
@@ -1390,7 +1429,8 @@ public struct Notice: Codable, Sendable, Equatable {
     }
 }
 
-/// What a session notice is about.
+/// What a session notice is about. Generated clients read a kind they do not know as
+/// `unknown`, so a later allotd can add kinds that older panels skip.
 public enum NoticeKind: String, Codable, Sendable, Equatable {
     /// The user stopped one of the session's jobs.
     case killed
@@ -1398,6 +1438,13 @@ public enum NoticeKind: String, Codable, Sendable, Equatable {
     case removed
     /// The session kept the machine busy with no active lease.
     case unleasedLoad = "unleased_load"
+    /// A value this build does not know, from a newer allotd.
+    case unknown
+
+    public init(from decoder: any Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        self = NoticeKind(rawValue: value) ?? .unknown
+    }
 }
 
 /// The lease a kill or removal notice is about.
@@ -2151,16 +2198,35 @@ public struct UiSession: Codable, Sendable, Equatable {
     /// when no lease gave one.
     public let cwd: String?
 
+    /// Why the session's usage may be missing load; empty when the measurement is complete.
+    public let gaps: [MeasurementGap]
+
     /// Session ID.
     public let session: String
+
+    /// The unleased-load notice of the session's ongoing episode: raised, and the session has
+    /// neither taken an active lease nor stayed below the threshold for the hold time since.
+    /// `nil` otherwise, and from allotd builds before panels showed it.
+    public let unleased: SessionNotice?
 
     /// Live usage of the session's whole process subtree.
     public let usage: ResourceUsage
 
     private enum CodingKeys: String, CodingKey {
         case cwd
+        case gaps
         case session
+        case unleased
         case usage
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.cwd = try container.decodeIfPresent(String.self, forKey: .cwd)
+        self.gaps = try container.decodeIfPresent([MeasurementGap].self, forKey: .gaps) ?? []
+        self.session = try container.decode(String.self, forKey: .session)
+        self.unleased = try container.decodeIfPresent(SessionNotice.self, forKey: .unleased)
+        self.usage = try container.decode(ResourceUsage.self, forKey: .usage)
     }
 }
 

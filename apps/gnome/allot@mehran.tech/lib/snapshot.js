@@ -1,5 +1,6 @@
 import * as format from "./format.js";
 import * as jobCard from "./job-card.js";
+import * as unleasedText from "./unleased-text.js";
 
 /** @import { Lease, UiSession, UiState } from "../contract.g.mjs" */
 /** @import { ServiceStatus } from "./results.js" */
@@ -45,6 +46,9 @@ import * as jobCard from "./job-card.js";
  * @property {string} usage
  *   Live session usage, `also running` on a queued card of a session that runs a job, or
  *   empty when the session is not registered.
+ * @property {string} gaps
+ *   Why the session's usage may be missing load ({@link unleasedText.gaps}), shown as a
+ *   warning glyph's tooltip; empty when the measurement is complete.
  */
 
 /**
@@ -83,6 +87,21 @@ import * as jobCard from "./job-card.js";
  *   Short session IDs separated by two spaces.
  * @property {string} usage
  *   Live usage, shown only when exactly one session is idle.
+ */
+
+/**
+ * The `No lease · N  ids  usage` line after the idle line: sessions told that they keep the
+ * machine busy with no active lease, while that goes on.
+ *
+ * @typedef {object} UnleasedLine
+ * @property {string} label
+ *   For example `No lease · 2`.
+ * @property {string} ids
+ *   Short session IDs separated by two spaces.
+ * @property {string} usage
+ *   Live usage, shown only for a single session.
+ * @property {string[]} details
+ *   One line per session for the tooltip ({@link unleasedText.details}).
  */
 
 /**
@@ -129,6 +148,8 @@ import * as jobCard from "./job-card.js";
  *   Benchmark, Running and Waiting, in that order, each only when it has jobs.
  * @property {IdleLine | null} idle
  *   The idle line, or `null` when no session is idle.
+ * @property {UnleasedLine | null} unleased
+ *   The No lease line, or `null` when no session works without a lease.
  * @property {RecentLine[]} recent
  *   Recently finished runs, newest first; only while no job runs or waits.
  * @property {boolean} showNothing
@@ -270,6 +291,7 @@ export function panelSnapshot(status, state, options = {}) {
     header: header(status, alive(running), alive(waiting), phase),
     groups,
     idle: idleLine([...sessions.values()], state),
+    unleased: unleasedLine([...sessions.values()], now),
     recent: groups.length === 0 ? recentLines(state, now) : [],
     showNothing: !lastKnown && groups.length === 0,
     benchmark: phase,
@@ -379,7 +401,10 @@ function idleLine(sessions, state) {
     ...state.active.map((job) => job.lease.holder.session),
     ...state.queue.map((job) => job.lease.holder.session),
   ]);
-  const idle = sessions.filter((session) => !busy.has(session.session));
+  // A session working with no lease is not idle: the No lease line shows it.
+  const idle = sessions.filter(
+    (session) => !busy.has(session.session) && session.unleased === null,
+  );
   const [only] = idle;
   if (only === undefined) {
     return null;
@@ -388,6 +413,34 @@ function idleLine(sessions, state) {
     label: `Idle · ${idle.length}`,
     ids: idle.map((session) => format.shortId(session.session)).join("  "),
     usage: idle.length === 1 ? format.usage(only.usage) : "",
+  };
+}
+
+/**
+ * @param {UiSession[]} sessions
+ * @param {number} now
+ * @returns {UnleasedLine | null}
+ */
+function unleasedLine(sessions, now) {
+  /** @type {string[]} */
+  const ids = [];
+  /** @type {string[]} */
+  const details = [];
+  for (const session of sessions) {
+    if (session.unleased !== null) {
+      ids.push(format.shortId(session.session));
+      details.push(unleasedText.details(session, session.unleased, now));
+    }
+  }
+  if (ids.length === 0) {
+    return null;
+  }
+  const only = ids.length === 1 ? sessions.find((session) => session.unleased !== null) : null;
+  return {
+    label: `No lease · ${ids.length}`,
+    ids: ids.join("  "),
+    usage: only ? format.usage(only.usage) : "",
+    details,
   };
 }
 
@@ -502,5 +555,6 @@ function strip(key, jobCwd, sessions, alsoRunning) {
     project: format.project(cwd),
     projectPath: cwd,
     usage,
+    gaps: unleasedText.gaps(session?.gaps ?? []),
   };
 }

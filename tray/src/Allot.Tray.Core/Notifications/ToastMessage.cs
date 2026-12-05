@@ -11,6 +11,7 @@ public enum ToastKind
     BenchmarkFinished,
     JobFinished,
     KilledOutsideFlyout,
+    UnleasedLoad,
     UpdateAvailable,
 }
 

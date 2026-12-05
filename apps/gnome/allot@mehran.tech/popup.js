@@ -12,11 +12,13 @@ import * as Main from "resource:///org/gnome/shell/ui/main.js";
 import * as PopupMenu from "resource:///org/gnome/shell/ui/popupMenu.js";
 
 import { AppIcons } from "./app-icons.js";
+import { HoverLabel } from "./hover-label.js";
 import {
   GroupHeading,
   JobCardView,
   RecentView,
   ServiceBannerView,
+  UnleasedLineView,
   UpdateBannerView,
   WelcomeView,
   collapse,
@@ -76,6 +78,8 @@ export class AllotPopup {
   #onChanged;
   #announcer = new Announcer();
   #appIcons = new AppIcons();
+  // The job list's own, beside the Resources card's.
+  #hover = new HoverLabel();
   /** @type {Map<string, { actor: Clutter.Actor, update: Function }>} */
   #views = new Map();
   /** @type {import("./cards.js").CardActions} */
@@ -320,6 +324,7 @@ export class AllotPopup {
     }
     this.#clearScrollWait();
     this.#resources.hideHover();
+    this.#hover.hide();
     this.#more.menu.close(BoxPointer.PopupAnimation.NONE);
     this.#endDrag();
     this.#releaseModal();
@@ -337,7 +342,7 @@ export class AllotPopup {
    * @param {boolean} [animate] Fade rows in and out and ease the bars; off when the popup opens.
    */
   render(animate = true) {
-    const { header, groups, idle, recent, showNothing, isLastKnown, welcome } =
+    const { header, groups, idle, unleased, recent, showNothing, isLastKnown, welcome } =
       this.#model.snapshot;
     this.#banner.update(this.#model.banner, animate);
     this.#update.update(this.#model.update, animate);
@@ -357,7 +362,7 @@ export class AllotPopup {
       for (const job of group.jobs) {
         items.push({
           key: `job:${job.id}`,
-          make: () => new JobCardView(this.#cardActions),
+          make: () => new JobCardView(this.#cardActions, this.#hover),
           update: (view) => view.update(job, animate),
         });
       }
@@ -365,6 +370,13 @@ export class AllotPopup {
     if (idle !== null) {
       const line = [idle.label, idle.ids, idle.usage].filter((part) => part !== "").join("  ");
       items.push(textItem("idle", "allot-idle-line", line));
+    }
+    if (unleased !== null) {
+      items.push({
+        key: "unleased",
+        make: () => new UnleasedLineView(this.#hover),
+        update: (view) => view.update(unleased),
+      });
     }
     if (welcome !== null) {
       items.push({
@@ -406,6 +418,7 @@ export class AllotPopup {
   destroy() {
     this.close();
     this.#appIcons.destroy();
+    this.#hover.destroy();
     Main.layoutManager.disconnect(this.#monitorsChangedId);
     St.Settings.get().disconnect(this.#highContrastId);
     if (this.#contrastLoaded) {

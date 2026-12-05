@@ -109,6 +109,23 @@ Rectangle {
                     font.features: { "tnum": 1 }
                     opacity: 0.8
                 }
+
+                Kirigami.Icon {
+                    visible: cardView.job.session.gaps !== ""
+                    implicitWidth: Kirigami.Units.iconSizes.small * 0.75
+                    implicitHeight: Kirigami.Units.iconSizes.small * 0.75
+                    source: "dialog-warning-symbolic"
+                    isMask: true
+                    color: Kirigami.Theme.neutralTextColor
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: cardView.job.session.gaps
+                    PlasmaComponents.ToolTip.text: cardView.job.session.gaps
+                    PlasmaComponents.ToolTip.visible: gapHover.hovered
+
+                    HoverHandler {
+                        id: gapHover
+                    }
+                }
             }
         }
 

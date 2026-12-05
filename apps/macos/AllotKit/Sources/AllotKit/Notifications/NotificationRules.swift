@@ -26,6 +26,7 @@ public final class NotificationRules {
         toggles.benchmarkFinished = false
         toggles.jobFinished = false
         toggles.killedOutsidePanel = false
+        toggles.unleasedLoad = false
         toggles.updateAvailable = false
         return toggles
     }()
@@ -34,6 +35,7 @@ public final class NotificationRules {
     private var long: Set<Int64> = []
     private var runs: Set<RunKey> = []
     private var notices: Set<Int64> = []
+    private var sessionNotices: Set<Int64> = []
     private var localKills: Set<Int64> = []
     private var merged: [RecentRun] = []
     private var mergeStart: ContinuousClock.Instant?
@@ -176,6 +178,7 @@ public final class NotificationRules {
         }
         runs.formUnion(live.recent.map(RunKey.init))
         notices.formUnion(live.notices.map(\.leaseId))
+        sessionNotices.formUnion(live.sessionNotices.map(\.id))
     }
 
     private func observeJobs(
@@ -228,6 +231,18 @@ public final class NotificationRules {
             }
         }
         notices.formIntersection(live.notices.map(\.leaseId))
+
+        // A kind this build does not know is skipped, though it counts as seen.
+        for notice in live.sessionNotices.reversed() {
+            if sessionNotices.insert(notice.id).inserted,
+               notice.kind == .unleasedLoad,
+               let load = notice.load,
+               allowed.unleasedLoad {
+                show.append(NotificationText.unleasedLoad(
+                    notice, load: load, session: sessions[notice.session]))
+            }
+        }
+        sessionNotices.formIntersection(live.sessionNotices.map(\.id))
     }
 
     // The first finish opens a window; later ones within it replace its notification with the

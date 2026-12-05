@@ -1,10 +1,15 @@
 import * as format from "./format.js";
+import { loadFor } from "./unleased-text.js";
 
-/** @import { ActiveJob, NoiseReport, Notice, RecentRun, UiSession } from "../contract.g.mjs" */
+/**
+ * @import {
+ *   ActiveJob, NoiseReport, Notice, RecentRun, SessionNotice, UiSession, UnleasedLoad,
+ * } from "../contract.g.mjs"
+ */
 
 /**
  * @typedef {"service-stopped" | "running-long" | "benchmark-finished" | "job-finished" |
- *   "killed-outside" | "update-available"} NotificationKind
+ *   "killed-outside" | "update-available" | "unleased-load"} NotificationKind
  */
 
 /** @typedef {"start-service" | "open-logs" | "show" | "update"} NotificationButton */
@@ -165,6 +170,33 @@ export function killedOutside(notice) {
     tag: `killed-${notice.lease_id}`,
     title: `${notice.command} was stopped`,
     body: "Killed from the command line · Claude was notified",
+    buttons: [],
+    target: null,
+  };
+}
+
+/**
+ * A session told that it keeps the machine busy with no lease.
+ *
+ * @param {SessionNotice} notice
+ * @param {UnleasedLoad} load The notice's load.
+ * @param {UiSession | null} session The session, for its project.
+ * @returns {NotificationMessage}
+ */
+export function unleasedLoad(notice, load, session) {
+  const parts = [`About ${loadFor(load, notice.at_ms)}`];
+  if (load.busiest !== null) {
+    parts.push(load.busiest.name);
+  }
+  const project = format.project(session?.cwd ?? null);
+  if (project !== "") {
+    parts.push(project);
+  }
+  return {
+    kind: "unleased-load",
+    tag: `unleased-${notice.id}`,
+    title: `${format.shortId(notice.session)} is busy with no lease`,
+    body: parts.join(" · "),
     buttons: [],
     target: null,
   };

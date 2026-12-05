@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { panelSnapshot } from "../../gnome/allot@mehran.tech/lib/snapshot.js";
 import { scenario } from "../../gnome/tests/handoff.mjs";
+import { fixtureState } from "../../gnome/tests/support.mjs";
 import { RowKeeper, listRows } from "../src/rows.js";
 import { FakeRowModel } from "./support.mjs";
 
@@ -195,4 +196,26 @@ test("showing without animation drops what went, including rows still leaving", 
   show(lines("c"), false);
 
   assert.deepEqual(model.keys, ["c"]);
+});
+
+test("the No lease line follows the idle line with its tooltip and accessible name", () => {
+  const rows = listRows(panelSnapshot("running", fixtureState("unleased")), () => null, TEXT);
+  const unleased = rows.find((row) => row.kind === "unleased");
+
+  assert.deepEqual(
+    rows.map((row) => row.key),
+    ["group:running", "job:71", "unleased"],
+  );
+  assert.deepEqual(unleased, {
+    key: "unleased",
+    kind: "unleased",
+    text: "No lease · 2  b81d44f0  7c19e2aa",
+    tooltip: [
+      "b81d44f0 · ml-trainer · about 3.5 cores for 4 min · python.exe · Claude was told",
+      "7c19e2aa · about 2.3 cores for 1 min · Claude not told yet",
+    ].join("\n"),
+    accessible:
+      "No lease · 2: b81d44f0 · ml-trainer · about 3.5 cores for 4 min · python.exe · Claude " +
+      "was told; 7c19e2aa · about 2.3 cores for 1 min · Claude not told yet",
+  });
 });

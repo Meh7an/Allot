@@ -110,6 +110,36 @@ public static class ToastText
             [],
             null);
 
+    /// <param name="notice">An unleased-load notice that carries its load.</param>
+    /// <param name="session">Its session, for the project folder.</param>
+    public static ToastMessage UnleasedLoad(SessionNotice notice, UiSession? session)
+    {
+        var load = notice.Load!;
+        var seconds = (ulong)Math.Max(0, (notice.AtMs - load.SinceMs) / 1000);
+        var parts = new List<string>(3)
+        {
+            $"About {Format.Cores(load.Cores)} for {Format.Minutes(seconds)}",
+        };
+        if (load.Busiest is { Name.Length: > 0 } busiest)
+        {
+            parts.Add(busiest.Name);
+        }
+
+        var project = Format.Project(session?.Cwd);
+        if (project.Length > 0)
+        {
+            parts.Add(project);
+        }
+
+        return new ToastMessage(
+            ToastKind.UnleasedLoad,
+            $"unleased-{notice.Id}",
+            $"{Format.ShortId(notice.Session)} is busy with no lease",
+            string.Join(" · ", parts),
+            [],
+            null);
+    }
+
     /// <param name="version">The newer release.</param>
     public static ToastMessage UpdateAvailable(string version) =>
         new(

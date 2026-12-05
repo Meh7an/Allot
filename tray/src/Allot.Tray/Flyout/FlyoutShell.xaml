@@ -184,12 +184,29 @@
                   Foreground="{ThemeResource AllotTextStripBrush}"
                   Text="{x:Bind Project, Mode=OneWay}"
                   ToolTipService.ToolTip="{x:Bind ProjectPath, Mode=OneWay}" />
-                <TextBlock
+                <StackPanel
                   Grid.Column="2"
                   VerticalAlignment="Center"
-                  Style="{StaticResource AllotBodyTextStyle}"
-                  Foreground="{ThemeResource AllotTextStripBrush}"
-                  Text="{x:Bind Usage, Mode=OneWay}" />
+                  Orientation="Horizontal"
+                  Spacing="4">
+                  <TextBlock
+                    VerticalAlignment="Center"
+                    Style="{StaticResource AllotBodyTextStyle}"
+                    Foreground="{ThemeResource AllotTextStripBrush}"
+                    Text="{x:Bind Usage, Mode=OneWay}" />
+                  <!-- Measurement gaps: the glyph carries the text as its name, so it is not Raw. -->
+                  <TextBlock
+                    VerticalAlignment="Center"
+                    Style="{StaticResource AllotInlineIconStyle}"
+                    AutomationProperties.AccessibilityView="Content"
+                    AutomationProperties.Name="{x:Bind Gaps, Mode=OneWay}"
+                    FontFamily="{StaticResource AllotSystemIconFontFamily}"
+                    FontSize="13"
+                    Foreground="{ThemeResource AllotWaitingBrush}"
+                    Text="{StaticResource AllotWarningGlyph}"
+                    ToolTipService.ToolTip="{x:Bind local:FlyoutShell.Tip(Gaps), Mode=OneWay}"
+                    Visibility="{x:Bind local:FlyoutShell.ShowsText(Gaps), Mode=OneWay}" />
+                </StackPanel>
               </Grid>
             </Border>
 
@@ -441,6 +458,45 @@
             Text="{x:Bind Ids, Mode=OneWay}" />
           <TextBlock
             Grid.Column="2"
+            HorizontalAlignment="Right"
+            Style="{StaticResource AllotBodyTextStyle}"
+            Foreground="{ThemeResource AllotTextSecondaryBrush}"
+            Text="{x:Bind Usage, Mode=OneWay}" />
+        </Grid>
+      </DataTemplate>
+
+      <!-- The No lease line: the Idle line's shape with a warning glyph in the waiting colour. -->
+      <DataTemplate x:Key="UnleasedLineTemplate" x:DataType="vm:UnleasedRow">
+        <Grid
+          Padding="{StaticResource AllotIdleLinePadding}"
+          ColumnSpacing="6"
+          AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}"
+          ToolTipService.ToolTip="{x:Bind Tooltip, Mode=OneWay}">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <TextBlock
+            VerticalAlignment="Center"
+            Style="{StaticResource AllotInlineIconStyle}"
+            FontFamily="{StaticResource AllotSystemIconFontFamily}"
+            FontSize="15"
+            Foreground="{ThemeResource AllotWaitingBrush}"
+            Text="{StaticResource AllotWarningGlyph}" />
+          <TextBlock
+            Grid.Column="1"
+            Style="{StaticResource AllotGroupHeadingTextStyle}"
+            Foreground="{ThemeResource AllotWaitingBrush}"
+            Text="{x:Bind Label, Mode=OneWay}" />
+          <TextBlock
+            Grid.Column="2"
+            Style="{StaticResource AllotSessionIdTextStyle}"
+            Foreground="{ThemeResource AllotTextSecondaryBrush}"
+            Text="{x:Bind Ids, Mode=OneWay}" />
+          <TextBlock
+            Grid.Column="3"
             HorizontalAlignment="Right"
             Style="{StaticResource AllotBodyTextStyle}"
             Foreground="{ThemeResource AllotTextSecondaryBrush}"
@@ -714,6 +770,7 @@
         WaitingHeading="{StaticResource WaitingHeadingTemplate}"
         JobCard="{StaticResource JobCardTemplate}"
         IdleLine="{StaticResource IdleLineTemplate}"
+        UnleasedLine="{StaticResource UnleasedLineTemplate}"
         Welcome="{StaticResource WelcomeTemplate}"
         Nothing="{StaticResource NothingTemplate}"
         Recent="{StaticResource RecentTemplate}" />

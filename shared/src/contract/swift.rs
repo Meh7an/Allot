@@ -10,8 +10,8 @@ use std::fmt::Write;
 use serde_json::{Map, Value};
 
 use super::schema::{
-    Absent, Contract, Primitive, Property, PropertyType, Shape, Type, camel_case, enum_value,
-    markdown_doc, pascal_case, properties, shape, tag_property, tag_value,
+    Absent, Contract, Primitive, Property, PropertyType, Shape, Type, UNKNOWN_VALUE, camel_case,
+    enum_value, is_open, markdown_doc, pascal_case, properties, shape, tag_property, tag_value,
 };
 
 const HEADER: &str = "\
@@ -56,6 +56,19 @@ fn emit_enum(out: &mut String, name: &str, schema: &Value, variants: &[Value]) {
         let value = enum_value(variant);
         write_doc(out, "    ", variant);
         writeln!(out, "    case {}", coding_case(value)).unwrap();
+    }
+    if is_open(schema, variants) {
+        writeln!(
+            out,
+            "    /// A value this build does not know, from a newer allotd.
+    case {UNKNOWN_VALUE}
+
+    public init(from decoder: any Decoder) throws {{
+        let value = try decoder.singleValueContainer().decode(String.self)
+        self = {name}(rawValue: value) ?? .{UNKNOWN_VALUE}
+    }}"
+        )
+        .unwrap();
     }
     out.push_str("}\n");
 }

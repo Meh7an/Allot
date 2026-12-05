@@ -62,7 +62,8 @@ private let carol = "c0c0c0c0-0000-4000-8000-000000000003"
             shortId: "3f2a9c1e",
             project: "app",
             projectPath: "E:\\work\\app",
-            usage: "7.8 cores · 2.9 GB"))
+            usage: "7.8 cores · 2.9 GB",
+            gaps: ""))
         // 43 waits for a session that also runs 42.
         #expect(rows[2].session.usage == "also running")
         #expect(rows.map(\.isQueued) == [false, false, true, true])
@@ -138,7 +139,8 @@ private let carol = "c0c0c0c0-0000-4000-8000-000000000003"
             shortId: "a1b2c3d4",
             project: "allot",
             projectPath: "/Users/user/work/allot/",
-            usage: ""))
+            usage: "",
+            gaps: ""))
     }
 
     @Test func sessionWithoutCwdFallsBackToTheLeaseCwd() throws {

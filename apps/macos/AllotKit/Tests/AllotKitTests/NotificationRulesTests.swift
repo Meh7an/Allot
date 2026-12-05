@@ -13,12 +13,14 @@ private let cargoSession = "3f2a9c1e-1111-4000-8000-000000000000"
 private func state(
     estSecs: Int = 1800,
     recent: [Object] = [],
-    notices: [Object] = []
+    notices: [Object] = [],
+    sessionNotices: [Object] = []
 ) throws -> UiState {
     try Edit.state(Fixtures.state("macos")) { object in
         Edit.estimate(&object, "active", 0, secs: estSecs)
         object["recent"] = recent
         object["notices"] = notices
+        object["session_notices"] = sessionNotices
     }
 }
 
@@ -50,6 +52,27 @@ private func notice(_ lease: Int64, cause: String = "killed") -> Object {
         "cause": cause, "command": "cargo build --release", "ended_at_ms": Handoff.nowMs,
         "lease_id": lease, "session": cargoSession,
     ]
+}
+
+private let trainerSession = "b81d44f0-5a3e-4d2b-9c61-0e7f2a9d3c15"
+
+/// An unleased-load notice of the trainer session: busy for 4 min at about 3.5 cores.
+private func unleasedNotice(_ id: Int64, kind: String = "unleased_load") -> Object {
+    let atMs = 1_792_824_540_000
+    return [
+        "id": id, "session": trainerSession, "kind": kind, "at_ms": atMs,
+        "delivered_at_ms": NSNull(), "lease": NSNull(),
+        "load": [
+            "since_ms": atMs - 240_000, "cores": 3.5,
+            "busiest": ["pid": 30412, "name": "python", "exe": NSNull(), "bound": false],
+        ],
+    ]
+}
+
+private var withUnleased: NotificationToggles {
+    var toggles = everything
+    toggles.unleasedLoad = true
+    return toggles
 }
 
 private var everything: NotificationToggles {
@@ -285,6 +308,59 @@ private var everything: NotificationToggles {
 
         #expect(update.show.map(\.tag) == ["killed-60"])
         #expect(update.show.first?.body == "Killed from the command line · Claude was notified")
+    }
+
+    @Test func workWithNoLeaseIsOffByDefault() {
+        #expect(!NotificationToggles().unleasedLoad)
+        #expect(!everything.unleasedLoad)
+    }
+
+    @Test func unleasedNoticeNotifiesOncePerNotice() throws {
+        let rules = rules()
+        _ = observe(rules, try state(), toggles: withUnleased)
+
+        let update = observe(
+            rules, try state(sessionNotices: [unleasedNotice(5)]), toggles: withUnleased)
+        let again = observe(
+            rules, try state(sessionNotices: [unleasedNotice(5)]), toggles: withUnleased)
+        let next = observe(
+            rules, try state(sessionNotices: [unleasedNotice(6), unleasedNotice(5)]),
+            toggles: withUnleased)
+
+        let message = try #require(update.show.first)
+        #expect(update.show.count == 1)
+        #expect(message.kind == .unleasedLoad)
+        #expect(message.tag == "unleased-5")
+        #expect(message.title == "b81d44f0 is busy with no lease")
+        #expect(message.body == "About 3.5 cores for 4 min · python · ml-trainer")
+        #expect(message.buttons.isEmpty)
+        #expect(message.target == nil)
+        #expect(again == .none)
+        #expect(next.show.map(\.tag) == ["unleased-6"])
+    }
+
+    @Test func unleasedNoticesOfTheBaselineNeverNotify() throws {
+        let rules = rules()
+        let first = try state(sessionNotices: [unleasedNotice(5)])
+
+        #expect(observe(rules, first, toggles: withUnleased) == .none)
+        #expect(observe(rules, first, toggles: withUnleased) == .none)
+    }
+
+    @Test func unleasedNoticeWithTheToggleOffOrOfAnUnknownKindIsSkipped() throws {
+        let rules = rules()
+        _ = observe(rules, try state(), toggles: withUnleased)
+
+        let off = observe(rules, try state(sessionNotices: [unleasedNotice(5)]))
+        let unknown = observe(
+            rules, try state(sessionNotices: [unleasedNotice(6, kind: "resized")]),
+            toggles: withUnleased)
+
+        #expect(off == .none)
+        #expect(unknown == .none)
+        // Notice 5 counted as seen while the toggle was off.
+        #expect(observe(
+            rules, try state(sessionNotices: [unleasedNotice(5)]), toggles: withUnleased) == .none)
     }
 
     @Test func toggleOffCountsAsSeen() throws {

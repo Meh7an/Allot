@@ -11,8 +11,8 @@ use std::fmt::Write;
 use serde_json::{Map, Value};
 
 use super::schema::{
-    Absent, Contract, Primitive, Property, PropertyType, Shape, Type, enum_value, markdown_doc,
-    pascal_case, properties, shape, tag_property, tag_value,
+    Absent, Contract, Primitive, Property, PropertyType, Shape, Type, UNKNOWN_VALUE, enum_value,
+    is_open, markdown_doc, pascal_case, properties, shape, tag_property, tag_value,
 };
 
 const HEADER: &str = "\
@@ -44,7 +44,7 @@ const SPEC_TYPES: &str = "
 /**
  * @typedef {(
  *   | RecordSpec
- *   | { values: readonly string[] }
+ *   | { values: readonly string[], open?: boolean }
  *   | { tag: string, variants: Readonly<Record<string, RecordSpec>> }
  * )} DefinitionSpec
  */
@@ -164,10 +164,14 @@ function decodeType(value, type, path) {
  */
 function decodeDefinition(value, definition, path) {
   if ("values" in definition) {
-    if (typeof value !== "string" || definition.values.indexOf(value) < 0) {
-      throw new ContractError(path, `unknown value ${JSON.stringify(value)}`);
+    if (typeof value === "string" && definition.values.indexOf(value) >= 0) {
+      return value;
     }
-    return value;
+    // An open enum reads a value from a newer allotd as "unknown" instead of failing the body.
+    if (typeof value === "string" && definition.open === true) {
+      return "unknown";
+    }
+    throw new ContractError(path, `unknown value ${JSON.stringify(value)}`);
   }
   const object = decodeObject(value, path);
   if ("tag" in definition) {
@@ -252,7 +256,17 @@ pub(super) fn emit(roots: &[&Value]) -> String {
                     .iter()
                     .map(|variant| format!("\"{}\"", enum_value(variant)))
                     .collect();
-                writeln!(out, "  {name}: {{ values: [{}] }},", values.join(", ")).unwrap();
+                let open = if is_open(schema, variants) {
+                    ", open: true"
+                } else {
+                    ""
+                };
+                writeln!(
+                    out,
+                    "  {name}: {{ values: [{}]{open} }},",
+                    values.join(", ")
+                )
+                .unwrap();
             }
             Shape::Union(variants) => {
                 let tag = tag_property(name, variants);
@@ -305,10 +319,18 @@ fn emit_enum_type(out: &mut String, name: &str, schema: &Value, variants: &[Valu
             write!(doc, "{separator}{line}").unwrap();
         }
     }
-    let values: Vec<String> = variants
+    let mut values: Vec<String> = variants
         .iter()
         .map(|variant| format!("\"{}\"", enum_value(variant)))
         .collect();
+    if is_open(schema, variants) {
+        write!(
+            doc,
+            "\n- `{UNKNOWN_VALUE}`: A value this build does not know, from a newer allotd."
+        )
+        .unwrap();
+        values.push(format!("\"{UNKNOWN_VALUE}\""));
+    }
     write_typedef(out, &doc, &union_of(&values, name), name, &[]);
 }
 

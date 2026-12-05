@@ -21,6 +21,8 @@ public sealed partial class RowTemplateSelector : DataTemplateSelector
 
     public DataTemplate? IdleLine { get; set; }
 
+    public DataTemplate? UnleasedLine { get; set; }
+
     public DataTemplate? Welcome { get; set; }
 
     public DataTemplate? Nothing { get; set; }
@@ -34,6 +36,7 @@ public sealed partial class RowTemplateSelector : DataTemplateSelector
         GroupHeadingRow { Kind: JobGroupKind.Waiting } => WaitingHeading,
         JobCardRow => JobCard,
         IdleRow => IdleLine,
+        UnleasedRow => UnleasedLine,
         WelcomeRow => Welcome,
         NothingRow => Nothing,
         RecentRow => Recent,

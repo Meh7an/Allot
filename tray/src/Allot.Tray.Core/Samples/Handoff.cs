@@ -393,6 +393,26 @@ public static class Handoff
                 LeaseId = LeaseId("cargo"),
                 Session = SessionOf("cargo"),
             }),
+            ToastText.UnleasedLoad(
+                new SessionNotice
+                {
+                    AtMs = NowMs,
+                    Id = 1,
+                    Kind = NoticeKind.UnleasedLoad,
+                    Load = new UnleasedLoad
+                    {
+                        Busiest = new JobProcess
+                        {
+                            Bound = false,
+                            Name = "python.exe",
+                            Pid = 4242,
+                        },
+                        Cores = 3.5f,
+                        SinceMs = NowMs - 240_000,
+                    },
+                    Session = SessionOf("py"),
+                },
+                null),
         ];
     }
 

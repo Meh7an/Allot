@@ -67,6 +67,7 @@ test("busy fixture rows carry their session strip", () => {
     project: "app",
     projectPath: "E:\\work\\app",
     usage: "7.8 cores · 2.9 GB",
+    gaps: "",
   });
   // 43 waits for a session that also runs 42.
   assert.equal(rows[2]?.session.usage, "also running");
@@ -155,6 +156,7 @@ test("a job of an unregistered session uses the lease cwd", () => {
     project: "allot",
     projectPath: "/home/user/work/allot/",
     usage: "",
+    gaps: "",
   });
 });
 

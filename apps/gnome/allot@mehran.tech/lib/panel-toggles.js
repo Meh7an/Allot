@@ -75,6 +75,12 @@ export function notificationToggles() {
       "update_available",
       "When a newer version of Allot is released.",
     ),
+    toggle(
+      "Work with no lease",
+      "notifications",
+      "unleased_load",
+      "When a session keeps the machine busy without a lease.",
+    ),
   ];
 }
 

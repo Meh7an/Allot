@@ -94,6 +94,12 @@ public sealed record NotificationToggles
     public bool KilledOutsideFlyout { get; set; }
 
     public bool UpdateAvailable { get; set; } = true;
+
+    /// <summary>
+    /// A session keeps the machine busy with no lease; off by default, as the flyout's No lease
+    /// line already shows it.
+    /// </summary>
+    public bool UnleasedLoad { get; set; }
 }
 
 [JsonSourceGenerationOptions(

@@ -105,6 +105,24 @@ fn is_unit_enum(variants: &[Value]) -> bool {
         .all(|variant| variant.get("const").is_some())
 }
 
+/// What an open enum reads a value it does not know as.
+pub(super) const UNKNOWN_VALUE: &str = "unknown";
+
+/// Whether a unit enum is open (`x-open-enum`): clients read a value they do not know as
+/// [`UNKNOWN_VALUE`] instead of rejecting the whole body, so allotd can add variants that
+/// older clients skip.
+pub(super) fn is_open(schema: &Value, variants: &[Value]) -> bool {
+    let open = schema["x-open-enum"] == Value::Bool(true);
+    assert!(
+        !open
+            || variants
+                .iter()
+                .all(|variant| enum_value(variant) != UNKNOWN_VALUE),
+        "an open enum cannot have a variant named {UNKNOWN_VALUE}"
+    );
+    open
+}
+
 /// The string serde writes for a unit enum variant.
 pub(super) fn enum_value(variant: &Value) -> &str {
     variant["const"].as_str().expect("enum values are strings")

@@ -364,6 +364,7 @@ Windows, panel on macOS and popup on GNOME and KDE)
 | `benchmark_finished` | Benchmark finished | When a benchmark you started ends. | On |
 | `job_finished` | Job finished | When any job ends. | Off |
 | `killed_outside_flyout` | Killed outside the {flyout} | When a job is stopped by something other than this {flyout}. | Off |
+| `unleased_load` | Work with no lease | When a session keeps the machine busy without a lease. | Off |
 
 When the OS blocks notifications for Allot, a banner at the top of the group: "Notifications for
 Allot are off in {Windows Settings}." with **Open notification settings** (on GNOME and KDE, the

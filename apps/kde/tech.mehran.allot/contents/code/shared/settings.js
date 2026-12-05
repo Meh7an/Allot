@@ -22,6 +22,8 @@
  * @property {boolean} job_finished
  * @property {boolean} killed_outside_flyout
  * @property {boolean} update_available
+ * @property {boolean} unleased_load
+ *   A session keeps the machine busy with no lease.
  */
 /**
  * What the popup remembers in `tray.json`, in the other apps' format.
@@ -47,6 +49,7 @@ export function defaultSettings() {
             job_finished: false,
             killed_outside_flyout: false,
             update_available: true,
+            unleased_load: false,
         },
         resources_expanded: false,
         first_run_done: false,

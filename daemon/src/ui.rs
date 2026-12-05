@@ -38,6 +38,7 @@ const ENDED_LIMIT: u32 = 100;
 struct Stored {
     first_session_at_ms: Option<i64>,
     cwds: HashMap<SessionKey, String>,
+    unleased: HashMap<SessionKey, SessionNotice>,
     recent: Vec<RecentRun>,
     notices: Vec<Notice>,
     session_notices: Vec<SessionNotice>,
@@ -78,17 +79,25 @@ pub async fn ui_state(state: &AppState, service: HealthResponse) -> Result<UiSta
         .iter()
         .map(|usage| usage.holder.session.clone())
         .collect();
+    let told = state.unleased();
     let mut stored = state
         .with_db(move |conn| {
             let mut cwds = HashMap::new();
+            let mut unleased = HashMap::new();
             for session in sessions {
                 if let Some(cwd) = repo::latest_cwd(conn, &session)? {
-                    cwds.insert(session, cwd);
+                    cwds.insert(session.clone(), cwd);
+                }
+                if told.contains(&session)
+                    && let Some(notice) = repo::latest_unleased_notice(conn, &session)?
+                {
+                    unleased.insert(session, notice);
                 }
             }
             Ok(Stored {
                 first_session_at_ms: repo::first_session_at_ms(conn)?,
                 cwds,
+                unleased,
                 recent: repo::recent_runs(conn, RECENT_RUNS, ESTIMATE_SCAN, history::stats)?,
                 notices: repo::recent_notices(conn, RECENT_NOTICES)?,
                 session_notices: repo::recent_session_notices(conn, RECENT_NOTICES)?,
@@ -126,6 +135,8 @@ pub async fn ui_state(state: &AppState, service: HealthResponse) -> Result<UiSta
                 session: usage.holder.session.clone(),
                 cwd: stored.cwds.remove(&usage.holder.session),
                 usage: usage.usage,
+                unleased: stored.unleased.remove(&usage.holder.session),
+                gaps: usage.gaps.clone(),
             })
             .collect(),
         active: active

@@ -34,9 +34,9 @@ use crate::{
     settings::{SettingValue, SettingsSpec},
     stop::{StopRecord, StoppedBy},
     types::{
-        Accuracy, BoundProcess, DriveUsage, EndCause, EnforcedLimits, Holder, IsolationKind,
-        JobClass, JobProfile, JobRun, Lease, LeaseBinding, LeaseId, LeaseIsolation, LeaseKind,
-        LeaseState, NoiseReport, NoticeId, ResourceUsage, SessionKey,
+        Accuracy, BoundProcess, DriveUsage, EndCause, EnforcedLimits, GapCause, Holder,
+        IsolationKind, JobClass, JobProfile, JobRun, Lease, LeaseBinding, LeaseId, LeaseIsolation,
+        LeaseKind, LeaseState, MeasurementGap, NoiseReport, NoticeId, ResourceUsage, SessionKey,
     },
     ui::{
         ActiveJob, CpuMeter, EndedLease, GpuMeter, JobProcess, Meters, Notice, NoticeKind,
@@ -220,6 +220,8 @@ fn session(key: &str, cwd: Option<&str>, usage: ResourceUsage) -> UiSession {
         session: SessionKey(key.into()),
         cwd: cwd.map(Into::into),
         usage,
+        unleased: None,
+        gaps: Vec::new(),
     }
 }
 
@@ -907,7 +909,7 @@ fn macos() -> UiState {
     }
 }
 
-fn scenarios() -> [(&'static str, UiState); 6] {
+fn scenarios() -> [(&'static str, UiState); 7] {
     [
         ("busy", busy()),
         ("benchmark", benchmark()),
@@ -915,7 +917,116 @@ fn scenarios() -> [(&'static str, UiState); 6] {
         ("first-run", first_run()),
         ("linux", linux()),
         ("macos", macos()),
+        ("unleased", unleased()),
     ]
+}
+
+/// An unleased-load notice raised `at_ago_ms` before [`NOW_MS`] for a load that began
+/// `since_ago_ms` before it.
+fn unleased_notice(
+    id: i64,
+    key: &str,
+    at_ago_ms: i64,
+    since_ago_ms: i64,
+    cores: f32,
+    busiest: Option<JobProcess>,
+    delivered: bool,
+) -> SessionNotice {
+    SessionNotice {
+        id: NoticeId(id),
+        session: SessionKey(key.into()),
+        kind: NoticeKind::UnleasedLoad,
+        at_ms: NOW_MS - at_ago_ms,
+        delivered_at_ms: delivered.then_some(NOW_MS - at_ago_ms + 2_000),
+        lease: None,
+        load: Some(UnleasedLoad {
+            since_ms: NOW_MS - since_ago_ms,
+            cores,
+            busiest,
+        }),
+    }
+}
+
+/// Work with no lease: two sessions busy with no lease (one already told), a quiet session, and
+/// a running build whose session's measurement may be missing load.
+fn unleased() -> UiState {
+    let train = unleased_notice(
+        22,
+        TRAINER,
+        3 * MINUTE_MS,
+        4 * MINUTE_MS,
+        3.5,
+        Some(JobProcess {
+            pid: 30_412,
+            name: "python.exe".into(),
+            exe: Some(r"C:\Python315\python.exe".into()),
+            bound: false,
+        }),
+        true,
+    );
+    let idle = unleased_notice(23, IDLE, 10_000, 70_000, 2.25, None, false);
+    let mut build_session = session(APP, Some(r"E:\work\app"), usage(6.5, 2_048, 0.0, 0));
+    build_session.gaps = vec![
+        MeasurementGap {
+            cause: GapCause::LeftJob,
+            pid: Some(31_200),
+            name: Some("pwsh.exe".into()),
+        },
+        MeasurementGap {
+            cause: GapCause::Launcher,
+            pid: Some(31_388),
+            name: Some("wsl.exe".into()),
+        },
+    ];
+    let mut train_session = session(
+        TRAINER,
+        Some(r"E:\work\ml-trainer"),
+        usage(3.25, 5_120, 0.0, 0),
+    );
+    train_session.unleased = Some(train.clone());
+    let mut idle_session = session(IDLE, None, usage(2.5, 768, 0.0, 0));
+    idle_session.unleased = Some(idle.clone());
+    let build = Lease {
+        bindings: vec![LeaseBinding {
+            tool_use_id: "toolu_01FixtureUnleasedBuild".into(),
+            bound_at_ms: NOW_MS - 61_000,
+            root: Some(BoundProcess {
+                pid: 18_240,
+                start_time: 1_792_824_658,
+            }),
+            guard: false,
+        }],
+        ..active_lease(
+            71,
+            holder(APP, 18_200),
+            "bash scripts/build.sh",
+            r"E:\work\app",
+            62_000,
+        )
+    };
+    UiState {
+        generated_at_ms: NOW_MS,
+        service: service(),
+        first_session_at_ms: Some(NOW_MS - 3 * 24 * 60 * MINUTE_MS),
+        sessions: vec![build_session, train_session, idle_session],
+        active: vec![ActiveJob {
+            lease: build,
+            process: Some(JobProcess {
+                pid: 18_240,
+                name: "bash.exe".into(),
+                exe: None,
+                bound: true,
+            }),
+            quiet_at_start: None,
+        }],
+        queue: Vec::new(),
+        meters: meters(48.0, 8.0, 4_096, vec![rtx(2.0, 0.0, 0)]),
+        recent: Vec::new(),
+        notices: Vec::new(),
+        session_notices: vec![idle, train],
+        ended: Vec::new(),
+        update: Some(update_status(UpdateState::UpToDate)),
+    }
 }
 
 /// The lease of a `cargo clippy` the user killed 20 s before [`NOW_MS`], bound to its shell.

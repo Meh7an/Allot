@@ -163,6 +163,11 @@ public sealed class FlyoutModel : Observable
             rows.Add(new IdleRow(idle));
         }
 
+        if (snapshot.Unleased is { } unleased)
+        {
+            rows.Add(new UnleasedRow(unleased));
+        }
+
         if (snapshot.Welcome is { } welcome)
         {
             rows.Add(new WelcomeRow(welcome));

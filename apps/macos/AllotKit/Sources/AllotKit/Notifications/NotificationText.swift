@@ -150,6 +150,33 @@ public enum NotificationText {
             target: nil)
     }
 
+    /// - Parameters:
+    ///   - notice: The unleased-load notice.
+    ///   - load: What it saw.
+    ///   - session: The notice's session, for its project.
+    public static func unleasedLoad(
+        _ notice: SessionNotice,
+        load: UnleasedLoad,
+        session: UiSession?
+    ) -> NotificationMessage {
+        let secs = UInt64(max(0, notice.atMs - load.sinceMs) / 1000)
+        var parts = ["About \(Format.cores(load.cores)) for \(Format.minutes(secs))"]
+        if let name = load.busiest?.name {
+            parts.append(name)
+        }
+        let project = Format.project(session?.cwd)
+        if !project.isEmpty {
+            parts.append(project)
+        }
+        return NotificationMessage(
+            kind: .unleasedLoad,
+            tag: "unleased-\(notice.id)",
+            title: "\(Format.shortId(notice.session)) is busy with no lease",
+            body: parts.joined(separator: " · "),
+            buttons: [],
+            target: nil)
+    }
+
     private static func connected(_ sessions: Int) -> String {
         switch sessions {
         case 0: "No Claude sessions are connected."
