@@ -147,6 +147,28 @@ brew uninstall allot
 
 `--purge` on the first command also removes `~/.allot`.
 
+## Guarding a script's launches
+
+The PreToolUse hook sees only the command line Claude runs, not what a script starts later. A
+script that launches jobs itself, such as a loop that starts one run after another, runs each
+launch through `allot guard --lease <id> -- <command>`:
+
+1. The guard finds its session from `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PID`, which Claude Code
+   sets for every Bash and PowerShell call and which reach every process below it, even one cut
+   from the tree. Without them it uses its nearest `claude` ancestor.
+2. allotd accepts only an active lease of that session (`POST /leases/{id}/guard`). Otherwise
+   the guard exits 125 and the command does not run, so the loop stops launching once its lease
+   ends. With allotd down nothing runs either.
+3. The guard's own process becomes a root of the lease, and the command runs as its child,
+   with its exit code passed on (127 when the program is not found). While it runs the lease
+   stays active, its tree counts in the session even where it no longer reaches Claude Code,
+   and Kill ends the command while the guard itself exits with the command's code.
+
+The hook never denies what a call runs through `allot guard`, since the guard checks the lease
+itself, and binds the call to that lease. Other commands on the same line are judged as usual.
+On Linux the guarded command does not move into the lease's scope of its own: the call's shell
+does when the hook bound the call.
+
 ## Stopping a job
 
 Kill (in the flyout, or `allot kill <id>`) works on an active lease, whichever session holds it:

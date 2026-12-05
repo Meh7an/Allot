@@ -32,7 +32,8 @@
         "root": {
           "pid": 31020,
           "start_time": 1792824625
-        }
+        },
+        "guard": false
       }
     ]
   },

@@ -738,17 +738,22 @@
  */
 
 /**
- * A command a lease covers, as the PreToolUse hook reported it, and the process tree it runs
- * as once that is found. A lease keeps one per reported tool call.
+ * A command a lease covers, as the PreToolUse hook or `allot guard` reported it, and the
+ * process tree it runs as once that is found. A lease keeps one per reported tool call and one
+ * per guard process.
  *
  * @typedef {object} LeaseBinding
  * @property {number} bound_at_ms
- *   When the hook reported the command, in milliseconds since the Unix epoch. Processes
- *   that started before it are never part of the command.
+ *   When the command was reported, in milliseconds since the Unix epoch. Processes that
+ *   started before it are never part of the command.
+ * @property {boolean} guard
+ *   Whether `allot guard` reported the command. Its root is the guard process from the
+ *   start and is never replaced; the command is the tree below it.
  * @property {BoundProcess | null} root
  *   Root of the command's process tree; `null` until it is found.
  * @property {string} tool_use_id
- *   Claude Code's ID for the tool call that runs the command.
+ *   Claude Code's ID for the tool call that runs the command, or, for a guard, an ID made
+ *   from the guard process.
  */
 
 /**
@@ -1744,6 +1749,7 @@ const TYPES = {
   LeaseBinding: {
     fields: {
       bound_at_ms: { type: "int64" },
+      guard: { type: "boolean", absent: false },
       root: { type: "BoundProcess", nullable: true, absent: null },
       tool_use_id: { type: "string" },
     },

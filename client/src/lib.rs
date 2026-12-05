@@ -16,9 +16,10 @@ use std::{
 use allot_shared::{
     api::{
         AcquireRequest, AcquireResponse, BindRequest, CanFitRequest, DeliveredResponse,
-        HealthResponse, HeartbeatResponse, HistoryResponse, HistoryRunsResponse, JobSummary,
-        KillResponse, LeaseQuery, LeasesResponse, NoticesResponse, RegisterSessionRequest,
-        ReleaseResponse, RemoveResponse, SessionsResponse, Verdict, WaitRequest,
+        GuardRequest, HealthResponse, HeartbeatResponse, HistoryResponse, HistoryRunsResponse,
+        JobSummary, KillResponse, LeaseQuery, LeasesResponse, NoticesResponse,
+        RegisterSessionRequest, ReleaseResponse, RemoveResponse, SessionsResponse, Verdict,
+        WaitRequest,
     },
     config::Config,
     paths::Paths,
@@ -350,6 +351,21 @@ impl Client {
     ) -> Result<()> {
         let path = format!("/leases/{}/bind?session={}", id.0, encode(&session.0));
         let url = self.url(&path);
+        self.execute(|http, token| http.post(&url).bearer_auth(token).json(request))
+            .await?;
+        Ok(())
+    }
+
+    /// `POST /leases/{id}/guard`: `allot guard` is about to run a command under the lease as a
+    /// child of `request.process`.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; `Http` with 403 when the lease belongs to another session or
+    /// holder, 404 for an unknown lease, 409 when the lease is not active, 422 when the request
+    /// names neither a session nor a holder.
+    pub async fn guard(&self, id: LeaseId, request: &GuardRequest) -> Result<()> {
+        let url = self.url(&format!("/leases/{}/guard", id.0));
         self.execute(|http, token| http.post(&url).bearer_auth(token).json(request))
             .await?;
         Ok(())

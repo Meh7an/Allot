@@ -11,6 +11,9 @@
 //! for another lease's report that came later, the children that may have started after it.
 //! Calls of one lease reported within a second of each other may swap roots, which keeps both
 //! under that lease.
+//!
+//! `allot guard` reports its own process as the root of the command it starts, so a guard
+//! binding has its root from the start, keeps it, and ends with it.
 
 use allot_shared::{
     platform::{ALLOT_BINARIES, CONSOLE_HOSTS},
@@ -55,8 +58,8 @@ pub enum BindOutcome {
 pub struct Claims {
     /// The roots of the other bindings.
     pub taken: Vec<BoundProcess>,
-    /// The earliest report of another lease of the same session after this binding's. A child
-    /// that may have started after it belongs to that report or a later one.
+    /// The earliest tool call another lease of the same session reported after this binding.
+    /// A child that may have started after it belongs to that call or a later one.
     pub next_report_ms: Option<i64>,
 }
 
@@ -75,7 +78,8 @@ impl Claims {
                     continue;
                 }
                 claims.taken.extend(bound.root);
-                if later_report && bound.bound_at_ms > binding.bound_at_ms {
+                // A guard starts no child of the holder, so its report claims none.
+                if later_report && !bound.guard && bound.bound_at_ms > binding.bound_at_ms {
                     claims.next_report_ms = Some(
                         claims
                             .next_report_ms
@@ -101,6 +105,9 @@ impl Claims {
 /// Finds the root of the command `binding` reports, run by `holder`, at `now_ms`, skipping
 /// what `claims` names.
 ///
+/// A guard binding keeps its root while it runs, waits while `table` predates the report, and
+/// has ended otherwise.
+///
 /// The current root is kept while it runs. Otherwise the root is the earliest running direct
 /// child of the holder that is not an `allot` binary or a console host, is allowed by `claims`,
 /// and started within [`REBIND_WINDOW_MS`] of the report, allowing [`START_TOLERANCE_MS`]
@@ -117,6 +124,13 @@ pub fn resolve(
         && table.is_running(root.pid, root.start_time)
     {
         return BindOutcome::Bound(root);
+    }
+    if binding.guard {
+        return if table.covers(binding.bound_at_ms) {
+            BindOutcome::Ended
+        } else {
+            BindOutcome::Pending
+        };
     }
     let replaces_by = binding
         .root
@@ -236,6 +250,7 @@ mod tests {
             tool_use_id: "toolu_01".into(),
             bound_at_ms: REPORT_MS,
             root,
+            guard: false,
         }
     }
 
@@ -447,7 +462,72 @@ mod tests {
             tool_use_id: tool_use_id.into(),
             bound_at_ms,
             root,
+            guard: false,
         }
+    }
+
+    /// A guard binding of `allot` PID 25, which started at 100 s, inside a command of the
+    /// session.
+    fn guarded() -> LeaseBinding {
+        LeaseBinding::guard(
+            BoundProcess {
+                pid: 25,
+                start_time: 100,
+            },
+            REPORT_MS,
+        )
+    }
+
+    #[test]
+    fn test_resolve_keeps_a_guard_root_while_it_runs_and_never_replaces_it() {
+        let guard = raw_process(25, Some(20), CLI_EXE, 100);
+        let shell = raw_process(20, Some(10), "bash.exe", 100);
+        let outcome = resolve(
+            &guarded(),
+            &holder(),
+            &table(&[shell.clone(), guard]),
+            200_000,
+            &Claims::default(),
+        );
+        assert_eq!(outcome, bound(25, 100));
+        // A new child of the holder is another command, not the guarded one.
+        let next = raw_process(30, Some(10), "bash.exe", 101);
+        let outcome = resolve(
+            &guarded(),
+            &holder(),
+            &table(&[shell, next]),
+            102_000,
+            &Claims::default(),
+        );
+        assert_eq!(outcome, BindOutcome::Ended);
+    }
+
+    #[test]
+    fn test_resolve_waits_for_a_sample_taken_after_the_guard_reported() {
+        let processes = [raw_process(10, Some(1), "claude.exe", 50)];
+        let before = ProcessTable::at(&processes, REPORT_MS - 400);
+        let outcome = resolve(
+            &guarded(),
+            &holder(),
+            &before,
+            REPORT_MS,
+            &Claims::default(),
+        );
+        assert_eq!(outcome, BindOutcome::Pending);
+        let after = ProcessTable::at(&processes, REPORT_MS + 5_000);
+        let outcome = resolve(&guarded(), &holder(), &after, REPORT_MS, &Claims::default());
+        assert_eq!(outcome, BindOutcome::Ended);
+    }
+
+    #[test]
+    fn test_claims_of_take_a_guard_root_but_not_its_report() {
+        let leases = [
+            lease_with(1, "s", vec![reported("a", 100_000, None)]),
+            lease_with(2, "s", vec![guarded()]),
+        ];
+        let claims = Claims::of(&leases, &leases[0], &leases[0].bindings[0]);
+        assert_eq!(claims.taken, [guarded().root.unwrap()]);
+        assert_eq!(claims.next_report_ms, None);
     }
 
     fn lease_with(id: i64, session: &str, bindings: Vec<LeaseBinding>) -> Lease {

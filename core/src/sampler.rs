@@ -88,8 +88,9 @@ pub struct Ties {
     /// runs a command in, by session ID. Orphans keep their session ID unless they start a
     /// session of their own.
     pub unix_sessions: HashMap<u32, SessionKey>,
-    /// Linux: the processes in a lease's cgroup scope, by the session holding the lease.
-    pub scoped: HashMap<u32, SessionKey>,
+    /// The processes a lease holds wherever they run, by the session holding the lease: those
+    /// in its Linux cgroup scope, and those below a running `allot guard` of the lease.
+    pub leased: HashMap<u32, SessionKey>,
 }
 
 /// One GPU adapter in a [`RawSample`].
@@ -215,16 +216,16 @@ impl SnapshotBuilder {
 
     /// Folds `raw` into the rolling windows and attributes its processes to `sessions`.
     pub fn build(&mut self, raw: RawSample, sessions: &[Holder]) -> Snapshot {
-        self.build_scoped(raw, sessions, HashMap::new())
+        self.build_leased(raw, sessions, HashMap::new())
     }
 
-    /// [`Self::build`], with the processes `scoped` names counted in their lease's session
+    /// [`Self::build`], with the processes `leased` names counted in their lease's session
     /// wherever they run.
-    pub fn build_scoped(
+    pub fn build_leased(
         &mut self,
         raw: RawSample,
         sessions: &[Holder],
-        scoped: HashMap<u32, SessionKey>,
+        leased: HashMap<u32, SessionKey>,
     ) -> Snapshot {
         self.cpu.push(raw.cpu_total_pct);
         self.gpus
@@ -232,7 +233,7 @@ impl SnapshotBuilder {
         self.remember_unix_sessions(&raw.processes, sessions);
         let ties = Ties {
             unix_sessions: self.unix_sessions.clone(),
-            scoped,
+            leased,
         };
         let (mut sessions, mut unattributed) = attribute(&raw.processes, sessions, &ties);
         reconcile_gpu(&raw.gpus, &mut sessions, &mut unattributed);
@@ -324,7 +325,7 @@ impl SnapshotBuilder {
 /// are matched on PID and start time, and the walk up stops at a parent that started after
 /// its child: Windows reuses PIDs, so such a parent is an unrelated process. A process the
 /// walk leaves out still belongs to a session through its holder's job, a Unix session of
-/// `ties`, or a lease scope of `ties`, in that order. A session whose root is not running is
+/// `ties`, or a lease of `ties` that holds it, in that order. A session whose root is not running is
 /// still listed, with zero usage.
 pub fn attribute(
     processes: &[RawProcess],
@@ -439,7 +440,7 @@ fn tied_session(
         process
             .session_id
             .and_then(|id| ties.unix_sessions.get(&id))
-            .or_else(|| ties.scoped.get(&process.pid))
+            .or_else(|| ties.leased.get(&process.pid))
             .and_then(|session| by_key.get(session).copied())
     })
 }
@@ -703,7 +704,7 @@ mod tests {
         ];
         let ties = Ties {
             unix_sessions: HashMap::from([(250, SessionKey("a".into()))]),
-            scoped: HashMap::from([
+            leased: HashMap::from([
                 (400, SessionKey("a".into())),
                 (500, SessionKey("gone".into())),
             ]),

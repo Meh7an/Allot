@@ -1430,6 +1430,7 @@ mod tests {
             tool_use_id: tool_use_id.into(),
             bound_at_ms,
             root: None,
+            guard: false,
         };
         assert_eq!(
             ledger
@@ -1499,6 +1500,7 @@ mod tests {
             tool_use_id: "toolu_02".into(),
             bound_at_ms: 2_000,
             root: None,
+            guard: false,
         };
         let bound = ledger.bind(LeaseId(1), &session("s"), binding).unwrap();
         assert_eq!(bound.isolation, Some(cgroup.clone()));
@@ -1911,6 +1913,7 @@ mod tests {
                 pid: 30_112,
                 start_time: 1,
             }),
+            guard: false,
         }];
         let bindings = active.bindings.clone();
         assert_eq!(ledger.restore(active, 10_000).unwrap().bindings, bindings);
@@ -1925,6 +1928,7 @@ mod tests {
             tool_use_id: "toolu_01AbC".into(),
             bound_at_ms: 900,
             root: None,
+            guard: false,
         }];
         assert_eq!(
             ledger.set_bindings(LeaseId(1), found.clone()).unwrap_err(),

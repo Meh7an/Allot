@@ -160,6 +160,7 @@ fn plan(table: &ProcessTable, root: u32, reported_at_ms: i64) -> (KillPlan, Hold
             pid: root,
             start_time: table.get(root).unwrap().start_time,
         }),
+        guard: false,
     };
     let protected = Protected::new(table, &holder, &[], own.pid);
     (KillPlan::new(&binding, table, protected).unwrap(), holder)

@@ -880,6 +880,7 @@ fn killed_lease() -> Lease {
                 pid: 31_020,
                 start_time: 1_792_824_625,
             }),
+            guard: false,
         }],
         ..active_lease(
             39,

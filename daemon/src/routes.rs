@@ -11,10 +11,11 @@ use allot_core::{
 use allot_shared::{
     api::{
         AcquireRequest, AcquireResponse, BindRequest, CanFitRequest, DeliveredResponse,
-        HealthResponse, HeartbeatResponse, HistoryResponse, HistoryRunsQuery, HistoryRunsResponse,
-        KillResponse, KilledProcess, LeaseOwner, LeaseQuery, LeasesResponse, NextReservation,
-        NoticesResponse, ProfileSpec, RegisterSessionRequest, ReleaseResponse, RemoveResponse,
-        RunReport, SessionsResponse, ShutdownRequest, UnkilledProcess, Verdict, WaitRequest,
+        GuardRequest, HealthResponse, HeartbeatResponse, HistoryResponse, HistoryRunsQuery,
+        HistoryRunsResponse, KillResponse, KilledProcess, LeaseOwner, LeaseQuery, LeasesResponse,
+        NextReservation, NoticesResponse, ProfileSpec, RegisterSessionRequest, ReleaseResponse,
+        RemoveResponse, RunReport, SessionsResponse, ShutdownRequest, UnkilledProcess, Verdict,
+        WaitRequest,
     },
     config::{Config, Sizing},
     stop::StopRecord,
@@ -87,6 +88,7 @@ pub fn router(state: AppState) -> Router {
         .route("/leases/{id}/heartbeat", post(heartbeat))
         .route("/leases/{id}/wait", post(wait))
         .route("/leases/{id}/bind", post(bind))
+        .route("/leases/{id}/guard", post(guard))
         .route("/leases/{id}/kill", post(kill))
         .route("/leases/{id}/remove", post(remove))
         .route("/notices", get(notices))
@@ -675,6 +677,7 @@ async fn bind(
         tool_use_id: request.tool_use_id,
         bound_at_ms: now_ms(),
         root: None,
+        guard: false,
     };
     let tool_use_id = binding.tool_use_id.clone();
     let mut ledger = state.ledger.lock().await;
@@ -701,6 +704,53 @@ async fn bind(
     scopes::follow_command(&state, id, granted_at_ms, &holder, profile);
     let command = clipped(request.command.unwrap_or_default(), MAX_LABEL_CHARS);
     tracing::info!(lease = id.0, tool_use_id, command, "command reported");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Records that `allot guard` is about to run a command under an active lease as a child of
+/// its own process, which stays the command's root while it runs. The guard names its session,
+/// its holder's PID, or both, and either one that differs from the lease's holder refuses it.
+async fn guard(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(request): Json<GuardRequest>,
+) -> Result<StatusCode, AppError> {
+    if request.session.is_none() && request.holder_pid.is_none() {
+        return Err(AppError::Validation(
+            "a guard names its session, its holder's PID, or both".to_owned(),
+        ));
+    }
+    let id = LeaseId(id);
+    let mut ledger = state.ledger.lock().await;
+    let Some(holder) = tracked(&ledger, id).map(|lease| lease.holder.clone()) else {
+        drop(ledger);
+        return Err(untracked(&state, id).await);
+    };
+    let other_session = request
+        .session
+        .as_ref()
+        .is_some_and(|session| session != &holder.session);
+    let other_holder = request.holder_pid.is_some_and(|pid| pid != holder.pid);
+    if other_session || other_holder {
+        return Err(AppError::Forbidden(format!(
+            "lease {} is held by another Claude session",
+            id.0
+        )));
+    }
+    let binding = LeaseBinding::guard(request.process, now_ms());
+    let bindings = ledger.bind(id, &holder.session, binding)?.bindings.clone();
+    // Written under the ledger lock, so a sample's rebind cannot overwrite a newer report.
+    state
+        .with_db(move |conn| repo::set_bindings(conn, id, &bindings))
+        .await?;
+    drop(ledger);
+    let command = clipped(request.command.unwrap_or_default(), MAX_LABEL_CHARS);
+    tracing::info!(
+        lease = id.0,
+        pid = request.process.pid,
+        command,
+        "guarded command reported"
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 

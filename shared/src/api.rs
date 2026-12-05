@@ -7,8 +7,8 @@ use crate::{
     settings::{SettingValue, SettingsSpec},
     stop::StoppedBy,
     types::{
-        EndCause, Holder, JobClass, JobProfile, JobRun, Lease, LeaseKind, LeaseState, NoiseReport,
-        SessionKey, SessionUsage,
+        BoundProcess, EndCause, Holder, JobClass, JobProfile, JobRun, Lease, LeaseKind, LeaseState,
+        NoiseReport, SessionKey, SessionUsage,
     },
     ui::Notice,
 };
@@ -273,6 +273,25 @@ pub struct BindRequest {
     /// Claude Code's ID for the tool call that runs the command.
     pub tool_use_id: String,
     /// The command as the hook saw it, for the log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+}
+
+/// Body of `POST /leases/{id}/guard`: `allot guard` is about to run a command under the lease
+/// as a child of `process`. The caller names its session, its holder's PID, or both, and
+/// allotd refuses when either differs from the lease's holder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuardRequest {
+    /// The guard process, which stays the root of the command's tree while it runs.
+    pub process: BoundProcess,
+    /// Session the caller runs in, from `CLAUDE_CODE_SESSION_ID`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionKey>,
+    /// PID of the Claude Code process the caller runs under, from `CLAUDE_PID` or its
+    /// nearest `claude` ancestor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holder_pid: Option<u32>,
+    /// The command it runs, for the log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
 }

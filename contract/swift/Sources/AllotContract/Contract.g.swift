@@ -1216,23 +1216,38 @@ public struct Lease: Codable, Sendable, Equatable {
     }
 }
 
-/// A command a lease covers, as the PreToolUse hook reported it, and the process tree it runs
-/// as once that is found. A lease keeps one per reported tool call.
+/// A command a lease covers, as the PreToolUse hook or `allot guard` reported it, and the
+/// process tree it runs as once that is found. A lease keeps one per reported tool call and one
+/// per guard process.
 public struct LeaseBinding: Codable, Sendable, Equatable {
-    /// When the hook reported the command, in milliseconds since the Unix epoch. Processes
-    /// that started before it are never part of the command.
+    /// When the command was reported, in milliseconds since the Unix epoch. Processes that
+    /// started before it are never part of the command.
     public let boundAtMs: Int64
+
+    /// Whether `allot guard` reported the command. Its root is the guard process from the
+    /// start and is never replaced; the command is the tree below it.
+    public let `guard`: Bool
 
     /// Root of the command's process tree; `nil` until it is found.
     public let root: BoundProcess?
 
-    /// Claude Code's ID for the tool call that runs the command.
+    /// Claude Code's ID for the tool call that runs the command, or, for a guard, an ID made
+    /// from the guard process.
     public let toolUseId: String
 
     private enum CodingKeys: String, CodingKey {
         case boundAtMs = "bound_at_ms"
+        case `guard`
         case root
         case toolUseId = "tool_use_id"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.boundAtMs = try container.decode(Int64.self, forKey: .boundAtMs)
+        self.`guard` = try container.decodeIfPresent(Bool.self, forKey: .`guard`) ?? false
+        self.root = try container.decodeIfPresent(BoundProcess.self, forKey: .root)
+        self.toolUseId = try container.decode(String.self, forKey: .toolUseId)
     }
 }
 

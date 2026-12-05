@@ -18,14 +18,16 @@ use allot_core::sampler::RawProcess;
 use allot_shared::{
     api::{
         AcquireRequest, AcquireResponse, BenchmarkProgress, BindRequest, CanFitRequest,
-        DeliveredResponse, HealthResponse, HeartbeatResponse, HistoryResponse, HistoryRunsResponse,
-        KillResponse, LeasesResponse, NoticesResponse, ProfileSpec, RegisterSessionRequest,
-        ReleaseResponse, RemoveResponse, SessionsResponse, Verdict, WaitRequest,
+        DeliveredResponse, GuardRequest, HealthResponse, HeartbeatResponse, HistoryResponse,
+        HistoryRunsResponse, KillResponse, LeasesResponse, NoticesResponse, ProfileSpec,
+        RegisterSessionRequest, ReleaseResponse, RemoveResponse, SessionsResponse, Verdict,
+        WaitRequest,
     },
     config::Config,
+    platform::CLI_EXE,
     types::{
         BoundProcess, EndCause, GapCause, Holder, JobClass, JobProfile, Lease, LeaseBinding,
-        LeaseId, LeaseKind, LeaseState, ResourceUsage, Snapshot,
+        LeaseId, LeaseKind, LeaseState, ResourceUsage, SessionKey, Snapshot,
     },
     ui::{Notice, UiState},
 };
@@ -415,6 +417,7 @@ async fn test_lease_bound_to_an_idle_looking_script_lasts_while_its_root_runs() 
             tool_use_id: "toolu_script".into(),
             bound_at_ms: i64::try_from(script.start_time * 1_000).unwrap(),
             root: Some(script),
+            guard: false,
         };
         repo::set_bindings(conn, id, &[binding]).unwrap();
         stored = Some(id);
@@ -1406,6 +1409,10 @@ impl Daemon {
         send(self.post(&format!("/leases/{}/kill", id.0))).await
     }
 
+    async fn guard(&self, id: LeaseId, request: &GuardRequest) -> Response {
+        send(self.post(&format!("/leases/{}/guard", id.0)).json(request)).await
+    }
+
     async fn remove(&self, id: LeaseId) -> Response {
         send(self.post(&format!("/leases/{}/remove", id.0))).await
     }
@@ -1614,6 +1621,146 @@ async fn test_kill_also_ends_what_the_command_moved_out_of_its_tree() {
         #[cfg(unix)]
         assert_eq!(status.signal(), Some(15));
     }
+    daemon.stop().await;
+}
+
+/// A guard request for `process` that names `session` and `holder_pid`.
+fn guard_request(
+    process: BoundProcess,
+    session: Option<&str>,
+    holder_pid: Option<u32>,
+) -> GuardRequest {
+    GuardRequest {
+        process,
+        session: session.map(|session| SessionKey(session.into())),
+        holder_pid,
+        command: Some("make".into()),
+    }
+}
+
+/// `allot guard` as PID `pid`, in a script tree whose parent exited.
+fn guard_process(pid: u32, start_time: u64) -> RawProcess {
+    RawProcess {
+        parent_pid: Some(999_999),
+        name: CLI_EXE.into(),
+        ..process(pid, start_time)
+    }
+}
+
+#[tokio::test]
+async fn test_guard_binds_its_process_only_to_an_active_lease_of_its_session() {
+    let daemon = Daemon::start().await;
+    let active = daemon.acquire_build(alice(), 0).await.lease;
+    let queued = daemon.acquire_build(bob(), 0).await.lease;
+    assert_eq!(queued.state, LeaseState::Queued);
+    let first = BoundProcess {
+        pid: 31_000,
+        start_time: 1_000,
+    };
+    let second = BoundProcess {
+        pid: 31_001,
+        start_time: 1_000,
+    };
+    for guard in [first, second] {
+        daemon.add_process(guard_process(guard.pid, guard.start_time));
+    }
+    let refused = [
+        (active.id, guard_request(first, Some("bob"), None)),
+        (active.id, guard_request(first, None, Some(BOB_PID))),
+        (
+            active.id,
+            guard_request(first, Some("alice"), Some(BOB_PID)),
+        ),
+    ];
+    for (id, request) in refused {
+        let response = daemon.guard(id, &request).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{request:?}");
+    }
+    let nobody = guard_request(first, None, None);
+    let response = daemon.guard(active.id, &nobody).await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let bobs = guard_request(first, Some("bob"), Some(BOB_PID));
+    let response = daemon.guard(queued.id, &bobs).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let alices = guard_request(first, Some("alice"), None);
+    let response = daemon.guard(LeaseId(404), &alices).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let response = daemon
+        .guard(
+            active.id,
+            &guard_request(first, Some("alice"), Some(ALICE_PID)),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let response = daemon
+        .guard(active.id, &guard_request(second, None, Some(ALICE_PID)))
+        .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let bindings = daemon.leases("?state=active").await[0].bindings.clone();
+    let roots: Vec<(Option<BoundProcess>, bool)> = bindings
+        .iter()
+        .map(|binding| (binding.root, binding.guard))
+        .collect();
+    assert_eq!(roots, [(Some(first), true), (Some(second), true)]);
+
+    let released = daemon
+        .delete(&format!("/leases/{}?session=alice", active.id.0))
+        .await;
+    assert_eq!(released.status(), StatusCode::OK);
+    let response = daemon.guard(active.id, &alices).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn test_kill_ends_the_guarded_command_and_spares_the_guard() {
+    let daemon = Daemon::start().await;
+    let lease = daemon.acquire_build(alice(), 0).await.lease;
+    let mut guard = Helper::spawn();
+    daemon.add_process(RawProcess {
+        name: CLI_EXE.into(),
+        ..guard.as_child_of(999_999)
+    });
+    let root = BoundProcess {
+        pid: guard.pid(),
+        start_time: guard.start_time,
+    };
+    let request = guard_request(root, Some("alice"), Some(ALICE_PID));
+    assert_eq!(
+        daemon.guard(lease.id, &request).await.status(),
+        StatusCode::NO_CONTENT
+    );
+    let mut command = Helper::spawn();
+    daemon.add_process(command.as_child_of(guard.pid()));
+    // The guarded tree counts in alice's session although it no longer reaches her holder.
+    eventually("the guarded command in alice's session", || async {
+        let snapshot: Snapshot = daemon.get("/snapshot").await.json().await.unwrap();
+        snapshot.sessions.iter().any(|session| {
+            session.holder == alice()
+                && session
+                    .processes
+                    .iter()
+                    .any(|process| process.pid == command.pid())
+        })
+    })
+    .await;
+
+    let response = daemon.kill(lease.id).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let killed: KillResponse = response.json().await.unwrap();
+    let terminated: Vec<u32> = killed
+        .terminated
+        .iter()
+        .map(|process| process.pid)
+        .collect();
+    assert_eq!(terminated, [command.pid()]);
+    let status = command.exit_status();
+    #[cfg(windows)]
+    assert_eq!(status.code(), Some(-1));
+    #[cfg(unix)]
+    assert_eq!(status.signal(), Some(15));
+    assert!(guard.child.try_wait().unwrap().is_none());
     daemon.stop().await;
 }
 

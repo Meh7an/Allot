@@ -180,6 +180,7 @@ mod tests {
                 tool_use_id: tool_use_id.into(),
                 bound_at_ms: 1_793_000_000_000,
                 root: None,
+                guard: false,
             }],
             ..lease(id, LeaseState::Active, cpu())
         }

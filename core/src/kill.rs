@@ -5,6 +5,9 @@
 //! next statement in between. On Windows a killed parent's children keep its PID as their
 //! parent PID, so later sweeps still find processes a dying parent started at the last moment.
 //! Unix re-parents them instead, so a Unix kill also follows the sessions the tree leads.
+//!
+//! A command run through `allot guard` is the tree below the guard process. The guard itself
+//! is an `allot` binary and keeps running: it ends once its command ends, and passes on how.
 
 use std::collections::{HashMap, HashSet};
 
@@ -36,7 +39,7 @@ pub struct KillTarget {
     pub start_time: u64,
     /// Executable name.
     pub name: String,
-    /// Levels below the bound root, which is 0.
+    /// Levels below the bound root, which is 0; below a guard, its children are 0.
     pub depth: u32,
 }
 
@@ -179,6 +182,8 @@ impl Protected {
 pub struct KillPlan {
     bound_at_ms: i64,
     protected: Protected,
+    /// The guard whose children the plan takes, though it keeps running itself.
+    guard: Option<ProcessKey>,
     /// Every process planned so far: parents before children within one growth step.
     planned: Vec<KillTarget>,
     spared: Vec<Spared>,
@@ -189,7 +194,8 @@ pub struct KillPlan {
 }
 
 impl KillPlan {
-    /// Plans the kill of the tree under `binding`'s root, as `table` shows it.
+    /// Plans the kill of the tree under `binding`'s root, as `table` shows it; for a guard
+    /// binding, of the trees below the guard, including children it starts later.
     ///
     /// Protected processes and processes older than the report are left running with
     /// everything below them.
@@ -197,7 +203,7 @@ impl KillPlan {
     /// # Errors
     ///
     /// A [`KillRefusal`] when the binding has no root, the root is not running, is protected,
-    /// or started before the report.
+    /// or started before the report. A guard root is neither checked for protection nor age.
     pub fn new(
         binding: &LeaseBinding,
         table: &ProcessTable,
@@ -208,6 +214,12 @@ impl KillPlan {
             .get(root.pid)
             .filter(|node| node.start_time == root.start_time)
             .ok_or(KillRefusal::RootGone { pid: root.pid })?;
+        if binding.guard {
+            let mut plan = Self::with_tops(binding.bound_at_ms, protected, Vec::new());
+            plan.guard = Some(key(node));
+            plan.grow(table);
+            return Ok(plan);
+        }
         if protected.covers(node) {
             return Err(KillRefusal::RootProtected {
                 pid: node.pid,
@@ -220,16 +232,21 @@ impl KillPlan {
                 name: node.name.clone(),
             });
         }
-        let mut plan = Self {
-            bound_at_ms: binding.bound_at_ms,
+        let mut plan = Self::with_tops(binding.bound_at_ms, protected, vec![target(node, 0)]);
+        plan.grow(table);
+        Ok(plan)
+    }
+
+    fn with_tops(bound_at_ms: i64, protected: Protected, planned: Vec<KillTarget>) -> Self {
+        Self {
+            bound_at_ms,
             protected,
-            planned: vec![target(node, 0)],
+            guard: None,
+            planned,
             spared: Vec::new(),
             spared_keys: HashSet::new(),
             session_leaders: HashMap::new(),
-        };
-        plan.grow(table);
-        Ok(plan)
+        }
     }
 
     /// Plans the kill of what `lease`'s commands moved out of the process tree (Windows): the
@@ -297,14 +314,8 @@ impl KillPlan {
             return None;
         }
         tops.sort_by_key(|node| (node.start_time, node.pid));
-        let mut plan = Self {
-            bound_at_ms: first_report_ms,
-            protected,
-            planned: tops.into_iter().map(|node| target(node, 0)).collect(),
-            spared: Vec::new(),
-            spared_keys: HashSet::new(),
-            session_leaders: HashMap::new(),
-        };
+        let tops = tops.into_iter().map(|node| target(node, 0)).collect();
+        let mut plan = Self::with_tops(first_report_ms, protected, tops);
         plan.grow(table);
         Some(plan)
     }
@@ -414,37 +425,49 @@ impl KillPlan {
         !adopted.is_empty()
     }
 
-    /// Adds every unplanned descendant of a planned process, skipping protected and old ones
-    /// with everything below them.
+    /// Adds every unplanned descendant of a planned process, and every new child of the guard,
+    /// skipping protected and old ones with everything below them.
     fn grow(&mut self, table: &ProcessTable) {
         let mut seen: HashSet<ProcessKey> = self
             .planned
             .iter()
             .map(|target| (target.pid, target.start_time))
+            .chain(self.spared_keys.iter().copied())
             .collect();
+        if let Some((pid, start_time)) = self.guard {
+            self.place_children(table.children_of(pid, start_time), 0, &mut seen);
+        }
         let mut next = 0;
         while next < self.planned.len() {
             let parent = &self.planned[next];
-            let depth = parent.depth + 1;
-            let mut children: Vec<&ProcessNode> = table
-                .children_of(parent.pid, parent.start_time)
-                .filter(|child| seen.insert((child.pid, child.start_time)))
-                .collect();
-            children.sort_by_key(|child| (child.start_time, child.pid));
-            for child in children {
-                let reason = if self.protected.covers(child) {
-                    Some(SpareReason::Protected)
-                } else if started_before(child, self.bound_at_ms) {
-                    Some(SpareReason::OlderThanReport)
-                } else {
-                    None
-                };
-                match reason {
-                    Some(reason) => self.spare(child, reason),
-                    None => self.planned.push(target(child, depth)),
-                }
-            }
+            let (pid, start_time, depth) = (parent.pid, parent.start_time, parent.depth + 1);
+            self.place_children(table.children_of(pid, start_time), depth, &mut seen);
             next += 1;
+        }
+    }
+
+    /// Plans the `children` not `seen` yet at `depth`, earliest first, or spares them.
+    fn place_children<'a>(
+        &mut self,
+        children: impl Iterator<Item = &'a ProcessNode>,
+        depth: u32,
+        seen: &mut HashSet<ProcessKey>,
+    ) {
+        let mut children: Vec<&ProcessNode> =
+            children.filter(|child| seen.insert(key(child))).collect();
+        children.sort_by_key(|child| (child.start_time, child.pid));
+        for child in children {
+            let reason = if self.protected.covers(child) {
+                Some(SpareReason::Protected)
+            } else if started_before(child, self.bound_at_ms) {
+                Some(SpareReason::OlderThanReport)
+            } else {
+                None
+            };
+            match reason {
+                Some(reason) => self.spare(child, reason),
+                None => self.planned.push(target(child, depth)),
+            }
         }
     }
 
@@ -504,6 +527,7 @@ mod tests {
             tool_use_id: "toolu_01".into(),
             bound_at_ms: REPORT_MS,
             root: Some(BoundProcess { pid, start_time }),
+            guard: false,
         }
     }
 
@@ -558,6 +582,58 @@ mod tests {
         let depths: Vec<u32> = targets.iter().map(|target| target.depth).collect();
         assert_eq!(depths, [0, 1, 1, 2, 3, 3]);
         assert!(plan.spared().is_empty());
+    }
+
+    /// A script (PID 22) running `allot guard` (PID 26), which runs a build (PID 27).
+    fn guarded_command() -> Vec<RawProcess> {
+        vec![
+            raw_process(20, Some(10), "bash.exe", 101),
+            raw_process(22, Some(20), "bash.exe", 101),
+            raw_process(26, Some(22), CLI_EXE, 102),
+            raw_process(27, Some(26), "cargo.exe", 102),
+            raw_process(28, Some(27), "rustc.exe", 103),
+        ]
+    }
+
+    fn guard_binding() -> LeaseBinding {
+        LeaseBinding::guard(
+            BoundProcess {
+                pid: 26,
+                start_time: 102,
+            },
+            REPORT_MS + 1_500,
+        )
+    }
+
+    #[test]
+    fn test_plan_of_a_guard_takes_its_tree_but_not_the_guard_or_the_script() {
+        let table = with(&guarded_command());
+        let mut plan = plan(&table, &guard_binding()).unwrap();
+        let targets = plan.sweep(&table);
+        assert_eq!(pids(&targets), [27, 28]);
+        let depths: Vec<u32> = targets.iter().map(|target| target.depth).collect();
+        assert_eq!(depths, [0, 1]);
+        assert!(plan.spared().is_empty());
+    }
+
+    #[test]
+    fn test_plan_of_a_guard_takes_a_child_it_starts_after_the_plan() {
+        let mut processes = guarded_command();
+        processes.truncate(3);
+        let mut plan = plan(&with(&processes), &guard_binding()).unwrap();
+        assert!(plan.planned().is_empty());
+        let targets = plan.sweep(&with(&guarded_command()));
+        assert_eq!(pids(&targets), [27, 28]);
+    }
+
+    #[test]
+    fn test_plan_of_a_guard_that_exited_is_refused_softly() {
+        let mut processes = guarded_command();
+        processes.truncate(2);
+        assert_eq!(
+            plan(&with(&processes), &guard_binding()).unwrap_err(),
+            KillRefusal::RootGone { pid: 26 }
+        );
     }
 
     #[test]

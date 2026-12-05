@@ -876,13 +876,18 @@
       ]
     },
     "LeaseBinding": {
-      "description": "A command a lease covers, as the PreToolUse hook reported it, and the process tree it runs\nas once that is found. A lease keeps one per reported tool call.",
+      "description": "A command a lease covers, as the PreToolUse hook or `allot guard` reported it, and the\nprocess tree it runs as once that is found. A lease keeps one per reported tool call and one\nper guard process.",
       "type": "object",
       "properties": {
         "bound_at_ms": {
-          "description": "When the hook reported the command, in milliseconds since the Unix epoch. Processes\nthat started before it are never part of the command.",
+          "description": "When the command was reported, in milliseconds since the Unix epoch. Processes that\nstarted before it are never part of the command.",
           "type": "integer",
           "format": "int64"
+        },
+        "guard": {
+          "description": "Whether `allot guard` reported the command. Its root is the guard process from the\nstart and is never replaced; the command is the tree below it.",
+          "type": "boolean",
+          "default": false
         },
         "root": {
           "description": "Root of the command's process tree; `None` until it is found.",
@@ -896,7 +901,7 @@
           ]
         },
         "tool_use_id": {
-          "description": "Claude Code's ID for the tool call that runs the command.",
+          "description": "Claude Code's ID for the tool call that runs the command, or, for a guard, an ID made\nfrom the guard process.",
           "type": "string"
         }
       },

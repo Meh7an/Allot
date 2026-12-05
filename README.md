@@ -226,6 +226,7 @@ to the tray icon on whichever edge the taskbar is: bottom, top, left or right.
 | `allot history [FINGERPRINT]` | Median, p90, and max of what past jobs used, or the runs of one job. |
 | `allot classes` | The heavy-command rules, class profiles, and presets in effect. |
 | `allot kill ID` / `allot remove ID` | Stop a running job, or take a queued one out of the queue. |
+| `allot guard --lease ID -- CMD` | Run a command only while lease `ID` of this Claude session is active, as part of it. For scripts that start jobs themselves. |
 | `allot daemon start\|stop\|status` | Control allotd. `stop` keeps it stopped until a start; `status` never starts it. |
 | `allot doctor` | Check the install and say what to fix. Changes nothing. |
 | `allot update [--check]` | Install the latest release, or only say whether one exists. |

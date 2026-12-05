@@ -504,7 +504,7 @@ fn notice((lease, delivered_at_ms): (Lease, Option<i64>)) -> anyhow::Result<Noti
         tool_use_id: lease
             .bindings
             .into_iter()
-            .last()
+            .rfind(|binding| !binding.guard)
             .map(|binding| binding.tool_use_id),
         ended_at_ms,
         delivered_at_ms,
@@ -1363,6 +1363,7 @@ mod tests {
             tool_use_id: "toolu_01AbC".into(),
             bound_at_ms: 2_500,
             root,
+            guard: false,
         }
     }
 
@@ -1376,7 +1377,19 @@ mod tests {
             tool_use_id: "toolu_02XyZ".into(),
             bound_at_ms: 4_000,
             root: None,
+            guard: false,
         }
+    }
+
+    /// The `allot guard` PID 30,200 reported after both tool calls.
+    fn guard() -> LeaseBinding {
+        LeaseBinding::guard(
+            BoundProcess {
+                pid: 30_200,
+                start_time: 1_793_000_014,
+            },
+            4_500,
+        )
     }
 
     #[test]
@@ -1402,6 +1415,9 @@ mod tests {
         let listed = list_leases(&mut conn, &LeaseQuery::default()).unwrap();
         assert_eq!(listed[0].bindings, both);
 
+        let guarded = [next_report(), guard()];
+        assert!(set_bindings(&mut conn, id, &guarded).unwrap());
+        assert_eq!(get_lease(&mut conn, id).unwrap().unwrap().bindings, guarded);
         assert!(set_bindings(&mut conn, id, &[next_report()]).unwrap());
         assert_eq!(
             get_lease(&mut conn, id).unwrap().unwrap().bindings,
@@ -1415,9 +1431,10 @@ mod tests {
     fn test_notice_of_a_bound_lease_names_its_newest_tool_call() {
         let mut conn = memory_conn();
         let id = active_lease(&mut conn, "s1");
-        set_bindings(&mut conn, id, &[binding(Some(ROOT)), next_report()]).unwrap();
+        let bindings = [binding(Some(ROOT)), next_report(), guard()];
+        set_bindings(&mut conn, id, &bindings).unwrap();
         let ended = end_lease(&mut conn, id, EndCause::Killed, 5_000, "killed").unwrap();
-        assert_eq!(ended.unwrap().bindings.len(), 2);
+        assert_eq!(ended.unwrap().bindings.len(), 3);
         let pending = undelivered_notices(&mut conn, &SessionKey("s1".into())).unwrap();
         assert_eq!(pending[0].tool_use_id.as_deref(), Some("toolu_02XyZ"));
         let recent = recent_notices(&mut conn, 5).unwrap();

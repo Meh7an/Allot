@@ -3,13 +3,14 @@
 //! The line is split into simple commands the way bash or PowerShell would, approximately:
 //! quotes and escapes are honored, and `&& || ; | &`, newlines, parentheses, braces, `$(`
 //! and bash backticks all separate commands. Each simple command is unwrapped (`sudo`,
-//! `time`, `env`, `npx`, `uv run`, ...), nested shells (`bash -c`, `cmd /c`, `pwsh -Command`)
-//! are classified recursively, and the result is matched against the configured rules.
+//! `time`, `env`, `npx`, `uv run`, `allot guard --lease N --`, ...), nested shells (`bash -c`,
+//! `cmd /c`, `pwsh -Command`) are classified recursively, and the result is matched against the
+//! configured rules.
 
 pub use allot_shared::explain::Shell;
 use allot_shared::{
     config::{ClassifierConfig, HeavyRule},
-    types::JobClass,
+    types::{JobClass, LeaseId},
 };
 
 const PROGRAM_EXTENSIONS: [&str; 6] = [".exe", ".cmd", ".bat", ".com", ".ps1", ".sh"];
@@ -61,6 +62,8 @@ pub struct SimpleCommand {
     pub command: String,
     /// How the rules treat it.
     pub matched: CommandMatch,
+    /// The lease it runs under when it runs through `allot guard --lease N`.
+    pub guard: Option<LeaseId>,
 }
 
 /// Classifies command lines against the rules of a [`ClassifierConfig`].
@@ -83,6 +86,12 @@ enum Unwrapped<'a> {
     Empty,
 }
 
+/// A simple command unwrapped, and the lease of the `allot guard` it runs through, if any.
+struct Unwrapping<'a> {
+    unwrapped: Unwrapped<'a>,
+    guard: Option<LeaseId>,
+}
+
 impl Classifier {
     /// Prepares the rules of `config` for matching.
     pub fn new(config: &ClassifierConfig) -> Self {
@@ -103,7 +112,12 @@ impl Classifier {
 
     /// Classifies `line` as written for `shell`.
     pub fn classify(&self, line: &str, shell: Shell) -> Classification {
-        let commands = self.explain(line, shell);
+        self.classify_commands(&self.explain(line, shell))
+    }
+
+    /// Classifies a line from its simple `commands`, as [`Self::explain`] lists them; leaving
+    /// some out classifies the rest.
+    pub fn classify_commands(&self, commands: &[SimpleCommand]) -> Classification {
         let mut heavy = commands.iter().filter_map(|simple| match simple.matched {
             CommandMatch::Heavy { rule_index } => Some((&self.rules[rule_index].rule, simple)),
             _ => None,
@@ -123,22 +137,32 @@ impl Classifier {
     /// nested shells in place of the shell, and how the rules treat each.
     pub fn explain(&self, line: &str, shell: Shell) -> Vec<SimpleCommand> {
         let mut commands = Vec::new();
-        self.collect(line, shell, 0, &mut commands);
+        self.collect(line, shell, 0, None, &mut commands);
         commands
     }
 
-    fn collect(&self, line: &str, shell: Shell, depth: usize, commands: &mut Vec<SimpleCommand>) {
+    fn collect(
+        &self,
+        line: &str,
+        shell: Shell,
+        depth: usize,
+        guard: Option<LeaseId>,
+        commands: &mut Vec<SimpleCommand>,
+    ) {
         if depth > MAX_NESTING {
             return;
         }
         for words in split_commands(line, shell) {
-            match unwrap(&words) {
+            let unwrapping = unwrap(&words);
+            let guard = unwrapping.guard.or(guard);
+            match unwrapping.unwrapped {
                 Unwrapped::Nested(script, nested_shell) => {
-                    self.collect(&script, nested_shell, depth + 1, commands);
+                    self.collect(&script, nested_shell, depth + 1, guard, commands);
                 }
                 Unwrapped::Command(command) => commands.push(SimpleCommand {
                     command: words.join(" "),
                     matched: self.match_command(command),
+                    guard,
                 }),
                 Unwrapped::Empty => {}
             }
@@ -293,8 +317,14 @@ fn split_commands(line: &str, shell: Shell) -> Vec<Vec<String>> {
 }
 
 /// Strips environment assignments and wrapper programs, or finds the script of a nested
-/// shell.
-fn unwrap(words: &[String]) -> Unwrapped<'_> {
+/// shell, noting the lease of an `allot guard` among the wrappers.
+fn unwrap(words: &[String]) -> Unwrapping<'_> {
+    let mut guard = None;
+    let unwrapped = unwrap_noting(words, &mut guard);
+    Unwrapping { unwrapped, guard }
+}
+
+fn unwrap_noting<'a>(words: &'a [String], guard: &mut Option<LeaseId>) -> Unwrapped<'a> {
     let mut rest = skip_while(words, is_assignment);
     loop {
         let Some((first, args)) = rest.split_first() else {
@@ -304,6 +334,13 @@ fn unwrap(words: &[String]) -> Unwrapped<'_> {
         let subcommand = args.first().map(|arg| arg.to_lowercase());
         let subcommand = subcommand.as_deref();
         rest = match program.as_str() {
+            "allot" if subcommand == Some("guard") => {
+                let Some(end) = args.iter().position(|arg| arg == "--") else {
+                    return Unwrapped::Command(rest);
+                };
+                *guard = guard.or_else(|| guard_lease(&args[1..end]));
+                &args[end + 1..]
+            }
             "sudo" | "time" | "nohup" | "exec" | "command" | "builtin" | "call" | "npx" => {
                 skip_flags(args)
             }
@@ -355,6 +392,18 @@ fn nested_after<'a>(
         Some(at) => Unwrapped::Nested(args[at + 1..].join(" "), shell),
         None => Unwrapped::Command(command),
     }
+}
+
+/// The lease of `allot guard`'s options, `--lease N` or `--lease=N`.
+fn guard_lease(options: &[String]) -> Option<LeaseId> {
+    let value = options.iter().enumerate().find_map(|(at, option)| {
+        if option == "--lease" {
+            options.get(at + 1).map(String::as_str)
+        } else {
+            option.strip_prefix("--lease=")
+        }
+    })?;
+    value.parse().ok().map(LeaseId)
 }
 
 fn skip_while(words: &[String], skip: impl Fn(&str) -> bool) -> &[String] {
@@ -657,6 +706,53 @@ mod tests {
         let print_only = CommandMatch::PrintOnly { flag: "-h".into() };
         assert_eq!(commands[0].matched, print_only);
         assert_eq!(commands[1].matched, CommandMatch::NotHeavy);
+    }
+
+    #[test]
+    fn test_explain_unwraps_allot_guard_and_notes_its_lease() {
+        let line = "allot guard --lease 12 -- cargo build; allot.exe guard --lease=7 -- \
+                    bash -c 'make && ls'; cargo test; allot guard --lease 3 cargo build";
+        let commands = classifier().explain(line, Bash);
+        let found: Vec<(&str, &CommandMatch, Option<LeaseId>)> = commands
+            .iter()
+            .map(|simple| (simple.command.as_str(), &simple.matched, simple.guard))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (
+                    "allot guard --lease 12 -- cargo build",
+                    &CommandMatch::Heavy { rule_index: 0 },
+                    Some(LeaseId(12))
+                ),
+                ("make", &CommandMatch::NotHeavy, Some(LeaseId(7))),
+                ("ls", &CommandMatch::NotHeavy, Some(LeaseId(7))),
+                ("cargo test", &CommandMatch::Heavy { rule_index: 0 }, None),
+                (
+                    "allot guard --lease 3 cargo build",
+                    &CommandMatch::NotHeavy,
+                    None
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_classify_commands_classifies_only_the_commands_given() {
+        let classifier = classifier();
+        let commands = classifier.explain("allot guard --lease 2 -- cargo build; ls", Bash);
+        assert!(matches!(
+            classifier.classify_commands(&commands),
+            Classification::Heavy { .. }
+        ));
+        let unguarded: Vec<SimpleCommand> = commands
+            .into_iter()
+            .filter(|simple| simple.guard.is_none())
+            .collect();
+        assert_eq!(
+            classifier.classify_commands(&unguarded),
+            Classification::Light
+        );
     }
 
     #[test]

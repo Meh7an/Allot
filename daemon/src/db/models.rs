@@ -154,6 +154,7 @@ pub(super) struct BindingRow {
     bound_at_ms: i64,
     root_pid: Option<i64>,
     root_start_time: Option<i64>,
+    guard: bool,
 }
 
 impl TryFrom<BindingRow> for LeaseBinding {
@@ -172,6 +173,7 @@ impl TryFrom<BindingRow> for LeaseBinding {
             tool_use_id: row.tool_use_id,
             bound_at_ms: row.bound_at_ms,
             root,
+            guard: row.guard,
         })
     }
 }
@@ -184,6 +186,7 @@ pub(super) struct NewBindingRow<'a> {
     bound_at_ms: i64,
     root_pid: Option<i64>,
     root_start_time: Option<i64>,
+    guard: bool,
 }
 
 impl<'a> NewBindingRow<'a> {
@@ -197,6 +200,7 @@ impl<'a> NewBindingRow<'a> {
                 .root
                 .map(|root| to_column(root.start_time, "binding.root.start_time"))
                 .transpose()?,
+            guard: binding.guard,
         })
     }
 }

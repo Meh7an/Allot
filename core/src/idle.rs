@@ -141,6 +141,7 @@ mod tests {
                 pid: SHELL,
                 start_time: 10,
             }),
+            guard: false,
         })
     }
 
@@ -205,6 +206,7 @@ mod tests {
                 pid: 2_100,
                 start_time: 5,
             }),
+            guard: false,
         };
         let mut leases = [lease(bound())];
         leases[0].bindings.insert(0, ended);

@@ -1299,16 +1299,23 @@ public sealed record Lease
 }
 
 /// <summary>
-/// A command a lease covers, as the PreToolUse hook reported it, and the process tree it runs
-/// as once that is found. A lease keeps one per reported tool call.
+/// A command a lease covers, as the PreToolUse hook or <c>allot guard</c> reported it, and the
+/// process tree it runs as once that is found. A lease keeps one per reported tool call and one
+/// per guard process.
 /// </summary>
 public sealed record LeaseBinding
 {
     /// <summary>
-    /// When the hook reported the command, in milliseconds since the Unix epoch. Processes
-    /// that started before it are never part of the command.
+    /// When the command was reported, in milliseconds since the Unix epoch. Processes that
+    /// started before it are never part of the command.
     /// </summary>
     public required long BoundAtMs { get; init; }
+
+    /// <summary>
+    /// Whether <c>allot guard</c> reported the command. Its root is the guard process from the
+    /// start and is never replaced; the command is the tree below it.
+    /// </summary>
+    public bool Guard { get; set; } = false;
 
     /// <summary>
     /// Root of the command's process tree; <c>null</c> until it is found.
@@ -1316,7 +1323,8 @@ public sealed record LeaseBinding
     public BoundProcess? Root { get; init; }
 
     /// <summary>
-    /// Claude Code's ID for the tool call that runs the command.
+    /// Claude Code's ID for the tool call that runs the command, or, for a guard, an ID made
+    /// from the guard process.
     /// </summary>
     public required string ToolUseId { get; init; }
 }

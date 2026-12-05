@@ -134,8 +134,9 @@ async fn ingest(
     let sessions = state.live_sessions(&processes);
     let snapshot = {
         let ledger = state.ledger.lock().await;
-        let scoped = scoped_sessions(ledger.leases(), state.scopes.members());
-        let mut snapshot = builder.build_scoped(raw, &sessions, scoped);
+        let mut leased = scoped_sessions(ledger.leases(), state.scopes.members());
+        leased.extend(guarded_sessions(ledger.leases(), &processes));
+        let mut snapshot = builder.build_leased(raw, &sessions, leased);
         gaps::fill_gaps(
             &mut snapshot.sessions,
             ledger.leases(),
@@ -195,6 +196,41 @@ fn scoped_sessions(
         })
         .flat_map(|(session, pids)| pids.into_iter().map(move |pid| (pid, session.clone())))
         .collect()
+}
+
+/// The session of each process in the tree of a running `allot guard` of an active lease, the
+/// guard included, so a guarded command counts even where its tree no longer reaches the
+/// holder.
+fn guarded_sessions(leases: &[Lease], table: &ProcessTable) -> HashMap<u32, SessionKey> {
+    let mut guarded = HashMap::new();
+    let roots = leases
+        .iter()
+        .filter(|lease| lease.state == LeaseState::Active)
+        .flat_map(|lease| {
+            lease
+                .bindings
+                .iter()
+                .filter(|binding| binding.guard)
+                .filter_map(|binding| binding.root)
+                .map(|root| (root, &lease.holder.session))
+        });
+    for (root, session) in roots {
+        if !table.is_running(root.pid, root.start_time) {
+            continue;
+        }
+        let mut pending = vec![(root.pid, root.start_time)];
+        while let Some((pid, start_time)) = pending.pop() {
+            if guarded.insert(pid, session.clone()).is_some() {
+                continue;
+            }
+            pending.extend(
+                table
+                    .children_of(pid, start_time)
+                    .map(|child| (child.pid, child.start_time)),
+            );
+        }
+    }
+    guarded
 }
 
 /// Ends, as expired, the active leases whose command has ended and whose holder's session
@@ -296,7 +332,8 @@ async fn rebind(state: &AppState, ledger: &mut Ledger) -> anyhow::Result<()> {
 /// The new bindings of each active lease of `leases` whose bindings `table` changes at `now_ms`.
 ///
 /// Reports are resolved earliest first, and a root one takes is taken for the rest, so two
-/// reports a moment apart never bind the same process.
+/// reports a moment apart never bind the same process. Ended commands are dropped, except the
+/// newest tool call, which the post-tool hook and the notice still look up.
 fn resolved_bindings(
     leases: &[Lease],
     table: &ProcessTable,
@@ -332,7 +369,7 @@ fn resolved_bindings(
         .zip(outcomes)
         .filter(|(lease, _)| lease.state == LeaseState::Active)
         .filter_map(|(lease, outcomes)| {
-            let newest = lease.bindings.len().saturating_sub(1);
+            let newest = lease.bindings.iter().rposition(|binding| !binding.guard);
             let next: Vec<LeaseBinding> = lease
                 .bindings
                 .iter()
@@ -343,7 +380,7 @@ fn resolved_bindings(
                         root: Some(root),
                         ..current.clone()
                     }),
-                    Some(BindOutcome::Ended) if nth != newest => None,
+                    Some(BindOutcome::Ended) if Some(nth) != newest => None,
                     _ => Some(current.clone()),
                 })
                 .collect();
@@ -395,6 +432,7 @@ mod tests {
                 pid,
                 start_time: u64::try_from(bound_at_ms / 1_000).unwrap(),
             }),
+            guard: false,
         }
     }
 
@@ -498,5 +536,51 @@ mod tests {
     fn test_resolved_bindings_change_nothing_while_every_root_runs() {
         let leases = [lease(1, vec![reported("script", 100_000, Some(20))])];
         assert!(resolved_bindings(&leases, &table(&[100]), NOW_MS).is_empty());
+    }
+
+    fn guard(pid: u32, start_time: u64, bound_at_ms: i64) -> LeaseBinding {
+        LeaseBinding::guard(BoundProcess { pid, start_time }, bound_at_ms)
+    }
+
+    #[test]
+    fn test_resolved_bindings_drop_an_ended_guard_and_keep_the_newest_tool_call() {
+        // The script call still runs as PID 20; a guard it ran has exited.
+        let leases = [lease(
+            1,
+            vec![
+                reported("script", 100_000, Some(20)),
+                guard(30, 150, 150_000),
+            ],
+        )];
+        let changes = resolved_bindings(&leases, &table(&[100]), NOW_MS);
+        assert_eq!(
+            changes,
+            [(LeaseId(1), vec![reported("script", 100_000, Some(20))])]
+        );
+    }
+
+    #[test]
+    fn test_guarded_sessions_take_the_guard_tree_of_active_leases_only() {
+        // A cut script (no parent) runs guard 30 with a build 31 and its child 32.
+        let processes = [
+            process(HOLDER_PID, None, "claude.exe", 50),
+            process(29, None, "bash.exe", 150),
+            process(30, Some(29), "allot.exe", 150),
+            process(31, Some(30), "cargo.exe", 151),
+            process(32, Some(31), "rustc.exe", 152),
+            process(40, None, "allot.exe", 160),
+        ];
+        let table = ProcessTable::new(&processes);
+        let mut ended = lease(2, vec![guard(40, 160, 160_000)]);
+        ended.state = LeaseState::Released;
+        let leases = [
+            lease(1, vec![guard(30, 150, 150_000), guard(35, 150, 150_500)]),
+            ended,
+        ];
+        let guarded = guarded_sessions(&leases, &table);
+        let mut pids: Vec<u32> = guarded.keys().copied().collect();
+        pids.sort_unstable();
+        assert_eq!(pids, [30, 31, 32]);
+        assert_eq!(guarded[&32], SessionKey("s".into()));
     }
 }

@@ -2,7 +2,7 @@
 
 use allot_shared::{
     api::{
-        AcquireRequest, AcquireResponse, BindRequest, CanFitRequest, HealthResponse,
+        AcquireRequest, AcquireResponse, BindRequest, CanFitRequest, GuardRequest, HealthResponse,
         HeartbeatResponse, HistoryRunsResponse, JobSummary, KillResponse, LeaseQuery,
         ReleaseResponse, RemoveResponse, Verdict,
     },
@@ -147,6 +147,15 @@ impl BlockingClient {
     pub fn bind(&self, id: LeaseId, session: &SessionKey, request: &BindRequest) -> Result<()> {
         self.runtime
             .block_on(self.client.bind(id, session, request))
+    }
+
+    /// See [`Client::guard`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::guard`].
+    pub fn guard(&self, id: LeaseId, request: &GuardRequest) -> Result<()> {
+        self.runtime.block_on(self.client.guard(id, request))
     }
 
     /// See [`Client::kill`].

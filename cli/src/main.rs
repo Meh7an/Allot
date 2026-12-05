@@ -1,4 +1,4 @@
-use std::{env, path::PathBuf, process::ExitCode, time::Duration};
+use std::{env, ffi::OsString, path::PathBuf, process::ExitCode, time::Duration};
 
 use allot_client::ClientError;
 use allot_updater::Version;
@@ -22,6 +22,7 @@ mod daemon;
 mod desktop;
 mod doctor;
 mod guard;
+mod guarded;
 mod history;
 mod hook;
 mod install;
@@ -52,6 +53,7 @@ Examples:
   allot status --watch             the same, redrawn every 2 s
   allot leases --all               the most recent leases in any state
   allot kill 12                    stop lease 12's command and its processes
+  allot guard --lease 12 -- make   run make only while lease 12 is active
   allot history --json             past jobs as JSON
   allot doctor                     check the install and say what to fix
   allot update --check             is a newer release out?
@@ -135,6 +137,22 @@ Examples:
         /// Print allotd's response as JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// Run a command only while a lease of this Claude session is active, as part of that
+    /// lease: a kill of the lease stops it. Exits with the command's code, or 125 without
+    /// running it when the lease is not active, is another session's, or allotd is not running.
+    /// For scripts that start jobs themselves.
+    #[command(after_help = "Examples:
+  allot guard --lease 12 -- cargo build --release
+  allot guard --lease 12 -- python train.py --epochs 3
+  while allot guard --lease \"$LEASE\" -- ./run-next.sh; do :; done")]
+    Guard {
+        /// The lease to run under, as acquire_lease or `allot leases` gives it.
+        #[arg(long, value_name = "ID")]
+        lease: i64,
+        /// The command and its arguments, after `--`.
+        #[arg(last = true, required = true, value_name = "COMMAND")]
+        command: Vec<OsString>,
     },
     /// Print the heavy-command rules and class profiles in effect, as Markdown.
     Classes,
@@ -360,6 +378,7 @@ fn main() -> ExitCode {
         Command::Leases { all, json } => status::leases(all, json),
         Command::Kill { id, json } => stop::kill(id, json),
         Command::Remove { id, json } => stop::remove(id, json),
+        Command::Guard { lease, command } => std::process::exit(guarded::guard(lease, &command)),
         Command::Classes => classes::classes(),
         Command::History {
             fingerprint,
@@ -572,6 +591,30 @@ mod tests {
             ColorWhen::Never
         );
         assert!(parse(&["allot", "--color", "pink", "status"]).is_err());
+    }
+
+    #[test]
+    fn test_guard_takes_a_lease_and_the_command_after_the_separator() {
+        let Command::Guard { lease, command } = parse(&[
+            "allot",
+            "guard",
+            "--lease",
+            "12",
+            "--",
+            "cargo",
+            "build",
+            "--release",
+        ])
+        .unwrap()
+        .command
+        else {
+            panic!("not guard");
+        };
+        assert_eq!(lease, 12);
+        assert_eq!(command, ["cargo", "build", "--release"]);
+        assert!(parse(&["allot", "guard", "--lease", "12", "cargo", "build"]).is_err());
+        assert!(parse(&["allot", "guard", "--lease", "12", "--"]).is_err());
+        assert!(parse(&["allot", "guard", "--", "cargo", "build"]).is_err());
     }
 
     #[test]

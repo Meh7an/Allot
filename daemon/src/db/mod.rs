@@ -128,7 +128,7 @@ mod tests {
     // End causes, lease bindings, and the meta table.
     const V0_2_MIGRATIONS: usize = 3;
     // Migrations after v0.2's, reverted first to reach the schema before it.
-    const LATER_MIGRATIONS: usize = 3;
+    const LATER_MIGRATIONS: usize = 4;
 
     #[derive(QueryableByName)]
     struct TableName {
@@ -291,7 +291,10 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let pool = open_pool(&dir.path().join("allot.db")).unwrap();
         let mut conn = pool.get().unwrap();
-        conn.revert_last_migration(MIGRATIONS).unwrap();
+        // The guard column, then the binding table.
+        for _ in 0..2 {
+            conn.revert_last_migration(MIGRATIONS).unwrap();
+        }
         sql_query(
             "INSERT INTO leases (id, session_id, holder_pid, holder_pid_start_time, kind, state,              class, cores, ram_mb, gpu_pct, vram_mb, est_secs, label, requested_at_ms,              granted_at_ms, expires_at_ms, bind_tool_use_id, bound_at_ms, bound_pid,              bound_pid_start_time) VALUES              (1, 's1', 1, 1, 'normal', 'active', NULL, 1, 1, 0, 0, 1, 'a', 4000, 4100, 9,               'toolu_a', 4200, 30112, 1793000013),              (2, 's1', 1, 1, 'normal', 'active', NULL, 1, 1, 0, 0, 1, 'b', 5000, 5100, 9,               'toolu_b', 5200, NULL, NULL),              (3, 's1', 1, 1, 'normal', 'active', NULL, 1, 1, 0, 0, 1, 'c', 6000, 6100, 9,               NULL, NULL, NULL, NULL)",
         )
@@ -314,6 +317,7 @@ mod tests {
                     pid: 30_112,
                     start_time: 1_793_000_013,
                 }),
+                guard: false,
             }]
         );
         assert_eq!(
@@ -322,8 +326,37 @@ mod tests {
                 tool_use_id: "toolu_b".into(),
                 bound_at_ms: 5_200,
                 root: None,
+                guard: false,
             }]
         );
         assert!(bindings(3).is_empty());
+    }
+
+    #[test]
+    fn test_guard_migration_reverted_drops_guard_bindings_only() {
+        let dir = TempDir::new().unwrap();
+        let pool = open_pool(&dir.path().join("allot.db")).unwrap();
+        let mut conn = pool.get().unwrap();
+        let id = repo::insert_lease(&mut conn, &sample_draft("s1", 1_000))
+            .unwrap()
+            .id;
+        let call = LeaseBinding {
+            tool_use_id: "toolu_a".into(),
+            bound_at_ms: 4_200,
+            root: None,
+            guard: false,
+        };
+        let guard = LeaseBinding::guard(
+            BoundProcess {
+                pid: 30_200,
+                start_time: 1_793_000_014,
+            },
+            4_300,
+        );
+        repo::set_bindings(&mut conn, id, &[call.clone(), guard]).unwrap();
+        conn.revert_last_migration(MIGRATIONS).unwrap();
+        run_migrations(&mut conn).unwrap();
+        let bindings = repo::get_lease(&mut conn, id).unwrap().unwrap().bindings;
+        assert_eq!(bindings, [call]);
     }
 }

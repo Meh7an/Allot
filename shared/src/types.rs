@@ -654,18 +654,38 @@ pub(crate) fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
 
-/// A command a lease covers, as the PreToolUse hook reported it, and the process tree it runs
-/// as once that is found. A lease keeps one per reported tool call.
+/// A command a lease covers, as the PreToolUse hook or `allot guard` reported it, and the
+/// process tree it runs as once that is found. A lease keeps one per reported tool call and one
+/// per guard process.
 #[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeaseBinding {
-    /// Claude Code's ID for the tool call that runs the command.
+    /// Claude Code's ID for the tool call that runs the command, or, for a guard, an ID made
+    /// from the guard process.
     pub tool_use_id: String,
-    /// When the hook reported the command, in milliseconds since the Unix epoch. Processes
-    /// that started before it are never part of the command.
+    /// When the command was reported, in milliseconds since the Unix epoch. Processes that
+    /// started before it are never part of the command.
     pub bound_at_ms: i64,
     /// Root of the command's process tree; `None` until it is found.
     pub root: Option<BoundProcess>,
+    /// Whether `allot guard` reported the command. Its root is the guard process from the
+    /// start and is never replaced; the command is the tree below it.
+    // Always written: schemars gives the field its default only then, which the contract
+    // emitter needs.
+    #[serde(default)]
+    pub guard: bool,
+}
+
+impl LeaseBinding {
+    /// The binding `allot guard` reports for its own `process`, at `bound_at_ms`.
+    pub fn guard(process: BoundProcess, bound_at_ms: i64) -> Self {
+        Self {
+            tool_use_id: format!("guard-{}-{}", process.pid, process.start_time),
+            bound_at_ms,
+            root: Some(process),
+            guard: true,
+        }
+    }
 }
 
 /// One process, identified across PID reuse.
@@ -842,6 +862,7 @@ mod tests {
             tool_use_id: "toolu_01AbC".into(),
             bound_at_ms: 1_793_000_013_000,
             root: None,
+            guard: false,
         };
         let bound = LeaseBinding {
             root: Some(BoundProcess {

@@ -42,6 +42,7 @@ diesel::table! {
         bound_at_ms -> BigInt,
         root_pid -> Nullable<BigInt>,
         root_start_time -> Nullable<BigInt>,
+        guard -> Bool,
     }
 }
 

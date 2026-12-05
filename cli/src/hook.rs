@@ -3,7 +3,9 @@
 //! `pre-tool` (PreToolUse) denies heavy commands the session holds no covering active lease
 //! for, and binds the covering lease to the tool call it lets through so a kill can find the
 //! command's processes. Every other command is bound to the session's newest active lease, if
-//! it holds one, so the lease is kept while a script it did not recognise runs. `post-tool`
+//! it holds one, so the lease is kept while a script it did not recognise runs. What a call runs
+//! through `allot guard --lease N` is never denied, since the guard checks lease N itself, and
+//! the call is bound to lease N. `post-tool`
 //! (PostToolUse and PostToolUseFailure) tells Claude once when the user stopped one of its jobs
 //! or removed a queued request, and after a heavy command that its lease is still held.
 //!
@@ -26,7 +28,7 @@ use std::{
 };
 
 use allot_client::{BlockingClient, ClientError, ClientOptions};
-use allot_core::classifier::{Classification, Classifier, Shell, describe_rule};
+use allot_core::classifier::{Classification, Classifier, Shell, SimpleCommand, describe_rule};
 use allot_shared::{
     api::{BindRequest, LeaseQuery},
     config::Config,
@@ -116,13 +118,15 @@ const SUBCOMMANDS: &[&str] = &[
     "install",
     "uninstall",
     "hook",
+    "guard",
 ];
 
 /// Words that run the command after them, as in `sudo allot kill 3`.
 const WRAPPERS: &[&str] = &["sudo", "env", "nohup", "time", "nice", "&"];
 
 impl UserControl {
-    /// The control that `command`, one simple command's words joined by spaces, runs.
+    /// The control that `command`, one simple command's words joined by spaces, runs, also
+    /// through `allot guard`.
     fn of(command: &str) -> Option<Self> {
         let mut words = command
             .split_whitespace()
@@ -130,13 +134,19 @@ impl UserControl {
         if !is_allot(words.next()?) {
             return None;
         }
+        let words: Vec<&str> = words.collect();
         let mut positional = words
+            .iter()
             .filter(|word| !word.starts_with('-'))
-            .map(str::to_lowercase)
+            .map(|word| word.to_lowercase())
             .skip_while(|word| !SUBCOMMANDS.contains(&word.as_str()));
         let subcommand = positional.next()?;
         let action = positional.next();
         match (subcommand.as_str(), action.as_deref()) {
+            ("guard", _) => {
+                let end = words.iter().position(|word| *word == "--")?;
+                Self::of(&words[end + 1..].join(" "))
+            }
             ("kill", _) => Some(Self::Kill),
             ("remove", _) => Some(Self::Remove),
             ("daemon", Some("stop")) => Some(Self::DaemonStop),
@@ -329,15 +339,21 @@ fn evaluate<D: HookDaemon>(
         return Outcome::Pass;
     };
     let classifier = Classifier::new(&config.classifier);
+    let commands = classifier.explain(&line, shell);
     // Before the lease check: the user decides these, whatever the session holds.
-    if let Some(control) = classifier
-        .explain(&line, shell)
+    if let Some(control) = commands
         .iter()
         .find_map(|simple| UserControl::of(&simple.command))
     {
         return Outcome::Ask(control.reason());
     }
-    let (class, rule, command) = match classifier.classify(&line, shell) {
+    // `allot guard` runs its command only under its lease, so what it runs needs no check.
+    let guard = commands.iter().find_map(|simple| simple.guard);
+    let unguarded: Vec<SimpleCommand> = commands
+        .into_iter()
+        .filter(|simple| simple.guard.is_none())
+        .collect();
+    let (class, rule, command) = match classifier.classify_commands(&unguarded) {
         Classification::Heavy {
             class,
             matched_rule,
@@ -345,9 +361,8 @@ fn evaluate<D: HookDaemon>(
         } => (class, describe_rule(&matched_rule), command),
         _ => {
             let session = SessionKey(input.session_id);
-            bind_light(&session, reported_call(input.tool_use_id), line, || {
-                connect(Budget::Light)
-            });
+            let call = reported_call(input.tool_use_id);
+            bind_light(&session, call, line, guard, || connect(Budget::Light));
             return Outcome::Pass;
         }
     };
@@ -405,13 +420,15 @@ fn evaluate<D: HookDaemon>(
     }
 }
 
-/// Binds the light call `tool_use_id` running `line` to the newest granted active lease of
-/// `session`, if it holds one, so the lease keeps the command while it runs. The call goes on
-/// whatever happens: allotd down, slow or refusing only leaves it unbound.
+/// Binds the light call `tool_use_id` running `line` to the lease of the `allot guard` it runs
+/// through, or else to the newest granted active lease of `session`, if it holds one, so the
+/// lease keeps the command while it runs. The call goes on whatever happens: allotd down, slow
+/// or refusing only leaves it unbound.
 fn bind_light<D: HookDaemon>(
     session: &SessionKey,
     tool_use_id: Option<String>,
     line: String,
+    guard: Option<LeaseId>,
     connect: impl FnOnce() -> allot_client::Result<D>,
 ) {
     let Some(tool_use_id) = tool_use_id else {
@@ -420,18 +437,25 @@ fn bind_light<D: HookDaemon>(
     let Ok(daemon) = connect() else {
         return;
     };
-    let Ok(leases) = daemon.leases(session) else {
-        return;
-    };
-    let Some(lease) = newest_active(leases.iter()) else {
-        return;
+    let id = match guard {
+        Some(id) => id,
+        None => {
+            let Ok(leases) = daemon.leases(session) else {
+                return;
+            };
+            let Some(lease) = newest_active(leases.iter()) else {
+                return;
+            };
+            lease.id
+        }
     };
     let request = BindRequest {
         tool_use_id,
         command: Some(line),
     };
-    // A failed bind only means the lease does not wait for this command.
-    let _ = daemon.bind(lease.id, session, &request);
+    // A failed bind only means the lease does not wait for this command; a guard refuses a
+    // lease that is not this session's or not active by itself.
+    let _ = daemon.bind(id, session, &request);
 }
 
 /// The tool call ID of a payload, unless it is missing or blank.
@@ -631,6 +655,7 @@ mod tests {
                 pid: 31_020,
                 start_time: 2,
             }),
+            guard: false,
         }];
         let daemon = FakeDaemon {
             leases: vec![running],
@@ -1016,6 +1041,16 @@ mod tests {
                 "`allot daemon stop`",
             ),
             ("PowerShell", "allot.exe daemon stop", "`allot daemon stop`"),
+            (
+                "Bash",
+                "allot guard --lease 5 -- allot kill 3",
+                "`allot kill`",
+            ),
+            (
+                "Bash",
+                "allot --color never guard --lease 5 -- allot remove 3",
+                "`allot remove`",
+            ),
         ] {
             let outcome = evaluate(&calling(tool, command), &Config::default(), never);
             let Outcome::Ask(reason) = outcome else {
@@ -1023,6 +1058,44 @@ mod tests {
             };
             assert!(reason.contains(named), "{reason}");
         }
+    }
+
+    #[test]
+    fn test_evaluate_guarded_heavy_call_passes_and_binds_the_guards_lease() {
+        let daemon = FakeDaemon::default();
+        for command in [
+            "allot guard --lease 12 -- cargo build --release",
+            "cd app && nice allot guard --lease=12 -- bash -c 'cargo test'",
+        ] {
+            let mut asked = None;
+            let outcome =
+                super::evaluate(&calling("Bash", command), &Config::default(), |budget| {
+                    asked = Some(budget);
+                    Ok(&daemon)
+                });
+            assert_eq!(outcome, Outcome::Pass, "{command}");
+            assert_eq!(asked, Some(Budget::Light), "{command}");
+        }
+        // The guard's lease needs no lookup: the guard checks it itself.
+        assert!(daemon.asked().is_empty());
+        let binds: Vec<(LeaseId, String)> = daemon
+            .binds()
+            .into_iter()
+            .map(|(id, request)| (id, request.tool_use_id))
+            .collect();
+        let call = FIXTURE_TOOL_USE.to_owned();
+        assert_eq!(binds, [(LeaseId(12), call.clone()), (LeaseId(12), call)]);
+    }
+
+    #[test]
+    fn test_evaluate_judges_what_a_call_runs_beside_a_guard() {
+        let command = "allot guard --lease 12 -- make; cargo build";
+        let outcome = evaluate(
+            &calling("Bash", command),
+            &Config::default(),
+            with(Vec::new()),
+        );
+        assert!(denial(outcome).contains("`cargo build`"));
     }
 
     #[test]
