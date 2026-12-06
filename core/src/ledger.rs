@@ -14,6 +14,10 @@
 //! leaves. Benchmarks and leases from before minimums were recorded never shrink; RAM, GPU and
 //! VRAM never do.
 //!
+//! A running normal lease with a minimum may also be resized: lowered to what it measures by
+//! [`crate::resize`], never below its `min_cores`, so the room it gave back goes to the queue on
+//! the next tick. Benchmarks are never resized.
+//!
 //! A benchmark drains the machine and then runs alone, with two exceptions for normal leases.
 //! A low-impact one ([`JobProfile::is_low_impact`]) runs beside a benchmark at any stage and
 //! never counts toward its drain. A quick one ([`JobProfile::is_quick`]) may start while a
@@ -24,7 +28,7 @@ use allot_shared::{
     config::Config,
     types::{
         EndCause, EnforcedLimits, Holder, IsolationKind, JobProfile, Lease, LeaseBinding, LeaseId,
-        LeaseIsolation, LeaseKind, LeaseState, SessionKey, Snapshot,
+        LeaseIsolation, LeaseKind, LeaseResize, LeaseState, ResizeCause, SessionKey, Snapshot,
     },
 };
 
@@ -114,6 +118,10 @@ pub enum LedgerError {
     /// Only queued and active leases can be restored.
     #[error("lease {} has already ended", .0.0)]
     Ended(LeaseId),
+    /// The lease is a benchmark, has no minimum, or the size is below its minimum or equal to
+    /// its reservation.
+    #[error("lease {} cannot be resized to that size", .0.0)]
+    NotResizable(LeaseId),
 }
 
 /// A lease its holder ended, with what it measured while it was active.
@@ -358,6 +366,48 @@ impl Ledger {
         }
         lease.isolation = Some(isolation);
         Ok(lease)
+    }
+
+    /// Resizes the active lease `id` to `to_cores` while it runs and returns the record to
+    /// persist. Its asked and minimum cores stay as they were; the next tick sees the new size.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::NotFound`], [`LedgerError::NotActive`], or
+    /// [`LedgerError::NotResizable`] for a benchmark, a lease with no minimum, a size below its
+    /// minimum, or its current size.
+    pub fn resize(
+        &mut self,
+        id: LeaseId,
+        to_cores: f32,
+        cause: ResizeCause,
+        measured_cores: Option<f32>,
+        now_ms: i64,
+    ) -> Result<LeaseResize, LedgerError> {
+        let index = self.index(id)?;
+        let lease = &mut self.leases[index];
+        if lease.state != LeaseState::Active {
+            return Err(LedgerError::NotActive(id));
+        }
+        let from_cores = lease.profile.cores;
+        let allowed = lease.kind == LeaseKind::Normal
+            && lease
+                .min_cores
+                .is_some_and(|min_cores| to_cores >= min_cores)
+            && to_cores.to_bits() != from_cores.to_bits();
+        if !allowed {
+            return Err(LedgerError::NotResizable(id));
+        }
+        let resize = LeaseResize {
+            at_ms: now_ms,
+            from_cores,
+            to_cores,
+            cause,
+            measured_cores,
+        };
+        lease.profile.cores = to_cores;
+        lease.resizes.push(resize);
+        Ok(resize)
     }
 
     /// Hands the usage of active leases' cgroups to their meters, for the next sample they
@@ -2221,5 +2271,101 @@ mod tests {
             has_reason(&verdict, "1 other lease(s) still active"),
             "{verdict:?}"
         );
+    }
+
+    /// An 8-core normal lease that may go down to 2 cores, granted at 0 ms.
+    fn granted_lowerable(ledger: &mut Ledger) {
+        ledger
+            .enqueue(shrinkable(1, timed(8.0, 3_600), 2.0, 0))
+            .unwrap();
+        assert_eq!(granted(&ledger.tick(0, &idle(), &alive())), [1]);
+    }
+
+    #[test]
+    fn test_queued_lease_starts_on_the_tick_after_a_lowering() {
+        let mut ledger = Ledger::new(settings());
+        granted_lowerable(&mut ledger);
+        // 14.4 usable cores minus the 8.0 lease 1 holds leaves 6.4, short of 8.
+        ledger
+            .enqueue(shrinkable(2, timed(8.0, 300), 8.0, 0))
+            .unwrap();
+        renew_all(&mut ledger, 300_000);
+        assert!(granted(&ledger.tick(300_000, &idle(), &alive())).is_empty());
+
+        let resize = ledger
+            .resize(
+                LeaseId(1),
+                3.5,
+                ResizeCause::MeasuredBelow,
+                Some(2.6),
+                300_500,
+            )
+            .unwrap();
+        assert_eq!(
+            resize,
+            LeaseResize {
+                at_ms: 300_500,
+                from_cores: 8.0,
+                to_cores: 3.5,
+                cause: ResizeCause::MeasuredBelow,
+                measured_cores: Some(2.6),
+            }
+        );
+        let lease = &ledger.leases()[0];
+        assert_eq!(lease.profile.cores, 3.5);
+        assert_eq!(lease.asked_cores, Some(8.0));
+        assert_eq!(lease.min_cores, Some(2.0));
+        assert_eq!(lease.resizes, [resize]);
+
+        assert_eq!(granted(&ledger.tick(301_000, &idle(), &alive())), [2]);
+        assert_eq!(cores_of(&ledger, 2), 8.0);
+    }
+
+    #[test]
+    fn test_resize_refuses_benchmarks_missing_minimums_and_sizes_below_them() {
+        let resize = |ledger: &mut Ledger, to_cores| {
+            ledger.resize(
+                LeaseId(1),
+                to_cores,
+                ResizeCause::MeasuredBelow,
+                None,
+                1_000,
+            )
+        };
+        let mut ledger = Ledger::new(settings());
+        granted_lowerable(&mut ledger);
+        let refused = Err(LedgerError::NotResizable(LeaseId(1)));
+        assert_eq!(resize(&mut ledger, 1.5), refused);
+        assert_eq!(resize(&mut ledger, 8.0), refused);
+        assert_eq!(resize(&mut ledger, 2.0).map(|done| done.to_cores), Ok(2.0));
+        assert_eq!(
+            resize(&mut ledger, 2.0).unwrap_err(),
+            LedgerError::NotResizable(LeaseId(1))
+        );
+
+        let mut ledger = Ledger::new(settings());
+        let mut bench = shrinkable(1, profile(8.0, 1_000), 2.0, 0);
+        bench.kind = LeaseKind::BenchmarkExclusive;
+        ledger.enqueue(bench).unwrap();
+        // Granted once the machine has been quiet for its 10 s window.
+        assert_eq!(tick_seconds(&mut ledger, 0, 11, 0.0), [1]);
+        assert_eq!(resize(&mut ledger, 4.0), refused);
+        assert_eq!(cores_of(&ledger, 1), 8.0);
+
+        let mut ledger = Ledger::new(settings());
+        enqueue(&mut ledger, 1, 8.0, 300, 0);
+        ledger.tick(0, &idle(), &alive());
+        assert_eq!(resize(&mut ledger, 4.0), refused);
+
+        let mut ledger = Ledger::new(settings());
+        enqueue(&mut ledger, 1, 12.0, 300, 0);
+        ledger.tick(0, &idle(), &alive());
+        ledger
+            .enqueue(shrinkable(2, timed(8.0, 300), 8.0, 0))
+            .unwrap();
+        let queued = ledger.resize(LeaseId(2), 4.0, ResizeCause::MeasuredBelow, None, 1_000);
+        assert_eq!(queued, Err(LedgerError::NotActive(LeaseId(2))));
+        let unknown = ledger.resize(LeaseId(9), 4.0, ResizeCause::MeasuredBelow, None, 1_000);
+        assert_eq!(unknown, Err(LedgerError::NotFound(LeaseId(9))));
     }
 }

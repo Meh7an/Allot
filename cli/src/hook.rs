@@ -412,7 +412,8 @@ fn evaluate<D: HookDaemon>(
         // A failed bind only means a kill finds no processes; the command still runs.
         let _ = daemon.bind(id, &session, &request);
     }
-    let told = notice::deliver(&daemon, &session, None, false);
+    let window = Duration::from_secs(config.resize.window_secs);
+    let told = notice::deliver(&daemon, &session, None, false, window);
     match (decision, told) {
         (Ok(_), None) => Outcome::Pass,
         (Ok(_), Some(context)) => Outcome::Context {

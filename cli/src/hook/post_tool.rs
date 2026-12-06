@@ -8,7 +8,7 @@
 //! hook says nothing when allotd is unavailable: it runs after every call, and the PreToolUse
 //! hook already warns for the heavy ones.
 
-use std::{fmt::Write as _, process::ExitCode};
+use std::{fmt::Write as _, process::ExitCode, time::Duration};
 
 use allot_core::classifier::{Classification, Classifier, Shell};
 use allot_shared::{
@@ -73,7 +73,14 @@ fn respond<D: HookDaemon>(
         return Outcome::Pass;
     };
     let session = SessionKey(input.session_id.clone());
-    let told = notice::deliver(&daemon, &session, input.tool_use_id.as_deref(), failed);
+    let window = Duration::from_secs(config.resize.window_secs);
+    let told = notice::deliver(
+        &daemon,
+        &session,
+        input.tool_use_id.as_deref(),
+        failed,
+        window,
+    );
     let held = still_held(&daemon, &session, &input, shell, config);
     let context = match (told, held) {
         (Some(told), Some(held)) => format!("{told}\n{held}"),

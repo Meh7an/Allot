@@ -4,9 +4,9 @@
 //!
 //! The hook says nothing when allotd is unavailable: it runs before every turn.
 
-use std::process::ExitCode;
+use std::{process::ExitCode, time::Duration};
 
-use allot_shared::types::SessionKey;
+use allot_shared::{config::Config, types::SessionKey};
 use serde::Deserialize;
 
 use super::{HookDaemon, Outcome, connect, emit, notice, post_tool::skipped, read_stdin, setup};
@@ -31,7 +31,7 @@ pub fn prompt() -> ExitCode {
         }
     };
     let outcome = match setup() {
-        Ok((paths, config)) => respond(&stdin, || connect(&paths, &config)),
+        Ok((paths, config)) => respond(&stdin, &config, || connect(&paths, &config)),
         Err(error) => skipped(format_args!("cannot load the configuration: {error}")),
     };
     emit(&outcome)
@@ -40,6 +40,7 @@ pub fn prompt() -> ExitCode {
 /// What to tell Claude before the turn. `connect` is only called for UserPromptSubmit.
 fn respond<D: HookDaemon>(
     stdin: &str,
+    config: &Config,
     connect: impl FnOnce() -> allot_client::Result<D>,
 ) -> Outcome {
     let input: PromptInput = match serde_json::from_str(stdin) {
@@ -52,7 +53,9 @@ fn respond<D: HookDaemon>(
     let Ok(daemon) = connect() else {
         return Outcome::Pass;
     };
-    match notice::deliver(&daemon, &SessionKey(input.session_id), None, false) {
+    let window = Duration::from_secs(config.resize.window_secs);
+    let session = SessionKey(input.session_id);
+    match notice::deliver(&daemon, &session, None, false, window) {
         Some(context) => Outcome::Context {
             event: EVENT,
             context,
@@ -67,8 +70,16 @@ mod tests {
 
     use super::*;
     use crate::hook::test_support::{
-        FIXTURE_SESSION, FakeDaemon, never, notice, unleased_notice, unreachable,
+        FIXTURE_SESSION, FakeDaemon, never, notice, resized_notice, unleased_notice, unreachable,
     };
+
+    /// The hook with the default config.
+    fn respond<D: HookDaemon>(
+        stdin: &str,
+        connect: impl FnOnce() -> allot_client::Result<D>,
+    ) -> Outcome {
+        super::respond(stdin, &Config::default(), connect)
+    }
 
     fn payload(event: &str) -> String {
         serde_json::json!({
@@ -87,6 +98,7 @@ mod tests {
             notices: vec![
                 notice(42, EndCause::Killed, None),
                 unleased_notice(43, true),
+                resized_notice(44, 7),
             ],
             ..FakeDaemon::default()
         };
@@ -94,10 +106,15 @@ mod tests {
             panic!("expected context");
         };
         assert_eq!(event, EVENT);
-        assert_eq!(context.lines().count(), 2, "{context}");
+        assert_eq!(context.lines().count(), 3, "{context}");
         assert!(context.contains("lease 42"), "{context}");
         assert!(context.contains("no active lease"), "{context}");
-        assert_eq!(daemon.delivered(), [NoticeId(42), NoticeId(43)]);
+        assert!(context.contains("lowered lease 7"), "{context}");
+        assert!(context.contains("for the last 2 min"), "{context}");
+        assert_eq!(
+            daemon.delivered(),
+            [NoticeId(42), NoticeId(43), NoticeId(44)]
+        );
         assert_eq!(respond(&payload(EVENT), || Ok(&daemon)), Outcome::Pass);
     }
 

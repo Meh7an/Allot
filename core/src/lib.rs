@@ -14,6 +14,7 @@ pub mod kill;
 pub mod ledger;
 pub mod meter;
 pub mod process;
+pub mod resize;
 pub mod sampler;
 #[cfg(test)]
 mod test_support;

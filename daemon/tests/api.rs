@@ -449,6 +449,123 @@ async fn test_lease_bound_to_an_idle_looking_script_lasts_while_its_root_runs() 
     daemon.stop().await;
 }
 
+/// A long run under an 8-core lease that settles at 2 cores is lowered after a full window,
+/// its session is told, and a build queued behind it starts at once.
+#[tokio::test]
+async fn test_settled_long_run_is_lowered_and_the_queued_build_starts() {
+    let mut config = Config::default();
+    config.resize.delay_secs = 0;
+    config.resize.interval_secs = 10;
+    config.resize.window_secs = 10;
+    let now_ms = i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let root = BoundProcess {
+        pid: 7_200,
+        start_time: u64::try_from(now_ms / 1_000 - 5).unwrap(),
+    };
+    let mut stored = None;
+    let daemon = Daemon::start_with(config, |conn| {
+        let draft = LeaseDraft {
+            holder: alice(),
+            kind: LeaseKind::Normal,
+            class: None,
+            profile: JobProfile {
+                cores: 8.0,
+                ram_mb: 100,
+                gpu_pct: 0.0,
+                vram_mb: 0,
+                est_secs: 3_600,
+            },
+            min_cores: 2.0,
+            declared_cores: None,
+            label: "long run".into(),
+            cwd: String::new(),
+            requested_at_ms: now_ms,
+            expires_at_ms: now_ms + 1,
+        };
+        let lease = repo::insert_lease(conn, &draft).unwrap();
+        repo::transition_lease(conn, lease.id, LeaseState::Active, now_ms, "granted").unwrap();
+        let binding = LeaseBinding {
+            tool_use_id: "toolu_long".into(),
+            bound_at_ms: now_ms - 5_000,
+            root: Some(root),
+            guard: false,
+        };
+        repo::set_bindings(conn, lease.id, &[binding]).unwrap();
+        stored = Some(lease.id);
+    })
+    .await;
+    let id = stored.unwrap();
+    // The holder runs in its strict job on Windows, so the measurement has no gap there.
+    let alice_job = Some((ALICE_PID, 100));
+    daemon.machine.lock().unwrap().processes[0].job = alice_job;
+    daemon.add_process(RawProcess {
+        parent_pid: Some(ALICE_PID),
+        name: "python.exe".into(),
+        usage: ResourceUsage {
+            cores: 2.0,
+            ..ResourceUsage::default()
+        },
+        job: alice_job,
+        ..process(root.pid, root.start_time)
+    });
+    let queued = daemon.acquire_build(bob(), 0).await.lease;
+    assert_eq!(queued.state, LeaseState::Queued);
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while daemon.heartbeat_state(queued.id, "bob").await != LeaseState::Active {
+        assert!(Instant::now() < deadline, "the queued build never started");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let lease = daemon
+        .leases("?session=alice")
+        .await
+        .into_iter()
+        .find(|lease| lease.id == id)
+        .unwrap();
+    assert_eq!(lease.state, LeaseState::Active);
+    // 2 cores plus the 25% margin, rounded up to half a core.
+    assert_eq!(lease.profile.cores, 2.5);
+    assert_eq!(lease.min_cores, Some(2.0));
+    let [resize] = lease.resizes.as_slice() else {
+        panic!("expected one resize: {:?}", lease.resizes);
+    };
+    assert_eq!((resize.from_cores, resize.to_cores), (8.0, 2.5));
+    assert_eq!(
+        resize.cause,
+        allot_shared::types::ResizeCause::MeasuredBelow
+    );
+    assert!(
+        resize
+            .measured_cores
+            .is_some_and(|cores| (cores - 2.0).abs() < 0.01),
+        "{resize:?}"
+    );
+
+    let notices = daemon.session_notices("alice").await;
+    let [notice] = notices.as_slice() else {
+        panic!("expected one notice: {notices:?}");
+    };
+    assert_eq!(notice.kind, NoticeKind::Resized);
+    assert_eq!(notice.lease.as_ref().map(|lease| lease.lease_id), Some(id));
+    assert_eq!(notice.resize.as_ref(), Some(resize));
+    let ui = daemon.ui_state().await;
+    assert!(
+        ui.session_notices
+            .iter()
+            .any(|shown| shown.id == notice.id && shown.kind == NoticeKind::Resized),
+        "{:?}",
+        ui.session_notices
+    );
+    daemon.stop().await;
+}
+
 #[tokio::test]
 async fn test_acquire_wait_returns_as_soon_as_the_lease_starts() {
     let daemon = Arc::new(Daemon::start().await);

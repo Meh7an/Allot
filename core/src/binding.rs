@@ -165,6 +165,18 @@ pub fn command_may_run(lease: &Lease, leases: &[Lease], table: &ProcessTable, no
     })
 }
 
+/// Whether a command bound to `lease`, one of `leases`, has a running root at `now_ms`; one
+/// that may still start does not count.
+pub fn command_runs(lease: &Lease, leases: &[Lease], table: &ProcessTable, now_ms: i64) -> bool {
+    lease.bindings.iter().any(|binding| {
+        let claims = Claims::of(leases, lease, binding);
+        matches!(
+            resolve(binding, &lease.holder, table, now_ms, &claims),
+            BindOutcome::Bound(_)
+        )
+    })
+}
+
 /// The busiest descendant of `holder` by `load`, for showing what a lease with no bound root
 /// is doing. Never a kill target: nothing ties it to the lease's command.
 ///

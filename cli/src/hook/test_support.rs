@@ -6,7 +6,8 @@ use allot_client::ClientError;
 use allot_shared::{
     api::BindRequest,
     types::{
-        EndCause, Holder, JobProfile, Lease, LeaseId, LeaseKind, LeaseState, NoticeId, SessionKey,
+        EndCause, Holder, JobProfile, Lease, LeaseId, LeaseKind, LeaseResize, LeaseState, NoticeId,
+        ResizeCause, SessionKey,
     },
     ui::{JobProcess, NoticeKind, NoticeLease, SessionNotice, UnleasedLoad},
 };
@@ -201,6 +202,31 @@ pub fn notice(id: i64, cause: EndCause, tool_use_id: Option<&str>) -> SessionNot
         }),
         load: None,
         resize: None,
+    }
+}
+
+/// Notice `id` that allotd lowered lease `lease` (`cargo build`) from 8 to 3.5 cores after it
+/// measured 2.6, raised at [`NOTICE_AT_MS`].
+pub fn resized_notice(id: i64, lease: i64) -> SessionNotice {
+    SessionNotice {
+        id: NoticeId(id),
+        session: SessionKey(FIXTURE_SESSION.into()),
+        kind: NoticeKind::Resized,
+        at_ms: NOTICE_AT_MS,
+        delivered_at_ms: None,
+        lease: Some(NoticeLease {
+            lease_id: LeaseId(lease),
+            command: "cargo build".into(),
+            tool_use_id: Some("toolu_build".into()),
+        }),
+        load: None,
+        resize: Some(LeaseResize {
+            at_ms: NOTICE_AT_MS,
+            from_cores: 8.0,
+            to_cores: 3.5,
+            cause: ResizeCause::MeasuredBelow,
+            measured_cores: Some(2.6),
+        }),
     }
 }
 

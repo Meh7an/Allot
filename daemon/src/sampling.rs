@@ -12,11 +12,13 @@ use allot_core::{
     idle::{IdleWatch, QUICK_OVERRUN_MS, quick_overruns},
     ledger::Ledger,
     process::ProcessTable,
+    resize::{ResizeRule, ResizeWatch},
     sampler::{RawSample, Sampler, SnapshotBuilder},
     unleased::{Raised, UnleasedRule, UnleasedWatch},
 };
 use allot_shared::types::{
-    BoundProcess, EndCause, Holder, JobRun, Lease, LeaseBinding, LeaseId, LeaseState, SessionKey,
+    BoundProcess, EndCause, Holder, JobRun, Lease, LeaseBinding, LeaseId, LeaseState, ResizeCause,
+    SessionKey,
 };
 use anyhow::Context;
 use tokio::sync::{mpsc, watch};
@@ -98,8 +100,9 @@ pub fn spawn_sampler(
     Ok(receiver)
 }
 
-/// Folds samples into snapshots, ticks the ledger, finds the processes of bound commands, and
-/// ends leases their holder forgot after each one, until the sampling thread stops. Sends the
+/// Folds samples into snapshots, ticks the ledger, finds the processes of bound commands, lowers
+/// leases that settled below their reservation, and ends leases their holder forgot after each
+/// one, until the sampling thread stops. Sends the
 /// live sessions' holders and the job strictness to the sampling thread through `tracked`.
 pub async fn run(
     state: AppState,
@@ -130,6 +133,7 @@ pub async fn run(
 struct Watches {
     idle: IdleWatch,
     unleased: UnleasedWatch,
+    resize: ResizeWatch,
 }
 
 async fn ingest(
@@ -171,6 +175,9 @@ async fn ingest(
     }
     if let Err(error) = rebind(state, &mut ledger).await {
         tracing::error!("persisting command bindings failed: {error:#}");
+    }
+    if let Err(error) = resize_down(state, &mut ledger, &mut watches.resize).await {
+        tracing::error!("lowering leases failed: {error:#}");
     }
     let runs = match release_idle(state, &mut ledger, &mut watches.idle).await {
         Ok(runs) => runs,
@@ -343,6 +350,52 @@ async fn release_idle(
     // The freed room may let queued leases start right away.
     state.tick(ledger).await?;
     Ok(runs)
+}
+
+/// Lowers the active leases whose use settled below their reservation for a whole window,
+/// stores each resize with its notice, and ticks so the queue gets the room at once.
+async fn resize_down(
+    state: &AppState,
+    ledger: &mut Ledger,
+    watch: &mut ResizeWatch,
+) -> anyhow::Result<()> {
+    let Some(latest) = state.latest() else {
+        return Ok(());
+    };
+    let rule = ResizeRule::from_config(&state.settings().config.resize);
+    let lowers = watch.observe(
+        ledger.leases(),
+        &latest.snapshot,
+        &latest.processes,
+        rule.as_ref(),
+    );
+    if lowers.is_empty() {
+        return Ok(());
+    }
+    let now = now_ms();
+    for lower in lowers {
+        let resize = ledger.resize(
+            lower.id,
+            lower.to_cores,
+            ResizeCause::MeasuredBelow,
+            Some(lower.measured_cores),
+            now,
+        )?;
+        tracing::info!(
+            lease = lower.id.0,
+            from_cores = resize.from_cores,
+            to_cores = resize.to_cores,
+            measured_cores = lower.measured_cores,
+            "lease resized"
+        );
+        let id = lower.id;
+        state
+            .with_db(move |conn| repo::resize_lease(conn, id, &resize))
+            .await?;
+    }
+    state.notify_changes();
+    state.tick(ledger).await?;
+    Ok(())
 }
 
 /// Stores the root processes the latest sample shows for the commands bound to each active

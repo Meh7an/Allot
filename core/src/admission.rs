@@ -2,7 +2,8 @@
 //!
 //! An active lease counts with its reservation from the moment it is granted, and its session
 //! counts at the larger of its leases' reservations and what it measures, so a lease that runs
-//! over its reservation holds back new grants while use below it gives nothing back. Measured
+//! over its reservation holds back new grants. Use below it gives room back only once
+//! [`crate::resize`] lowers the reservation. Measured
 //! load outside the sessions holding active leases counts as background. A lowered lease counts
 //! at its declared cores for its first seconds, before its load shows in the averages.
 
@@ -500,10 +501,21 @@ pub struct Running {
 }
 
 impl Running {
-    /// An active lease, expected to end at its grant time plus its estimated run time.
+    /// An active lease, expected to end at its grant time plus its estimated run time. A
+    /// lease lowered while it ran is not taken to run longer: only its grant stretches it.
     pub fn of(lease: &Lease) -> Self {
         let start = lease.granted_at_ms.unwrap_or(lease.requested_at_ms);
-        Self::starting(start, &lease.profile, lease.asked_profile().cores)
+        let granted = JobProfile {
+            cores: lease
+                .resizes
+                .first()
+                .map_or(lease.profile.cores, |resize| resize.from_cores),
+            ..lease.profile
+        };
+        Self {
+            profile: lease.profile,
+            ..Self::starting(start, &granted, lease.asked_profile().cores)
+        }
     }
 
     /// A reservation of `profile`, granted for a request of `asked_cores`, that starts at
@@ -1133,5 +1145,30 @@ mod tests {
         assert_eq!(est_ms(&granted, 4.0), 100_000);
         assert_eq!(est_ms(&granted, 8.0), 200_000);
         assert_eq!(est_ms(&granted, 2.0), 100_000);
+    }
+
+    #[test]
+    fn test_running_of_a_lowered_lease_keeps_its_expected_end() {
+        let shrunk = Lease {
+            asked_cores: Some(8.0),
+            ..active_lease(1, "a", profile(4.0, 0))
+        };
+        let lowered = Lease {
+            resizes: vec![allot_shared::types::LeaseResize {
+                at_ms: 60_000,
+                from_cores: 4.0,
+                to_cores: 1.0,
+                cause: allot_shared::types::ResizeCause::MeasuredBelow,
+                measured_cores: Some(0.6),
+            }],
+            profile: profile(1.0, 0),
+            ..shrunk.clone()
+        };
+        // Granted 4 of 8 cores, a 300 s job is expected to take 600 s; the lowering to 1
+        // core changes what it holds, not when it ends.
+        assert_eq!(Running::of(&shrunk).end_ms, 600_000);
+        let running = Running::of(&lowered);
+        assert_eq!(running.end_ms, 600_000);
+        assert_eq!(running.profile.cores, 1.0);
     }
 }

@@ -1,15 +1,15 @@
-//! What the hooks tell Claude, each exactly once: the user's kills and removals, and heavy work
-//! the session ran with no lease.
+//! What the hooks tell Claude, each exactly once: the user's kills and removals, heavy work
+//! the session ran with no lease, and leases allotd lowered to what they used.
 //!
 //! The text states facts only. How to react (ask retry or skip, say the request was cancelled,
 //! take a lease) is in the resource-guard skill, because imperatives injected into a tool result
 //! can trip prompt-injection defenses.
 
-use std::fmt::Write as _;
+use std::{fmt::Write as _, time::Duration};
 
 use allot_shared::{
-    types::SessionKey,
-    ui::{NoticeKind, SessionNotice, UnleasedLoad},
+    types::{LeaseResize, ResizeCause, SessionKey},
+    ui::{NoticeKind, NoticeLease, SessionNotice, UnleasedLoad},
 };
 
 use super::HookDaemon;
@@ -19,18 +19,20 @@ use crate::status::{duration, now_ms};
 /// or the daemon cannot be asked. Each notice is marked delivered before it is included, and
 /// one another channel already delivered is left out. `current` is the hook's own tool call,
 /// and `failed` says whether that call failed; a hook with no tool call passes `None`.
+/// `window` is `resize.window_secs`, the stretch a resize measured.
 pub fn deliver(
     daemon: &impl HookDaemon,
     session: &SessionKey,
     current: Option<&str>,
     failed: bool,
+    window: Duration,
 ) -> Option<String> {
     let notices = daemon.notices(session).ok()?;
     let now_ms = now_ms();
     let lines: Vec<String> = notices
         .iter()
         .filter(|notice| daemon.mark_delivered(notice.id, session).unwrap_or(false))
-        .filter_map(|notice| describe(notice, current, failed, now_ms))
+        .filter_map(|notice| describe(notice, current, failed, window, now_ms))
         .collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
@@ -40,6 +42,7 @@ pub fn describe(
     notice: &SessionNotice,
     current: Option<&str>,
     failed: bool,
+    window: Duration,
     now_ms: i64,
 ) -> Option<String> {
     match notice.kind {
@@ -67,7 +70,42 @@ pub fn describe(
         NoticeKind::UnleasedLoad => {
             Some(unleased_text(notice.at_ms, notice.load.as_ref()?, now_ms))
         }
+        NoticeKind::Resized => {
+            let resize = notice.resize.as_ref()?;
+            // Only lowering is told; nothing grows a lease yet.
+            if resize.cause != ResizeCause::MeasuredBelow {
+                return None;
+            }
+            Some(lowered_text(notice.lease.as_ref()?, resize, window))
+        }
         _ => None,
+    }
+}
+
+fn lowered_text(lease: &NoticeLease, resize: &LeaseResize, window: Duration) -> String {
+    let mut text = format!(
+        "Allot lowered lease {} (`{}`) from {:.1} to {:.1} cores",
+        lease.lease_id.0, lease.command, resize.from_cores, resize.to_cores
+    );
+    if let Some(measured) = resize.measured_cores {
+        // Writing to a String cannot fail.
+        let _ = write!(
+            text,
+            ": it used about {measured:.1} cores for the last {}",
+            span(window)
+        );
+    }
+    text.push_str(". The command keeps running and nothing needs doing.");
+    text
+}
+
+/// `2 min` for whole minutes, else as [`duration`] writes it.
+fn span(window: Duration) -> String {
+    let secs = window.as_secs();
+    if secs >= 60 && secs.is_multiple_of(60) {
+        format!("{} min", secs / 60)
+    } else {
+        duration(i64::try_from(window.as_millis()).unwrap_or(i64::MAX))
     }
 }
 
@@ -96,10 +134,14 @@ mod tests {
     use allot_shared::types::{EndCause, NoticeId};
 
     use super::*;
-    use crate::hook::test_support::{FakeDaemon, NOTICE_AT_MS, notice, unleased_notice};
+    use crate::hook::test_support::{
+        FakeDaemon, NOTICE_AT_MS, notice, resized_notice, unleased_notice,
+    };
+
+    const WINDOW: Duration = Duration::from_secs(120);
 
     fn text(notice: &SessionNotice, current: Option<&str>, failed: bool) -> String {
-        describe(notice, current, failed, NOTICE_AT_MS).unwrap()
+        describe(notice, current, failed, WINDOW, NOTICE_AT_MS).unwrap()
     }
 
     #[test]
@@ -158,7 +200,7 @@ mod tests {
     #[test]
     fn test_describe_unleased_load_gives_cores_span_age_and_busiest_process() {
         let raised = unleased_notice(7, true);
-        let later = describe(&raised, None, false, NOTICE_AT_MS + 120_000).unwrap();
+        let later = describe(&raised, None, false, WINDOW, NOTICE_AT_MS + 120_000).unwrap();
         assert_eq!(
             later,
             "Allot saw this session keep about 3.5 cores busy with no active lease for \
@@ -172,13 +214,55 @@ mod tests {
     }
 
     #[test]
+    fn test_describe_lowering_names_the_lease_the_sizes_and_the_measured_use() {
+        assert_eq!(
+            text(&resized_notice(8, 42), None, false),
+            "Allot lowered lease 42 (`cargo build`) from 8.0 to 3.5 cores: it used about 2.6 \
+             cores for the last 2 min. The command keeps running and nothing needs doing."
+        );
+        let odd = describe(
+            &resized_notice(8, 42),
+            None,
+            false,
+            Duration::from_secs(90),
+            NOTICE_AT_MS,
+        )
+        .unwrap();
+        assert!(odd.contains("for the last 1m 30s."), "{odd}");
+        let mut unmeasured = resized_notice(8, 42);
+        if let Some(resize) = &mut unmeasured.resize {
+            resize.measured_cores = None;
+        }
+        assert_eq!(
+            text(&unmeasured, None, false),
+            "Allot lowered lease 42 (`cargo build`) from 8.0 to 3.5 cores. The command keeps \
+             running and nothing needs doing."
+        );
+    }
+
+    #[test]
+    fn test_describe_growth_and_a_resize_without_its_details_say_nothing() {
+        let mut grown = resized_notice(8, 42);
+        if let Some(resize) = &mut grown.resize {
+            resize.cause = ResizeCause::MeasuredAbove;
+        }
+        assert_eq!(describe(&grown, None, false, WINDOW, NOTICE_AT_MS), None);
+        let mut bare = resized_notice(8, 42);
+        bare.resize = None;
+        assert_eq!(describe(&bare, None, false, WINDOW, NOTICE_AT_MS), None);
+        let mut bare = resized_notice(8, 42);
+        bare.lease = None;
+        assert_eq!(describe(&bare, None, false, WINDOW, NOTICE_AT_MS), None);
+    }
+
+    #[test]
     fn test_describe_notice_without_its_details_says_nothing() {
         let mut bare = notice(42, EndCause::Killed, None);
         bare.lease = None;
-        assert_eq!(describe(&bare, None, false, NOTICE_AT_MS), None);
+        assert_eq!(describe(&bare, None, false, WINDOW, NOTICE_AT_MS), None);
         let mut bare = unleased_notice(7, true);
         bare.load = None;
-        assert_eq!(describe(&bare, None, false, NOTICE_AT_MS), None);
+        assert_eq!(describe(&bare, None, false, WINDOW, NOTICE_AT_MS), None);
     }
 
     #[test]
@@ -192,7 +276,7 @@ mod tests {
             ..FakeDaemon::default()
         };
         let session = SessionKey("s".into());
-        let told = deliver(&daemon, &session, None, false).unwrap();
+        let told = deliver(&daemon, &session, None, false, WINDOW).unwrap();
         let lines: Vec<&str> = told.lines().collect();
         assert_eq!(lines.len(), 3);
         assert!(lines[0].contains("lease 42"), "{told}");
@@ -201,7 +285,7 @@ mod tests {
             daemon.delivered(),
             [NoticeId(42), NoticeId(43), NoticeId(44)]
         );
-        assert_eq!(deliver(&daemon, &session, None, false), None);
+        assert_eq!(deliver(&daemon, &session, None, false, WINDOW), None);
     }
 
     #[test]
@@ -214,7 +298,7 @@ mod tests {
             taken_elsewhere: vec![NoticeId(42)],
             ..FakeDaemon::default()
         };
-        let told = deliver(&daemon, &SessionKey("s".into()), None, false).unwrap();
+        let told = deliver(&daemon, &SessionKey("s".into()), None, false, WINDOW).unwrap();
         assert!(
             !told.contains("lease 42") && told.contains("lease 43"),
             "{told}"
@@ -228,6 +312,9 @@ mod tests {
             down: true,
             ..FakeDaemon::default()
         };
-        assert_eq!(deliver(&daemon, &SessionKey("s".into()), None, false), None);
+        assert_eq!(
+            deliver(&daemon, &SessionKey("s".into()), None, false, WINDOW),
+            None
+        );
     }
 }
