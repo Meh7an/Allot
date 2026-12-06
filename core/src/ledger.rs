@@ -16,7 +16,9 @@
 //!
 //! A running normal lease with a minimum may also be resized: lowered to what it measures by
 //! [`crate::resize`], never below its `min_cores`, so the room it gave back goes to the queue on
-//! the next tick. Benchmarks are never resized.
+//! the next tick; or grown back toward its asked cores when it uses more than it holds, into
+//! room free now that the queue head does not wait for ([`Ledger::grow`]). Benchmarks are never
+//! resized.
 //!
 //! A benchmark drains the machine and then runs alone, with two exceptions for normal leases.
 //! A low-impact one ([`JobProfile::is_low_impact`]) runs beside a benchmark at any stage and
@@ -64,6 +66,9 @@ impl LedgerSettings {
         }
     }
 }
+
+// Tolerance for float sizes, so a lease grown to its current size counts as not grown.
+const EPSILON: f64 = 1e-6;
 
 fn secs_to_ms(secs: u64) -> i64 {
     i64::try_from(secs.saturating_mul(1_000)).unwrap_or(i64::MAX)
@@ -410,6 +415,76 @@ impl Ledger {
         Ok(resize)
     }
 
+    /// Grows the active lease `id` toward `wanted_cores` while it runs, as far as the room
+    /// allows, and returns the record to persist, or `None` when the room leaves it nothing.
+    ///
+    /// It takes what its session already uses beyond its reservation, which admission counts
+    /// already, and of the rest only what is free now once each queued lease that may start
+    /// has its share. When it still runs at the time the queue head is planned to start, it
+    /// takes no more than the head leaves then, as a backfilled lease may; a lease past its
+    /// expected end is taken to run on. The size is rounded down to a tenth, as a shrunk grant
+    /// is, and never passes the asked cores.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::NotFound`], [`LedgerError::NotActive`], or
+    /// [`LedgerError::NotResizable`] for a benchmark, a lease with no minimum, or a size not
+    /// above its reservation once capped at its asked cores.
+    pub fn grow(
+        &mut self,
+        id: LeaseId,
+        wanted_cores: f32,
+        measured_cores: Option<f32>,
+        snapshot: &Snapshot,
+        now_ms: i64,
+    ) -> Result<Option<LeaseResize>, LedgerError> {
+        let index = self.index(id)?;
+        let lease = &self.leases[index];
+        if lease.state != LeaseState::Active {
+            return Err(LedgerError::NotActive(id));
+        }
+        let from_cores = lease.profile.cores;
+        let wanted_cores = wanted_cores.min(lease.asked_profile().cores);
+        let allowed = lease.kind == LeaseKind::Normal
+            && lease.min_cores.is_some()
+            && f64::from(wanted_cores) > f64::from(from_cores) + EPSILON;
+        if !allowed {
+            return Err(LedgerError::NotResizable(id));
+        }
+        let limit = f64::from(from_cores) + self.growth_room(lease, snapshot, now_ms);
+        let to_cores = floor_to_tenth(limit).min(wanted_cores);
+        if f64::from(to_cores) <= f64::from(from_cores) + EPSILON {
+            return Ok(None);
+        }
+        self.resize(
+            id,
+            to_cores,
+            ResizeCause::MeasuredAbove,
+            measured_cores,
+            now_ms,
+        )
+        .map(Some)
+    }
+
+    /// The cores the active `lease` may grow by now, per [`Ledger::grow`].
+    fn growth_room(&self, lease: &Lease, snapshot: &Snapshot, now_ms: i64) -> f64 {
+        let active = self.active();
+        let own = active
+            .iter()
+            .position(|other| other.id == lease.id)
+            .and_then(|at| admission::extras(snapshot, &active).get(at).copied())
+            .map_or(0.0, |extra| extra.overrun_cores);
+        let (_, pass) = self.plan_pass(snapshot, now_ms, &self.queued_candidates());
+        let mut free = pass.room.cores.max(0.0);
+        if let Hold::Shadow { at_ms, spare, .. } = &pass.hold {
+            let ends_ms = Running::of(lease).end_ms;
+            if ends_ms <= now_ms || ends_ms > *at_ms {
+                free = free.min(spare.cores.max(0.0));
+            }
+        }
+        own + free
+    }
+
     /// Hands the usage of active leases' cgroups to their meters, for the next sample they
     /// observe. Leases without a meter are skipped.
     pub fn observe_scopes(&mut self, usages: &[(LeaseId, ScopeUsage)]) {
@@ -748,6 +823,17 @@ impl Ledger {
         now_ms: i64,
         candidates: &[Candidate<'_>],
     ) -> Vec<Decision> {
+        self.plan_pass(snapshot, now_ms, candidates).0
+    }
+
+    /// [`Ledger::plan`], with the pass as it stands after the last candidate: the room left
+    /// and what the first blocked candidate holds.
+    fn plan_pass(
+        &self,
+        snapshot: &Snapshot,
+        now_ms: i64,
+        candidates: &[Candidate<'_>],
+    ) -> (Vec<Decision>, Pass) {
         let active = self.active();
         let mut pass = Pass {
             room: Room::measure(snapshot, &active, self.settings.headroom_pct),
@@ -766,10 +852,11 @@ impl Ledger {
                 .map(|lease| format!("lease {}", lease.id.0)),
             hold: Hold::Free,
         };
-        candidates
+        let decisions = candidates
             .iter()
             .map(|candidate| self.decide(candidate, &mut pass, now_ms))
-            .collect()
+            .collect();
+        (decisions, pass)
     }
 
     fn decide(&self, candidate: &Candidate<'_>, pass: &mut Pass, now_ms: i64) -> Decision {
@@ -1029,6 +1116,12 @@ fn start_minimum(kind: LeaseKind, profile: &JobProfile, min_cores: Option<f32>) 
         (LeaseKind::Normal, Some(min_cores)) => min_cores.min(profile.cores),
         _ => profile.cores,
     }
+}
+
+/// `cores` rounded down to a tenth, as [`Room::fit`] rounds a shrunk grant, so a 3.9999
+/// stays 4.0.
+fn floor_to_tenth(cores: f64) -> f32 {
+    (((cores + EPSILON) * 10.0).floor() / 10.0) as f32
 }
 
 /// "granted 3.8 of 4.0 cores" when a grant of `granted` cores shrank a request for `asked`,
@@ -2366,6 +2459,210 @@ mod tests {
         let queued = ledger.resize(LeaseId(2), 4.0, ResizeCause::MeasuredBelow, None, 1_000);
         assert_eq!(queued, Err(LedgerError::NotActive(LeaseId(2))));
         let unknown = ledger.resize(LeaseId(9), 4.0, ResizeCause::MeasuredBelow, None, 1_000);
+        assert_eq!(unknown, Err(LedgerError::NotFound(LeaseId(9))));
+    }
+
+    /// [`shrinkable`], held by `session`.
+    fn shrinkable_in(id: i64, session: &str, profile: JobProfile, min_cores: f32) -> Lease {
+        Lease {
+            holder: holder(session),
+            ..shrinkable(id, profile, min_cores, 0)
+        }
+    }
+
+    /// A sample at `now_ms` in which each of `sessions` uses its cores by the 10 s average and
+    /// nothing else runs. Use exact sixteenths of the 16 cores, so the CPU share is exact.
+    fn using(now_ms: i64, sessions: &[(&str, f32)]) -> Snapshot {
+        let total: f32 = sessions.iter().map(|(_, cores)| cores).sum();
+        Snapshot {
+            taken_at_ms: now_ms,
+            sessions: sessions
+                .iter()
+                .map(|(name, cores)| session_usage(name, *cores))
+                .collect(),
+            ..snapshot(total / 16.0 * 100.0, 0, None)
+        }
+    }
+
+    fn grow(ledger: &mut Ledger, id: i64, wanted: f32, used: f32, now_ms: i64) -> Option<f32> {
+        let sample = using(now_ms, &[("a", used)]);
+        ledger
+            .grow(LeaseId(id), wanted, Some(used), &sample, now_ms)
+            .unwrap()
+            .map(|resize| resize.to_cores)
+    }
+
+    #[test]
+    fn test_grow_takes_a_lease_shrunk_at_its_grant_back_to_its_asked_cores() {
+        let mut ledger = Ledger::new(settings());
+        ledger
+            .enqueue(shrinkable_in(1, "x", timed(10.0, 300), 10.0))
+            .unwrap();
+        ledger
+            .enqueue(shrinkable_in(2, "a", timed(8.0, 3_600), 2.0))
+            .unwrap();
+        assert_eq!(granted(&ledger.tick(0, &idle(), &alive())), [1, 2]);
+        // 14.4 usable cores less lease 1's 10.
+        assert!(approx(cores_of(&ledger, 2), 4.4));
+        ledger.release(LeaseId(1), &session("x"), 1_000).unwrap();
+
+        // It uses 7 cores; the watch wants 9.5, but it asked for 8.
+        let sample = using(300_000, &[("a", 7.0)]);
+        let resize = ledger
+            .grow(LeaseId(2), 9.5, Some(7.0), &sample, 300_000)
+            .unwrap()
+            .unwrap();
+        assert!(approx(resize.from_cores, 4.4), "{resize:?}");
+        assert_eq!(
+            (resize.to_cores, resize.cause, resize.measured_cores),
+            (8.0, ResizeCause::MeasuredAbove, Some(7.0))
+        );
+        let lease = &ledger.leases()[0];
+        assert_eq!(lease.profile.cores, 8.0);
+        assert_eq!((lease.asked_cores, lease.min_cores), (Some(8.0), Some(2.0)));
+        assert_eq!(lease.resizes, [resize]);
+    }
+
+    #[test]
+    fn test_grow_takes_free_room_now_up_to_the_wanted_size() {
+        let mut ledger = Ledger::new(settings());
+        ledger
+            .enqueue(shrinkable_in(1, "a", timed(8.0, 3_600), 2.0))
+            .unwrap();
+        ledger.tick(0, &idle(), &alive());
+        ledger
+            .resize(
+                LeaseId(1),
+                3.5,
+                ResizeCause::MeasuredBelow,
+                Some(2.6),
+                300_000,
+            )
+            .unwrap();
+        // 5 cores used: 1.5 beyond its 3.5, and 9.4 of the 14.4 still free.
+        assert_eq!(grow(&mut ledger, 1, 6.5, 5.0, 420_000), Some(6.5));
+        assert_eq!(ledger.leases()[0].resizes.len(), 2);
+    }
+
+    #[test]
+    fn test_grow_takes_only_its_own_overrun_when_nothing_is_free() {
+        let mut ledger = Ledger::new(settings());
+        ledger
+            .enqueue(shrinkable_in(1, "x", timed(10.0, 3_600), 10.0))
+            .unwrap();
+        ledger
+            .enqueue(shrinkable_in(2, "a", timed(8.0, 3_600), 2.0))
+            .unwrap();
+        ledger.tick(0, &idle(), &alive());
+        // At 6 cores it uses 1.6 beyond its 4.4, which admission counts already, and the
+        // room is 1.6 short; it grows to what it uses, not to the 7.5 asked for, and the room
+        // stays as it was.
+        let room = |ledger: &Ledger| ledger.room_with(&using(300_000, &[("a", 6.0)]), 10.0).cores;
+        assert!((room(&ledger) + 1.6).abs() < 1e-4, "{}", room(&ledger));
+        assert_eq!(grow(&mut ledger, 2, 7.5, 6.0, 300_000), Some(6.0));
+        assert!((room(&ledger) + 1.6).abs() < 1e-4, "{}", room(&ledger));
+        // On the next check the same use leaves nothing to grow into.
+        assert_eq!(grow(&mut ledger, 2, 7.5, 6.0, 420_000), None);
+        assert_eq!(cores_of(&ledger, 2), 6.0);
+    }
+
+    /// Lease 1 (6 cores, session x, `x_secs` long) and lease 2 (8 cores asked, at least 2,
+    /// session a, `a_secs` long, lowered to 3 cores at 1 s), with lease 3 (8 cores, at least
+    /// 8, session c) queued behind them at 2 s.
+    fn queue_behind_a_lowered_lease(x_secs: u64, a_secs: u64) -> Ledger {
+        let mut ledger = Ledger::new(settings());
+        ledger
+            .enqueue(shrinkable_in(1, "x", timed(6.0, x_secs), 6.0))
+            .unwrap();
+        ledger
+            .enqueue(shrinkable_in(2, "a", timed(8.0, a_secs), 2.0))
+            .unwrap();
+        assert_eq!(granted(&ledger.tick(0, &idle(), &alive())), [1, 2]);
+        ledger
+            .resize(
+                LeaseId(2),
+                3.0,
+                ResizeCause::MeasuredBelow,
+                Some(2.0),
+                1_000,
+            )
+            .unwrap();
+        ledger
+            .enqueue(Lease {
+                requested_at_ms: 2_000,
+                ..shrinkable_in(3, "c", timed(8.0, 300), 8.0)
+            })
+            .unwrap();
+        renew_all(&mut ledger, 300_000);
+        let sample = using(300_000, &[("a", 6.0)]);
+        assert!(granted(&ledger.tick(300_000, &sample, &alive())).is_empty());
+        ledger
+    }
+
+    #[test]
+    fn test_grow_never_takes_room_the_queue_head_waits_for() {
+        // Lease 1 ends at 1,800 s, when lease 3 fits with 0.4 cores to spare; lease 2 runs
+        // until 3,600 s, so it may take those 0.4 beyond the 3 cores it overruns by, though
+        // 2.4 are free now.
+        let mut ledger = queue_behind_a_lowered_lease(1_800, 3_600);
+        let sample = using(300_000, &[("a", 6.0)]);
+        let wait = |ledger: &Ledger| {
+            ledger
+                .verdict_for(LeaseId(3), &sample, 300_000)
+                .unwrap()
+                .wait_estimate_secs
+        };
+        assert_eq!(wait(&ledger), Some(1_500));
+        assert_eq!(grow(&mut ledger, 2, 7.5, 6.0, 300_000), Some(6.4));
+        assert_eq!(wait(&ledger), Some(1_500));
+    }
+
+    #[test]
+    fn test_grow_takes_free_room_when_it_ends_before_the_queue_head_starts() {
+        // Lease 2 ends at 600 s and lease 3 starts then, whatever lease 2 holds until then.
+        let mut ledger = queue_behind_a_lowered_lease(3_600, 600);
+        assert_eq!(grow(&mut ledger, 2, 7.5, 6.0, 300_000), Some(7.5));
+    }
+
+    #[test]
+    fn test_grow_refuses_benchmarks_missing_minimums_and_sizes_not_above_it() {
+        let grow_to =
+            |ledger: &mut Ledger, wanted| ledger.grow(LeaseId(1), wanted, None, &idle(), 1_000);
+        let refused = Err(LedgerError::NotResizable(LeaseId(1)));
+        let mut ledger = Ledger::new(settings());
+        granted_lowerable(&mut ledger);
+        // Granted all 8 it asked for: nothing above it is allowed.
+        assert_eq!(grow_to(&mut ledger, 9.0), refused);
+        ledger
+            .resize(LeaseId(1), 4.0, ResizeCause::MeasuredBelow, None, 1_000)
+            .unwrap();
+        assert_eq!(grow_to(&mut ledger, 4.0), refused);
+        assert_eq!(grow_to(&mut ledger, 3.0), refused);
+
+        let mut ledger = Ledger::new(settings());
+        let mut bench = shrinkable(1, profile(8.0, 1_000), 2.0, 0);
+        bench.kind = LeaseKind::BenchmarkExclusive;
+        bench.profile.cores = 4.0;
+        ledger.enqueue(bench).unwrap();
+        assert_eq!(tick_seconds(&mut ledger, 0, 11, 0.0), [1]);
+        assert_eq!(grow_to(&mut ledger, 8.0), refused);
+
+        let mut ledger = Ledger::new(settings());
+        let mut old = queued_lease(1, "s", timed(4.0, 300), LeaseKind::Normal, 0);
+        old.asked_cores = Some(8.0);
+        ledger.enqueue(old).unwrap();
+        ledger.tick(0, &idle(), &alive());
+        assert_eq!(grow_to(&mut ledger, 8.0), refused);
+
+        let mut ledger = Ledger::new(settings());
+        enqueue(&mut ledger, 1, 12.0, 300, 0);
+        ledger.tick(0, &idle(), &alive());
+        ledger
+            .enqueue(shrinkable(2, timed(8.0, 300), 8.0, 0))
+            .unwrap();
+        let queued = ledger.grow(LeaseId(2), 9.0, None, &idle(), 1_000);
+        assert_eq!(queued, Err(LedgerError::NotActive(LeaseId(2))));
+        let unknown = ledger.grow(LeaseId(9), 9.0, None, &idle(), 1_000);
         assert_eq!(unknown, Err(LedgerError::NotFound(LeaseId(9))));
     }
 }

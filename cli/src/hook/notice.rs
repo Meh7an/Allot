@@ -72,19 +72,20 @@ pub fn describe(
         }
         NoticeKind::Resized => {
             let resize = notice.resize.as_ref()?;
-            // Only lowering is told; nothing grows a lease yet.
-            if resize.cause != ResizeCause::MeasuredBelow {
-                return None;
-            }
-            Some(lowered_text(notice.lease.as_ref()?, resize, window))
+            let verb = match resize.cause {
+                ResizeCause::MeasuredBelow => "lowered",
+                ResizeCause::MeasuredAbove => "raised",
+                _ => return None,
+            };
+            Some(resized_text(verb, notice.lease.as_ref()?, resize, window))
         }
         _ => None,
     }
 }
 
-fn lowered_text(lease: &NoticeLease, resize: &LeaseResize, window: Duration) -> String {
+fn resized_text(verb: &str, lease: &NoticeLease, resize: &LeaseResize, window: Duration) -> String {
     let mut text = format!(
-        "Allot lowered lease {} (`{}`) from {:.1} to {:.1} cores",
+        "Allot {verb} lease {} (`{}`) from {:.1} to {:.1} cores",
         lease.lease_id.0, lease.command, resize.from_cores, resize.to_cores
     );
     if let Some(measured) = resize.measured_cores {
@@ -241,12 +242,23 @@ mod tests {
     }
 
     #[test]
-    fn test_describe_growth_and_a_resize_without_its_details_say_nothing() {
+    fn test_describe_growth_names_the_lease_the_sizes_and_the_measured_use() {
         let mut grown = resized_notice(8, 42);
         if let Some(resize) = &mut grown.resize {
             resize.cause = ResizeCause::MeasuredAbove;
+            resize.from_cores = 3.5;
+            resize.to_cores = 6.0;
+            resize.measured_cores = Some(5.1);
         }
-        assert_eq!(describe(&grown, None, false, WINDOW, NOTICE_AT_MS), None);
+        assert_eq!(
+            text(&grown, None, false),
+            "Allot raised lease 42 (`cargo build`) from 3.5 to 6.0 cores: it used about 5.1 \
+             cores for the last 2 min. The command keeps running and nothing needs doing."
+        );
+    }
+
+    #[test]
+    fn test_describe_resize_without_its_details_says_nothing() {
         let mut bare = resized_notice(8, 42);
         bare.resize = None;
         assert_eq!(describe(&bare, None, false, WINDOW, NOTICE_AT_MS), None);

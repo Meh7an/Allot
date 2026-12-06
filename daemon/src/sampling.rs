@@ -100,8 +100,8 @@ pub fn spawn_sampler(
     Ok(receiver)
 }
 
-/// Folds samples into snapshots, ticks the ledger, finds the processes of bound commands, lowers
-/// leases that settled below their reservation, and ends leases their holder forgot after each
+/// Folds samples into snapshots, ticks the ledger, finds the processes of bound commands, resizes
+/// running leases to what they measure, and ends leases their holder forgot after each
 /// one, until the sampling thread stops. Sends the
 /// live sessions' holders and the job strictness to the sampling thread through `tracked`.
 pub async fn run(
@@ -176,8 +176,8 @@ async fn ingest(
     if let Err(error) = rebind(state, &mut ledger).await {
         tracing::error!("persisting command bindings failed: {error:#}");
     }
-    if let Err(error) = resize_down(state, &mut ledger, &mut watches.resize).await {
-        tracing::error!("lowering leases failed: {error:#}");
+    if let Err(error) = resize_running(state, &mut ledger, &mut watches.resize).await {
+        tracing::error!("resizing leases failed: {error:#}");
     }
     let runs = match release_idle(state, &mut ledger, &mut watches.idle).await {
         Ok(runs) => runs,
@@ -352,9 +352,10 @@ async fn release_idle(
     Ok(runs)
 }
 
-/// Lowers the active leases whose use settled below their reservation for a whole window,
-/// stores each resize with its notice, and ticks so the queue gets the room at once.
-async fn resize_down(
+/// Lowers the active leases whose use settled below their reservation for a whole window and
+/// grows those that used more than they hold into room the queue does not wait for, stores
+/// each resize with its notice, and ticks so the queue gets lowered room at once.
+async fn resize_running(
     state: &AppState,
     ledger: &mut Ledger,
     watch: &mut ResizeWatch,
@@ -363,35 +364,40 @@ async fn resize_down(
         return Ok(());
     };
     let rule = ResizeRule::from_config(&state.settings().config.resize);
-    let lowers = watch.observe(
+    let proposals = watch.observe(
         ledger.leases(),
         &latest.snapshot,
         &latest.processes,
         rule.as_ref(),
     );
-    if lowers.is_empty() {
-        return Ok(());
-    }
     let now = now_ms();
-    for lower in lowers {
-        let resize = ledger.resize(
-            lower.id,
-            lower.to_cores,
-            ResizeCause::MeasuredBelow,
-            Some(lower.measured_cores),
-            now,
-        )?;
+    let mut resized = false;
+    for proposal in proposals {
+        let (id, to_cores) = (proposal.id, proposal.to_cores);
+        let measured = Some(proposal.measured_cores);
+        let resize = if proposal.cause == ResizeCause::MeasuredAbove {
+            // A grow the room leaves no space for is checked again one interval later.
+            match ledger.grow(id, to_cores, measured, &latest.snapshot, now)? {
+                Some(resize) => resize,
+                None => continue,
+            }
+        } else {
+            ledger.resize(id, to_cores, proposal.cause, measured, now)?
+        };
         tracing::info!(
-            lease = lower.id.0,
+            lease = id.0,
             from_cores = resize.from_cores,
             to_cores = resize.to_cores,
-            measured_cores = lower.measured_cores,
+            measured_cores = proposal.measured_cores,
             "lease resized"
         );
-        let id = lower.id;
         state
             .with_db(move |conn| repo::resize_lease(conn, id, &resize))
             .await?;
+        resized = true;
+    }
+    if !resized {
+        return Ok(());
     }
     state.notify_changes();
     state.tick(ledger).await?;

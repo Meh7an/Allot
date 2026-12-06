@@ -1,5 +1,6 @@
-//! Lowering a running lease to what it measures, so a long run that settles below its
-//! reservation gives the room back while it still runs.
+//! Resizing a running lease to what it measures, so a long run that settles below its
+//! reservation gives the room back while it still runs, and one that needs more than it holds
+//! takes it back.
 //!
 //! Each normal lease keeps a window of its session's 10 s averages. A check is due
 //! [`ResizeRule::delay_ms`] after the grant and every [`ResizeRule::interval_ms`] after the
@@ -7,6 +8,12 @@
 //! average in it stay below the reservation less the gap; the lease goes to the mean plus the
 //! margin, rounded up to half a core, never below its `min_cores`. The gap and the rounding
 //! keep a lowered lease from being lowered again by the next window's noise.
+//!
+//! A lease below its asked cores, shrunk at its grant or lowered here, grows when the window's
+//! mean is above its reservation: to the mean plus the margin, rounded up the same way, never
+//! beyond its asked cores. The watch only proposes the size; [`crate::ledger::Ledger::grow`]
+//! takes no more than the room free now and what the queue head leaves. A lease granted all it
+//! asked for never grows, and its use beyond the reservation counts live as before.
 //!
 //! Only what is measured completely is lowered. A sample is incomplete while the session holds
 //! another active lease, no bound command of the lease runs, or the session has a measurement
@@ -17,7 +24,7 @@ use std::{collections::VecDeque, time::Duration};
 
 use allot_shared::{
     config::ResizeConfig,
-    types::{Lease, LeaseId, LeaseKind, LeaseState, Snapshot},
+    types::{Lease, LeaseId, LeaseKind, LeaseState, ResizeCause, Snapshot},
 };
 
 use crate::{binding, process::ProcessTable};
@@ -57,24 +64,37 @@ impl ResizeRule {
     }
 
     /// The cores a lease reserving `reserved` with a floor of `min_cores` is lowered to after
-    /// a window of `samples`, and their mean; `None` when it keeps its reservation.
+    /// a window of `samples`, and their mean; `None` when it is not lowered.
     fn lowered(
         &self,
         samples: &VecDeque<Sample>,
         reserved: f32,
         min_cores: f32,
     ) -> Option<(f32, f32)> {
-        if samples.is_empty() {
-            return None;
-        }
+        let mean = mean(samples)?;
         let line = f64::from(reserved) * (1.0 - self.gap);
-        let mean = samples.iter().map(|sample| sample.cores).sum::<f64>() / samples.len() as f64;
         if mean >= line || samples.iter().any(|sample| sample.cores >= line) {
             return None;
         }
         let to_cores = round_up_to_step(mean * (1.0 + self.margin)).max(min_cores);
         (f64::from(to_cores) < f64::from(reserved) - EPSILON).then_some((to_cores, mean as f32))
     }
+
+    /// The cores a lease reserving `reserved` that asked for `asked` wants to grow to after a
+    /// window of `samples`, and their mean; `None` when it does not grow.
+    fn grown(&self, samples: &VecDeque<Sample>, reserved: f32, asked: f32) -> Option<(f32, f32)> {
+        let mean = mean(samples)?;
+        if mean <= f64::from(reserved) + EPSILON {
+            return None;
+        }
+        let to_cores = round_up_to_step(mean * (1.0 + self.margin)).min(asked);
+        (f64::from(to_cores) > f64::from(reserved) + EPSILON).then_some((to_cores, mean as f32))
+    }
+}
+
+fn mean(samples: &VecDeque<Sample>) -> Option<f64> {
+    (!samples.is_empty())
+        .then(|| samples.iter().map(|sample| sample.cores).sum::<f64>() / samples.len() as f64)
 }
 
 fn millis(secs: u64) -> i64 {
@@ -86,18 +106,20 @@ fn round_up_to_step(cores: f64) -> f32 {
     (((cores / step) - EPSILON).ceil().max(0.0) * step) as f32
 }
 
-/// A lease the watch found to lower.
+/// A lease the watch found to resize.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Lower {
+pub struct Proposal {
     /// The lease.
     pub id: LeaseId,
-    /// The cores to lower it to.
+    /// [`ResizeCause::MeasuredBelow`] to lower it, [`ResizeCause::MeasuredAbove`] to grow it.
+    pub cause: ResizeCause,
+    /// The cores to lower it to, or the most it wants to grow to.
     pub to_cores: f32,
     /// The mean of the window that decided it, in cores.
     pub measured_cores: f32,
 }
 
-/// The windows of the active leases that may be lowered.
+/// The windows of the active leases that may be resized.
 #[derive(Debug, Clone, Default)]
 pub struct ResizeWatch {
     windows: Vec<Window>,
@@ -126,24 +148,24 @@ impl ResizeWatch {
         Self::default()
     }
 
-    /// Feeds one sample and returns the leases to lower now. A `None` rule turns the watch
+    /// Feeds one sample and returns the leases to resize now. A `None` rule turns the watch
     /// off and forgets every window.
     ///
-    /// A lease returned but not lowered is checked again one interval later.
+    /// A lease returned but not resized is checked again one interval later.
     pub fn observe(
         &mut self,
         leases: &[Lease],
         snapshot: &Snapshot,
         table: &ProcessTable,
         rule: Option<&ResizeRule>,
-    ) -> Vec<Lower> {
+    ) -> Vec<Proposal> {
         let mut previous = std::mem::take(&mut self.windows);
         let Some(rule) = rule else {
             return Vec::new();
         };
         let now_ms = snapshot.taken_at_ms;
-        let mut lowers = Vec::new();
-        for lease in leases.iter().filter(|lease| is_lowerable(lease)) {
+        let mut proposals = Vec::new();
+        for lease in leases.iter().filter(|lease| is_resizable(lease)) {
             let (Some(granted_ms), Some(min_cores)) = (lease.granted_at_ms, lease.min_cores) else {
                 continue;
             };
@@ -171,11 +193,18 @@ impl ResizeWatch {
                 .is_some_and(|since| now_ms.saturating_sub(since) >= rule.window_ms);
             if full && now_ms >= window.next_check_ms {
                 window.next_check_ms = now_ms.saturating_add(rule.interval_ms);
-                if let Some((to_cores, measured_cores)) =
-                    rule.lowered(&window.samples, reserved, min_cores)
-                {
-                    lowers.push(Lower {
+                let asked = lease.asked_profile().cores;
+                let lowered = rule
+                    .lowered(&window.samples, reserved, min_cores)
+                    .map(|found| (ResizeCause::MeasuredBelow, found));
+                let found = lowered.or_else(|| {
+                    rule.grown(&window.samples, reserved, asked)
+                        .map(|found| (ResizeCause::MeasuredAbove, found))
+                });
+                if let Some((cause, (to_cores, measured_cores))) = found {
+                    proposals.push(Proposal {
                         id: lease.id,
+                        cause,
                         to_cores,
                         measured_cores,
                     });
@@ -183,7 +212,7 @@ impl ResizeWatch {
             }
             self.windows.push(window);
         }
-        lowers
+        proposals
     }
 }
 
@@ -207,9 +236,9 @@ impl Window {
     }
 }
 
-/// Whether `lease` is one resize may lower: an active normal lease. One with no recorded
+/// Whether `lease` is one resize may change: an active normal lease. One with no recorded
 /// minimum is skipped too, as it never shrinks at its grant.
-fn is_lowerable(lease: &Lease) -> bool {
+fn is_resizable(lease: &Lease) -> bool {
     lease.state == LeaseState::Active && lease.kind == LeaseKind::Normal
 }
 
@@ -266,6 +295,7 @@ mod tests {
     /// 0 s whose shell started then.
     fn lease(id: i64) -> Lease {
         Lease {
+            asked_cores: Some(8.0),
             min_cores: Some(2.0),
             bindings: vec![LeaseBinding {
                 tool_use_id: format!("toolu_{id}"),
@@ -298,15 +328,23 @@ mod tests {
         }
     }
 
+    /// An 8-core lease granted at 0 with `cores` reserved: shrunk at its grant, or lowered.
+    fn shrunk(id: i64, cores: f32) -> Lease {
+        Lease {
+            profile: profile(cores, 4_096),
+            ..lease(id)
+        }
+    }
+
     /// Feeds one sample a second from `from_ms` up to `to_ms`, each with the cores `cores`
-    /// gives for its time, and returns every lowering on the way with its time.
+    /// gives for its time, and returns every proposal on the way with its time.
     fn run(
         watch: &mut ResizeWatch,
         leases: &[Lease],
         from_ms: i64,
         to_ms: i64,
         cores: impl Fn(i64) -> f32,
-    ) -> Vec<(i64, Lower)> {
+    ) -> Vec<(i64, Proposal)> {
         let table = table(true);
         let mut lowers = Vec::new();
         for at_ms in (from_ms..=to_ms).step_by(1_000) {
@@ -325,7 +363,10 @@ mod tests {
         let lowers = run(&mut watch, &leases, 300_000, 300_000, |_| 2.6);
         assert_eq!(lowers.len(), 1, "{lowers:?}");
         let (at_ms, lower) = lowers[0];
-        assert_eq!((at_ms, lower.id), (300_000, LeaseId(1)));
+        assert_eq!(
+            (at_ms, lower.id, lower.cause),
+            (300_000, LeaseId(1), ResizeCause::MeasuredBelow)
+        );
         // 2.6 x 1.25 = 3.25, rounded up to 3.5.
         assert_eq!(lower.to_cores, 3.5);
         assert!((lower.measured_cores - 2.6).abs() < 1e-5, "{lower:?}");
@@ -505,6 +546,120 @@ mod tests {
             ..ResizeConfig::default()
         };
         assert_eq!(ResizeRule::from_config(&config), None);
+    }
+
+    #[test]
+    fn test_observe_grows_a_shrunk_lease_at_the_delay_to_its_mean_plus_the_margin() {
+        let mut watch = ResizeWatch::new();
+        let leases = [shrunk(1, 4.0)];
+        let found = run(&mut watch, &leases, 0, 299_000, |_| 5.0);
+        assert!(found.is_empty(), "{found:?}");
+        let found = run(&mut watch, &leases, 300_000, 300_000, |_| 5.0);
+        assert_eq!(found.len(), 1, "{found:?}");
+        let (at_ms, grow) = found[0];
+        assert_eq!(
+            (at_ms, grow.id, grow.cause),
+            (300_000, LeaseId(1), ResizeCause::MeasuredAbove)
+        );
+        // 5.0 x 1.25 = 6.25, rounded up to 6.5.
+        assert_eq!(grow.to_cores, 6.5);
+        assert!((grow.measured_cores - 5.0).abs() < 1e-5, "{grow:?}");
+    }
+
+    #[test]
+    fn test_observe_grows_on_the_mean_even_when_some_averages_dip_below() {
+        let mut watch = ResizeWatch::new();
+        // 5 cores on a 4-core lease, with a link-phase dip to 1 core for 20 s of the window.
+        let dips = |at_ms| {
+            if (200_000..220_000).contains(&at_ms) {
+                1.0
+            } else {
+                5.0
+            }
+        };
+        let found = run(&mut watch, &[shrunk(1, 4.0)], 0, 300_000, dips);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].1.cause, ResizeCause::MeasuredAbove);
+        // The window holds 121 averages: (20 x 1 + 101 x 5) / 121 = 4.34, x 1.25 = 5.42.
+        assert_eq!(found[0].1.to_cores, 5.5);
+    }
+
+    #[test]
+    fn test_observe_grows_no_further_than_the_asked_cores() {
+        let found = run(
+            &mut ResizeWatch::new(),
+            &[shrunk(1, 5.6)],
+            0,
+            300_000,
+            |_| 7.5,
+        );
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].1.cause, ResizeCause::MeasuredAbove);
+        assert_eq!(found[0].1.to_cores, 8.0);
+    }
+
+    #[test]
+    fn test_observe_never_grows_a_lease_granted_all_it_asked_for() {
+        let found = run(&mut ResizeWatch::new(), &[lease(1)], 0, 900_000, |_| 11.0);
+        assert!(found.is_empty(), "{found:?}");
+        let benchmark = Lease {
+            kind: LeaseKind::BenchmarkExclusive,
+            ..shrunk(2, 4.0)
+        };
+        let found = run(&mut ResizeWatch::new(), &[benchmark], 0, 900_000, |_| 6.0);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn test_observe_keeps_a_lease_whose_mean_stays_at_its_reservation() {
+        let found = run(
+            &mut ResizeWatch::new(),
+            &[shrunk(1, 4.0)],
+            0,
+            900_000,
+            |_| 4.0,
+        );
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn test_observe_grows_a_lowered_lease_back_after_a_full_window_on_its_new_size() {
+        let mut watch = ResizeWatch::new();
+        let mut leases = [lease(1)];
+        let found = run(&mut watch, &leases, 0, 300_000, |_| 2.6);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].1.to_cores, 3.5);
+        leases[0].profile.cores = 3.5;
+        // The run picks up at 301 s; the window on 3.5 cores is full at 421 s, when the check
+        // due at 420 s runs.
+        let found = run(&mut watch, &leases, 301_000, 500_000, |_| 6.0);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, 421_000);
+        assert_eq!(found[0].1.cause, ResizeCause::MeasuredAbove);
+        assert_eq!(found[0].1.to_cores, 7.5);
+    }
+
+    #[test]
+    fn test_observe_never_grows_while_the_measurement_is_incomplete() {
+        let ended = table(false);
+        let mut watch = ResizeWatch::new();
+        let leases = [shrunk(1, 4.0)];
+        for at_ms in (0..=900_000).step_by(1_000) {
+            let found = watch.observe(&leases, &sample(at_ms, 6.0), &ended, Some(&rule()));
+            assert!(found.is_empty(), "{found:?}");
+        }
+        let second = Lease {
+            bindings: Vec::new(),
+            ..lease(2)
+        };
+        let found = run(
+            &mut ResizeWatch::new(),
+            &[shrunk(1, 4.0), second],
+            0,
+            900_000,
+            |_| 6.0,
+        );
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]
