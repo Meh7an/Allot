@@ -752,6 +752,9 @@
  *   which is fewer than `asked_cores` when the grant shrank to fit.
  * @property {number} requested_at_ms
  *   When the lease was requested, in milliseconds since the Unix epoch.
+ * @property {LeaseResize[]} resizes
+ *   Every time allotd resized the lease while it ran, oldest first; empty when it never did.
+ *   `profile.cores` is the size after the newest one.
  * @property {LeaseState} state
  *   Lifecycle state.
  */
@@ -795,6 +798,23 @@
  * - `benchmark_exclusive`: Runs alone on a quiet machine so that measurements are not disturbed.
  *
  * @typedef {"normal" | "benchmark_exclusive"} LeaseKind
+ */
+
+/**
+ * One change of a running lease's reserved cores, made by allotd from what the lease measured.
+ *
+ * @typedef {object} LeaseResize
+ * @property {number} at_ms
+ *   When the lease was resized, in milliseconds since the Unix epoch.
+ * @property {ResizeCause} cause
+ *   Why allotd resized it.
+ * @property {number} from_cores
+ *   Cores reserved before.
+ * @property {number | null} measured_cores
+ *   The average cores the lease used over the window that decided it, or `null` when no
+ *   measurement decided it.
+ * @property {number} to_cores
+ *   Cores reserved after.
  */
 
 /**
@@ -885,13 +905,14 @@
  * - `killed`: The user stopped one of the session's jobs.
  * - `removed`: The user removed one of the session's queued requests.
  * - `unleased_load`: The session kept the machine busy with no active lease.
+ * - `resized`: allotd resized one of the session's running leases to what it measured.
  * - `unknown`: A value this build does not know, from a newer allotd.
  *
- * @typedef {"killed" | "removed" | "unleased_load" | "unknown"} NoticeKind
+ * @typedef {"killed" | "removed" | "unleased_load" | "resized" | "unknown"} NoticeKind
  */
 
 /**
- * The lease a kill or removal notice is about.
+ * The lease a kill, removal or resize notice is about.
  *
  * @typedef {object} NoticeLease
  * @property {string} command
@@ -1001,6 +1022,17 @@
  */
 
 /**
+ * Why allotd resized a running lease. Generated clients read a cause they do not know as
+ * `unknown`, so a later allotd can add causes that older panels show without one.
+ *
+ * - `measured_below`: The lease used well below its reservation for a whole window, so it was lowered.
+ * - `measured_above`: The lease used more than its reservation, so it grew into room that was free.
+ * - `unknown`: A value this build does not know, from a newer allotd.
+ *
+ * @typedef {"measured_below" | "measured_above" | "unknown"} ResizeCause
+ */
+
+/**
  * Resources used by a process or a group of processes, in the units of `JobProfile`.
  *
  * @typedef {object} ResourceUsage
@@ -1058,9 +1090,12 @@
  * @property {NoticeKind} kind
  *   What happened.
  * @property {NoticeLease | null} lease
- *   The lease a kill or removal ended; `null` for the other kinds.
+ *   The lease a kill or removal ended, or the lease allotd resized; `null` for the other
+ *   kinds.
  * @property {UnleasedLoad | null} load
  *   What an unleased-load notice saw; `null` for the other kinds.
+ * @property {LeaseResize | null} resize
+ *   How a resized notice's lease changed; `null` for the other kinds.
  * @property {string} session
  *   Session to tell.
  */
@@ -1843,6 +1878,7 @@ const TYPES = {
       min_cores: { type: "float", nullable: true, absent: null },
       profile: { type: "JobProfile" },
       requested_at_ms: { type: "int64" },
+      resizes: { array: { type: "LeaseResize" }, absent: [] },
       state: { type: "LeaseState" },
     },
   },
@@ -1862,6 +1898,15 @@ const TYPES = {
     },
   },
   LeaseKind: { values: ["normal", "benchmark_exclusive"] },
+  LeaseResize: {
+    fields: {
+      at_ms: { type: "int64" },
+      cause: { type: "ResizeCause" },
+      from_cores: { type: "float" },
+      measured_cores: { type: "float", nullable: true, absent: null },
+      to_cores: { type: "float" },
+    },
+  },
   LeaseState: { values: ["queued", "active", "released", "expired"] },
   MeasurementGap: {
     fields: {
@@ -1899,7 +1944,7 @@ const TYPES = {
       tool_use_id: { type: "string", nullable: true, absent: null },
     },
   },
-  NoticeKind: { values: ["killed", "removed", "unleased_load"], open: true },
+  NoticeKind: { values: ["killed", "removed", "unleased_load", "resized"], open: true },
   NoticeLease: {
     fields: {
       command: { type: "string" },
@@ -1950,6 +1995,7 @@ const TYPES = {
       note: { type: "string" },
     },
   },
+  ResizeCause: { values: ["measured_below", "measured_above"], open: true },
   ResourceUsage: {
     fields: {
       cores: { type: "float" },
@@ -1981,6 +2027,7 @@ const TYPES = {
       kind: { type: "NoticeKind" },
       lease: { type: "NoticeLease", nullable: true, absent: null },
       load: { type: "UnleasedLoad", nullable: true, absent: null },
+      resize: { type: "LeaseResize", nullable: true, absent: null },
       session: { type: "string" },
     },
   },

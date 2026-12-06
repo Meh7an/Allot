@@ -605,6 +605,12 @@ pub struct Lease {
     /// hook reports one.
     #[serde(default)]
     pub bindings: Vec<LeaseBinding>,
+    /// Every time allotd resized the lease while it ran, oldest first; empty when it never did.
+    /// `profile.cores` is the size after the newest one.
+    // Always written: schemars gives the field its default only then, which the contract
+    // emitter needs.
+    #[serde(default)]
+    pub resizes: Vec<LeaseResize>,
     /// How the lease's command is kept apart from the rest of the machine; `None` where allotd
     /// does not report it, as on Windows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -619,6 +625,56 @@ impl Lease {
             cores: self.asked_cores.unwrap_or(self.profile.cores),
             ..self.profile
         }
+    }
+}
+
+/// One change of a running lease's reserved cores, made by allotd from what the lease measured.
+#[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LeaseResize {
+    /// When the lease was resized, in milliseconds since the Unix epoch.
+    pub at_ms: i64,
+    /// Cores reserved before.
+    pub from_cores: f32,
+    /// Cores reserved after.
+    pub to_cores: f32,
+    /// Why allotd resized it.
+    pub cause: ResizeCause,
+    /// The average cores the lease used over the window that decided it, or `None` when no
+    /// measurement decided it.
+    #[serde(default)]
+    pub measured_cores: Option<f32>,
+}
+
+/// Why allotd resized a running lease. Generated clients read a cause they do not know as
+/// `unknown`, so a later allotd can add causes that older panels show without one.
+#[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
+#[cfg_attr(any(feature = "schema", test), schemars(extend("x-open-enum" = true)))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ResizeCause {
+    /// The lease used well below its reservation for a whole window, so it was lowered.
+    MeasuredBelow,
+    /// The lease used more than its reservation, so it grew into room that was free.
+    MeasuredAbove,
+}
+
+impl ResizeCause {
+    /// Every cause, in declaration order.
+    pub const ALL: [Self; 2] = [Self::MeasuredBelow, Self::MeasuredAbove];
+
+    /// The name used in storage and on the wire, for example `measured_below`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::MeasuredBelow => "measured_below",
+            Self::MeasuredAbove => "measured_above",
+        }
+    }
+
+    /// The cause named `name` in storage, or `None` for a name this build does not know.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|cause| cause.as_str() == name)
     }
 }
 

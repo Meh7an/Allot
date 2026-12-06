@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 
 pub use self::values::{SettingValue, SizeRow};
 use crate::{
-    config::{Config, HeavyRule, MIN_HEARTBEAT_TTL_SECS, PRESET_EST_SECS, Sizing},
+    config::{
+        Config, HeavyRule, MIN_HEARTBEAT_TTL_SECS, MIN_RESIZE_STEP_SECS, PRESET_EST_SECS,
+        ResizeConfig, Sizing,
+    },
     types::{JobClass, JobProfile, MAX_CORES, QUICK_MAX_SECS},
 };
 
@@ -383,6 +386,85 @@ fn admission(config: &Config) -> SettingsPageSpec {
                     .requires(LOWERING_KEY, LOWERING_NOTE),
                 ],
             ),
+            resize_group(&config.resize),
+        ],
+    )
+}
+
+const RESIZE_KEY: &str = "resize.enabled";
+const RESIZE_NOTE: &str = "Used only while resizing is on.";
+
+fn resize_group(resize: &ResizeConfig) -> SettingsGroupSpec {
+    let step = whole(MIN_RESIZE_STEP_SECS);
+    group(
+        "resize",
+        "Resize running jobs",
+        vec![
+            setting(
+                RESIZE_KEY,
+                "Resize long runs to what they use",
+                "Gives room back from a run that settles well below its reservation, and lets a \
+                 run that grows take room that is free. Benchmarks never resize.",
+                switch(resize.enabled),
+            ),
+            setting(
+                "resize.delay_secs",
+                "First check after",
+                "How long a run keeps its reservation before allotd first compares it with \
+                 what the run uses.",
+                number(
+                    Quantity::Seconds,
+                    whole(resize.delay_secs),
+                    Limits::default().at_least(0.0),
+                ),
+            )
+            .requires(RESIZE_KEY, RESIZE_NOTE),
+            setting(
+                "resize.interval_secs",
+                "Check every",
+                "How often a run is checked again after the first check.",
+                number(
+                    Quantity::Seconds,
+                    whole(resize.interval_secs),
+                    Limits::default().at_least(step),
+                ),
+            )
+            .requires(RESIZE_KEY, RESIZE_NOTE),
+            setting(
+                "resize.window_secs",
+                "Measured over",
+                "The stretch of recent use each check looks at, in 10-second averages.",
+                number(
+                    Quantity::Seconds,
+                    whole(resize.window_secs),
+                    Limits::default().at_least(step),
+                ),
+            )
+            .requires(RESIZE_KEY, RESIZE_NOTE),
+            setting(
+                "resize.gap_pct",
+                "Lower when use stays below by",
+                "How far below its reservation a run's use must stay for the whole stretch, \
+                 as a share of the reservation, before it is lowered.",
+                number(
+                    Quantity::Percent,
+                    f64::from(resize.gap_pct),
+                    Limits::default().above(0.0).below(100.0),
+                ),
+            )
+            .requires(RESIZE_KEY, RESIZE_NOTE),
+            setting(
+                "resize.margin_pct",
+                "Safety margin",
+                "Added on top of what the run uses when it is resized, so a slightly heavier \
+                 stretch still fits.",
+                number(
+                    Quantity::Percent,
+                    f64::from(resize.margin_pct),
+                    Limits::percent(),
+                ),
+            )
+            .requires(RESIZE_KEY, RESIZE_NOTE),
         ],
     )
 }
@@ -1461,6 +1543,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The resize defaults are provisional and re-tuned in one place, `ResizeConfig::default`;
+    /// this holds the runbook's Default column to it, so a re-tune cannot leave the table behind.
+    #[test]
+    fn test_runbook_resize_defaults_match_the_config_defaults() {
+        let spec = spec();
+        let section = runbook_section();
+        let mut checked = 0;
+        let rows = section
+            .lines()
+            .filter(|line| line.starts_with("| `resize."));
+        for line in rows {
+            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+            let key = cells[1].trim_matches('`');
+            let documented = cells[2];
+            let setting = spec.get(key).unwrap_or_else(|| panic!("no setting {key}"));
+            let expected = match &setting.control {
+                SettingControl::Switch { default } => default.to_string(),
+                SettingControl::Number {
+                    default: Some(default),
+                    ..
+                } => default.to_string(),
+                other => panic!("{key} has no single default: {other:?}"),
+            };
+            assert_eq!(documented, expected, "docs/runbook.md default of {key}");
+            checked += 1;
+        }
+        let resize_keys = spec
+            .settings()
+            .filter(|setting| setting.key.starts_with("resize."))
+            .count();
+        assert_eq!(checked, resize_keys, "one runbook row per resize key");
     }
 
     #[test]

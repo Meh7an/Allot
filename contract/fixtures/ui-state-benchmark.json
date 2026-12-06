@@ -60,7 +60,8 @@
         "granted_at_ms": null,
         "ended_at_ms": null,
         "expires_at_ms": 1792824765000,
-        "bindings": []
+        "bindings": [],
+        "resizes": []
       },
       "position": 1,
       "verdict": {
@@ -104,7 +105,8 @@
         "granted_at_ms": null,
         "ended_at_ms": null,
         "expires_at_ms": 1792824765000,
-        "bindings": []
+        "bindings": [],
+        "resizes": []
       },
       "position": 2,
       "verdict": {

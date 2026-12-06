@@ -138,6 +138,7 @@ pub(crate) fn sample_lease() -> Lease {
         asked_cores: None,
         min_cores: None,
         declared_cores: None,
+        resizes: Vec::new(),
         isolation: None,
     }
 }

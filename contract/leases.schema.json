@@ -333,6 +333,14 @@
           "type": "integer",
           "format": "int64"
         },
+        "resizes": {
+          "description": "Every time allotd resized the lease while it ran, oldest first; empty when it never did.\n`profile.cores` is the size after the newest one.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/LeaseResize"
+          }
+        },
         "state": {
           "description": "Lifecycle state.",
           "allOf": [
@@ -441,6 +449,50 @@
         }
       ]
     },
+    "LeaseResize": {
+      "description": "One change of a running lease's reserved cores, made by allotd from what the lease measured.",
+      "type": "object",
+      "properties": {
+        "at_ms": {
+          "description": "When the lease was resized, in milliseconds since the Unix epoch.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "cause": {
+          "description": "Why allotd resized it.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ResizeCause"
+            }
+          ]
+        },
+        "from_cores": {
+          "description": "Cores reserved before.",
+          "type": "number",
+          "format": "float"
+        },
+        "measured_cores": {
+          "description": "The average cores the lease used over the window that decided it, or `None` when no\nmeasurement decided it.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "float",
+          "default": null
+        },
+        "to_cores": {
+          "description": "Cores reserved after.",
+          "type": "number",
+          "format": "float"
+        }
+      },
+      "required": [
+        "at_ms",
+        "from_cores",
+        "to_cores",
+        "cause"
+      ]
+    },
     "LeaseState": {
       "description": "Where a lease is in its lifecycle.",
       "oneOf": [
@@ -465,6 +517,22 @@
           "const": "expired"
         }
       ]
+    },
+    "ResizeCause": {
+      "description": "Why allotd resized a running lease. Generated clients read a cause they do not know as\n`unknown`, so a later allotd can add causes that older panels show without one.",
+      "oneOf": [
+        {
+          "description": "The lease used well below its reservation for a whole window, so it was lowered.",
+          "type": "string",
+          "const": "measured_below"
+        },
+        {
+          "description": "The lease used more than its reservation, so it grew into room that was free.",
+          "type": "string",
+          "const": "measured_above"
+        }
+      ],
+      "x-open-enum": true
     },
     "SessionKey": {
       "description": "Identifies a Claude Code session by its `CLAUDE_CODE_SESSION_ID`.\n\nThe MCP server reads the value from its environment and the hook reads `session_id` from\nits stdin JSON; both see the same string.",

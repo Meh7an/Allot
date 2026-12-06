@@ -21,6 +21,8 @@ pub struct Config {
     pub admission: AdmissionConfig,
     /// How past runs change a request's estimate.
     pub estimates: EstimatesConfig,
+    /// How running leases are resized to what they measure.
+    pub resize: ResizeConfig,
     /// When the machine counts as quiet enough for a benchmark.
     pub benchmark: BenchmarkConfig,
     /// Lease lifetime settings.
@@ -120,6 +122,27 @@ impl Config {
         check(
             is_pct(self.estimates.margin_pct),
             "estimates.margin_pct",
+            "must be 0 to 100",
+        );
+        let resize = &self.resize;
+        check(
+            resize.interval_secs >= MIN_RESIZE_STEP_SECS,
+            "resize.interval_secs",
+            "must be at least 10",
+        );
+        check(
+            resize.window_secs >= MIN_RESIZE_STEP_SECS,
+            "resize.window_secs",
+            "must be at least 10",
+        );
+        check(
+            resize.gap_pct > 0.0 && resize.gap_pct < 100.0,
+            "resize.gap_pct",
+            "must be above 0 and below 100",
+        );
+        check(
+            is_pct(resize.margin_pct),
+            "resize.margin_pct",
             "must be 0 to 100",
         );
         let benchmark = &self.benchmark;
@@ -305,6 +328,47 @@ impl Default for EstimatesConfig {
             lower: true,
             min_runs: 3,
             margin_pct: 10.0,
+        }
+    }
+}
+
+/// The shortest averaging window and check interval of resize: one 10-second average.
+pub const MIN_RESIZE_STEP_SECS: u64 = 10;
+
+/// How allotd resizes a long run's reservation to what it measures while the run goes on.
+///
+/// The defaults are provisional: chosen from little data (M4.1), to be re-tuned on a week of
+/// recorded runs. They live here only; the settings spec reads them and a test holds the
+/// runbook's Configuration table to them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ResizeConfig {
+    /// Whether allotd resizes running leases at all. Benchmarks are never resized.
+    pub enabled: bool,
+    /// How long after its grant a lease is first checked.
+    pub delay_secs: u64,
+    /// How often a lease is checked after the first time; at least
+    /// [`MIN_RESIZE_STEP_SECS`].
+    pub interval_secs: u64,
+    /// The stretch of 10-second averages each check reads; at least [`MIN_RESIZE_STEP_SECS`].
+    pub window_secs: u64,
+    /// A lease is lowered only when its use stays this far below its reservation, as a share
+    /// of the reservation, for the whole window.
+    pub gap_pct: f32,
+    /// Added on top of the measured use when a lease is resized, so a run slightly heavier
+    /// than its window still fits.
+    pub margin_pct: f32,
+}
+
+impl Default for ResizeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            delay_secs: 300,
+            interval_secs: 120,
+            window_secs: 120,
+            gap_pct: 30.0,
+            margin_pct: 25.0,
         }
     }
 }
@@ -964,6 +1028,31 @@ mod tests {
         assert_eq!(config.estimates.margin_pct, 0.0);
         let result = Config::from_toml("[estimates]\nlower_ram = false\n");
         assert!(matches!(result, Err(Error::ConfigParse(_))));
+    }
+
+    #[test]
+    fn test_config_resize_defaults_merge_and_out_of_range_values_name_the_key() {
+        let defaults = ResizeConfig::default();
+        assert_eq!(Config::from_toml("").unwrap().resize, defaults);
+        let config = Config::from_toml("[resize]\nenabled = false\ndelay_secs = 0\n").unwrap();
+        assert_eq!(
+            config.resize,
+            ResizeConfig {
+                enabled: false,
+                delay_secs: 0,
+                ..defaults
+            }
+        );
+        let result = Config::from_toml("[resize]\nthreshold_pct = 30\n");
+        assert!(matches!(result, Err(Error::ConfigParse(_))));
+        assert!(config_error("[resize]\ninterval_secs = 9\n").contains("resize.interval_secs"));
+        assert!(config_error("[resize]\nwindow_secs = 0\n").contains("resize.window_secs"));
+        assert!(config_error("[resize]\ngap_pct = 0\n").contains("resize.gap_pct"));
+        assert!(config_error("[resize]\ngap_pct = 100\n").contains("resize.gap_pct"));
+        assert!(config_error("[resize]\nmargin_pct = 101\n").contains("resize.margin_pct"));
+        let edges =
+            "[resize]\ninterval_secs = 10\nwindow_secs = 10\ngap_pct = 99\nmargin_pct = 0\n";
+        assert!(Config::from_toml(edges).is_ok());
     }
 
     #[test]

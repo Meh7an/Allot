@@ -71,7 +71,23 @@
         "granted_at_ms": 1792823820000,
         "ended_at_ms": null,
         "expires_at_ms": 1792824765000,
-        "bindings": []
+        "bindings": [],
+        "resizes": [
+          {
+            "at_ms": 1792824120000,
+            "from_cores": 2.0,
+            "to_cores": 1.5,
+            "cause": "measured_below",
+            "measured_cores": 1.1
+          },
+          {
+            "at_ms": 1792824360000,
+            "from_cores": 1.5,
+            "to_cores": 2.0,
+            "cause": "measured_above",
+            "measured_cores": 1.9
+          }
+        ]
       },
       "process": {
         "pid": 30412,
@@ -107,7 +123,8 @@
         "granted_at_ms": 1792824534000,
         "ended_at_ms": null,
         "expires_at_ms": 1792824765000,
-        "bindings": []
+        "bindings": [],
+        "resizes": []
       },
       "process": {
         "pid": 18244,
@@ -145,7 +162,8 @@
         "granted_at_ms": null,
         "ended_at_ms": null,
         "expires_at_ms": 1792824765000,
-        "bindings": []
+        "bindings": [],
+        "resizes": []
       },
       "position": 1,
       "verdict": {
@@ -182,7 +200,8 @@
         "granted_at_ms": null,
         "ended_at_ms": null,
         "expires_at_ms": 1792824765000,
-        "bindings": []
+        "bindings": [],
+        "resizes": []
       },
       "position": 2,
       "verdict": {
@@ -302,7 +321,8 @@
           "exe": "C:\\Python315\\python.exe",
           "bound": false
         }
-      }
+      },
+      "resize": null
     },
     {
       "id": 11,
@@ -315,7 +335,8 @@
         "command": "cargo clippy --workspace",
         "tool_use_id": "toolu_01FixtureBusyNotice"
       },
-      "load": null
+      "load": null,
+      "resize": null
     }
   ]
 }

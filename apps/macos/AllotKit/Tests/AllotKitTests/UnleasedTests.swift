@@ -113,7 +113,7 @@ import Testing
         let text = try #require(
             String(data: Fixtures.data("ui-state-unleased.json"), encoding: .utf8))
         let changed = text
-            .replacingOccurrences(of: #""kind": "unleased_load""#, with: #""kind": "resized""#)
+            .replacingOccurrences(of: #""kind": "unleased_load""#, with: #""kind": "rescheduled""#)
             .replacingOccurrences(of: #""cause": "left_job""#, with: #""cause": "teleport""#)
 
         let state = try JSONDecoder().decode(UiState.self, from: Data(changed.utf8))

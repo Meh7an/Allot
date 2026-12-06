@@ -355,7 +355,7 @@ private var everything: NotificationToggles {
         // allotd keeps listing its recent notices, so notice 5 stays in the list.
         let unknown = observe(
             rules,
-            try state(sessionNotices: [unleasedNotice(6, kind: "resized"), unleasedNotice(5)]),
+            try state(sessionNotices: [unleasedNotice(6, kind: "rescheduled"), unleasedNotice(5)]),
             toggles: withUnleased)
 
         #expect(off == .none)

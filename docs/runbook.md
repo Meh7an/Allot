@@ -581,6 +581,12 @@ are rejected. `allot classes` prints the classifier rules and class profiles in 
 | `estimates.lower` | true | Lower a request below what it declares once its past runs used less. Benchmarks never lower. |
 | `estimates.min_runs` | 3 | Clean past runs of the same command in the same directory needed before anything lowers. |
 | `estimates.margin_pct` | 10 | Added to what the runs used (p90 of cores, GPU and VRAM; highest peak of RAM). Never below 0.25 cores, 256 MB, or a `min_cores` the request names; run time never lowers (see Learned estimates). |
+| `resize.enabled` | true | Resize a running lease to what it measures: lower one that settles well below its reservation, grow one that needs more into room free now. Never a benchmark, never below `min_cores`, never above the cores it asked for, and never while its measurement may be incomplete. |
+| `resize.delay_secs` | 300 | How long after its grant a lease is first checked. |
+| `resize.interval_secs` | 120 | How often a lease is checked after that. At least 10. |
+| `resize.window_secs` | 120 | The stretch of 10-second averages each check reads. At least 10. |
+| `resize.gap_pct` | 30 | A lease lowers only when the window's mean and every 10-second average in it stay this far below its reservation, as a share of it. Above 0, below 100. |
+| `resize.margin_pct` | 25 | Added to the window's mean when a lease resizes; the new size is rounded up to half a core. |
 | `benchmark.quiet_cpu_pct`, `quiet_gpu_pct` | 10, 10 | Load a benchmark waits under. |
 | `benchmark.quiet_secs` | 10 | How long the machine must stay quiet. |
 | `benchmark.max_quiet_wait_secs` | 60 | After this, a benchmark is granted without quiet. |

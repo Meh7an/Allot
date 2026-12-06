@@ -58,6 +58,18 @@ diesel::table! {
 }
 
 diesel::table! {
+    lease_resizes (id) {
+        id -> BigInt,
+        lease_id -> BigInt,
+        at_ms -> BigInt,
+        from_cores -> Float,
+        to_cores -> Float,
+        cause -> Text,
+        measured_cores -> Nullable<Float>,
+    }
+}
+
+diesel::table! {
     leases (id) {
         id -> BigInt,
         session_id -> Text,
@@ -104,18 +116,22 @@ diesel::table! {
         process_pid -> Nullable<BigInt>,
         process_name -> Nullable<Text>,
         process_exe -> Nullable<Text>,
+        resize_id -> Nullable<BigInt>,
     }
 }
 
 diesel::joinable!(job_runs -> leases (lease_id));
 diesel::joinable!(lease_bindings -> leases (lease_id));
 diesel::joinable!(lease_events -> leases (lease_id));
+diesel::joinable!(lease_resizes -> leases (lease_id));
+diesel::joinable!(notices -> lease_resizes (resize_id));
 diesel::joinable!(notices -> leases (lease_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
     job_runs,
     lease_bindings,
     lease_events,
+    lease_resizes,
     leases,
     meta,
     notices,

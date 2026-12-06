@@ -55,7 +55,8 @@
             "exe": "C:\\Python315\\python.exe",
             "bound": false
           }
-        }
+        },
+        "resize": null
       },
       "gaps": []
     },
@@ -79,7 +80,8 @@
           "since_ms": 1792824650000,
           "cores": 2.25,
           "busiest": null
-        }
+        },
+        "resize": null
       },
       "gaps": []
     }
@@ -121,7 +123,8 @@
             },
             "guard": false
           }
-        ]
+        ],
+        "resizes": []
       },
       "process": {
         "pid": 18240,
@@ -206,7 +209,8 @@
         "since_ms": 1792824650000,
         "cores": 2.25,
         "busiest": null
-      }
+      },
+      "resize": null
     },
     {
       "id": 22,
@@ -224,7 +228,8 @@
           "exe": "C:\\Python315\\python.exe",
           "bound": false
         }
-      }
+      },
+      "resize": null
     }
   ]
 }

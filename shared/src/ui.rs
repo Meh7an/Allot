@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     api::{HealthResponse, RunStats, Verdict},
     types::{
-        Accuracy, DriveUsage, EndCause, JobProfile, JobRun, Lease, LeaseId, MeasurementGap,
-        NoiseReport, NoticeId, ResourceUsage, SessionKey, is_default,
+        Accuracy, DriveUsage, EndCause, JobProfile, JobRun, Lease, LeaseId, LeaseResize,
+        MeasurementGap, NoiseReport, NoticeId, ResourceUsage, SessionKey, is_default,
     },
     update::UpdateStatus,
 };
@@ -294,12 +294,16 @@ pub struct SessionNotice {
     pub at_ms: i64,
     /// When a hook or tool result told the session, or `None` while it has not been told.
     pub delivered_at_ms: Option<i64>,
-    /// The lease a kill or removal ended; `None` for the other kinds.
+    /// The lease a kill or removal ended, or the lease allotd resized; `None` for the other
+    /// kinds.
     #[serde(default)]
     pub lease: Option<NoticeLease>,
     /// What an unleased-load notice saw; `None` for the other kinds.
     #[serde(default)]
     pub load: Option<UnleasedLoad>,
+    /// How a resized notice's lease changed; `None` for the other kinds.
+    #[serde(default)]
+    pub resize: Option<LeaseResize>,
 }
 
 impl SessionNotice {
@@ -334,11 +338,18 @@ pub enum NoticeKind {
     Removed,
     /// The session kept the machine busy with no active lease.
     UnleasedLoad,
+    /// allotd resized one of the session's running leases to what it measured.
+    Resized,
 }
 
 impl NoticeKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 3] = [Self::Killed, Self::Removed, Self::UnleasedLoad];
+    pub const ALL: [Self; 4] = [
+        Self::Killed,
+        Self::Removed,
+        Self::UnleasedLoad,
+        Self::Resized,
+    ];
 
     /// The name used in storage and on the wire, for example `unleased_load`.
     pub fn as_str(self) -> &'static str {
@@ -346,6 +357,7 @@ impl NoticeKind {
             Self::Killed => "killed",
             Self::Removed => "removed",
             Self::UnleasedLoad => "unleased_load",
+            Self::Resized => "resized",
         }
     }
 
@@ -369,12 +381,12 @@ impl NoticeKind {
         match self {
             Self::Killed => Some(EndCause::Killed),
             Self::Removed => Some(EndCause::Removed),
-            Self::UnleasedLoad => None,
+            Self::UnleasedLoad | Self::Resized => None,
         }
     }
 }
 
-/// The lease a kill or removal notice is about.
+/// The lease a kill, removal or resize notice is about.
 #[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoticeLease {
@@ -490,6 +502,7 @@ mod tests {
                     bound: false,
                 }),
             }),
+            resize: None,
         }
     }
 
@@ -502,6 +515,38 @@ mod tests {
         assert_eq!(value["kind"], "unleased_load");
         assert!(value["lease"].is_null());
         assert_eq!(value["load"]["busiest"]["name"], "python.exe");
+        assert!(value["resize"].is_null());
+    }
+
+    #[test]
+    fn test_session_notice_of_a_resize_names_its_lease_and_the_change() {
+        let resized = SessionNotice {
+            kind: NoticeKind::Resized,
+            lease: Some(NoticeLease {
+                lease_id: LeaseId(45),
+                command: "cargo test --workspace".into(),
+                tool_use_id: Some("toolu_02".into()),
+            }),
+            load: None,
+            resize: Some(LeaseResize {
+                at_ms: 1_793_000_090_000,
+                from_cores: 8.0,
+                to_cores: 3.5,
+                cause: crate::types::ResizeCause::MeasuredBelow,
+                measured_cores: Some(2.6),
+            }),
+            ..unleased_notice()
+        };
+        assert_json_round_trip(&resized);
+        let value = serde_json::to_value(&resized).unwrap();
+        assert_eq!(value["kind"], "resized");
+        assert_eq!(value["resize"]["cause"], "measured_below");
+        assert_eq!(value["resize"]["to_cores"], 3.5);
+        assert_eq!(resized.as_lease_notice(), None);
+        let mut older = serde_json::to_value(unleased_notice()).unwrap();
+        older.as_object_mut().unwrap().remove("resize");
+        let notice: SessionNotice = serde_json::from_value(older).unwrap();
+        assert_eq!(notice.resize, None);
     }
 
     #[test]
@@ -547,7 +592,7 @@ mod tests {
         for cause in EndCause::ALL {
             assert_eq!(NoticeKind::of_end(cause).is_some(), cause.is_notice());
         }
-        assert_eq!(NoticeKind::parse("resized"), None);
+        assert_eq!(NoticeKind::parse("rescheduled"), None);
     }
 
     #[test]

@@ -120,7 +120,7 @@ test("gap texts drop duplicates and name no process when allotd gives none", () 
 
 test("kinds and causes from a newer allotd decode as unknown", () => {
   const text = fixtureText("ui-state-unleased.json")
-    .replaceAll('"unleased_load"', '"resized"')
+    .replaceAll('"unleased_load"', '"rescheduled"')
     .replaceAll('"launcher"', '"teleport"');
   const state = decodeUiState(JSON.parse(text));
 
@@ -176,7 +176,9 @@ test("a notice of a kind this panel does not know never notifies", () => {
   const observe = rules({ unleased_load: true });
   observe(unleased((json) => (json.session_notices = [])));
   const newer = decodeUiState(
-    JSON.parse(fixtureText("ui-state-unleased.json").replaceAll('"unleased_load"', '"resized"')),
+    JSON.parse(
+      fixtureText("ui-state-unleased.json").replaceAll('"unleased_load"', '"rescheduled"'),
+    ),
   );
 
   assert.deepEqual(observe(newer).show, []);

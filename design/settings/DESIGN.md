@@ -42,7 +42,7 @@ works while allotd is down); the other six hold allotd's `config.toml`.
 | Page | Icon idea | Groups (in order) |
 |------|-----------|-------------------|
 | Panel | gauge | Meters; Notifications; Startup (Windows, macOS); Text size (macOS) |
-| Admission | scale | Keep free for your desktop; Learn from past runs; What fits on this machine |
+| Admission | scale | Keep free for your desktop; Learn from past runs; What fits on this machine; Resize running jobs |
 | Sizes | stack | Classes; Presets |
 | Commands | terminal | Test a command; Heavy-command rules; Print-only flags |
 | Benchmarks | timer | Quiet machine |
@@ -56,6 +56,7 @@ lists all have exactly one home:
 |-----|------|-------|
 | `admission.headroom_pct` | Admission | Keep free for your desktop |
 | `estimates.lower`, `min_runs`, `margin_pct` | Admission | Learn from past runs |
+| `resize.enabled`, `delay_secs`, `interval_secs`, `window_secs`, `gap_pct`, `margin_pct` | Admission | Resize running jobs |
 | `[classes.*]` (with `min_cores`) | Sizes | Classes |
 | `[presets.*]` (with `min_cores`) | Sizes | Presets |
 | `classifier.rules` | Commands | Heavy-command rules |
@@ -96,7 +97,7 @@ panels hide it without hard-coding.
 | Value type | Keys | Windows | macOS | GNOME | KDE |
 |------------|------|---------|-------|-------|-----|
 | On/off | `lower`, `fail_open`, `linux.*`, panel toggles | ToggleSwitch | Toggle (switch style) | `Adw.SwitchRow` | CheckBox (KDE form convention) |
-| Percent | `headroom_pct`, `margin_pct`, `quiet_*_pct`, `gpu_pct` | Slider + NumberBox, % suffix | Slider + TextField with % formatter | `Adw.ActionRow` + `Gtk.SpinButton` (**Revisit R7**) | Slider + SpinBox |
+| Percent | `headroom_pct`, `margin_pct`, `gap_pct`, `quiet_*_pct`, `gpu_pct` | Slider + NumberBox, % suffix | Slider + TextField with % formatter | `Adw.ActionRow` + `Gtk.SpinButton` (**Revisit R7**) | Slider + SpinBox |
 | Count | `min_runs`, `keep_runs_per_job`, `max_job_runs` | NumberBox with spin buttons, unit label after | Stepper + TextField | ActionRow + SpinButton | SpinBox |
 | Days | `lease_days`, `history_days` | NumberBox, "days" | Stepper + TextField, "days" | ActionRow + SpinButton | SpinBox, suffix " days" |
 | Duration | `*_secs` | NumberBox + unit ComboBox (seconds, minutes, hours) | TextField + Picker | ActionRow + SpinButton + DropDown | SpinBox + ComboBox |
@@ -154,6 +155,24 @@ Live: "A command that asks for 8 cores but used about 3 in its last {3} runs is 
 cores. Requests never go below 0.25 cores, 256 MB, or their minimum cores, and run time never
 lowers." With lowering off: "Requests are reserved as declared, or higher when past runs used
 more."
+
+**Resize running jobs**
+
+The defaults are provisional until the resize re-tune, so they are not repeated here: allotd's
+spec carries them from `ResizeConfig::default` (`shared/src/config.rs`), and the runbook's
+Configuration table is held to it by a test.
+
+| Key | Label | Help | Control, range |
+|-----|-------|------|----------------|
+| `resize.enabled` | Resize long runs to what they use | Gives room back from a run that settles well below its reservation, and lets a run that grows take room that is free. Benchmarks never resize. | On/off |
+| `resize.delay_secs` | First check after | How long a run keeps its reservation before allotd first compares it with what the run uses. | Duration, at least 0 |
+| `resize.interval_secs` | Check every | How often a run is checked again after the first check. | Duration, at least 10 s |
+| `resize.window_secs` | Measured over | The stretch of recent use each check looks at, in 10-second averages. | Duration, at least 10 s |
+| `resize.gap_pct` | Lower when use stays below by | How far below its reservation a run's use must stay for the whole stretch, as a share of the reservation, before it is lowered. | Percent, above 0, below 100 |
+| `resize.margin_pct` | Safety margin | Added on top of what the run uses when it is resized, so a slightly heavier stretch still fits. | Percent, 0 to 100 |
+
+While `enabled` is off, the other five are disabled with the line "Used only while resizing is
+on."
 
 **What fits on this machine** (live, read-only)
 

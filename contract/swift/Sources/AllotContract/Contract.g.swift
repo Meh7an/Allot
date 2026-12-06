@@ -1198,6 +1198,10 @@ public struct Lease: Codable, Sendable, Equatable {
     /// When the lease was requested, in milliseconds since the Unix epoch.
     public let requestedAtMs: Int64
 
+    /// Every time allotd resized the lease while it ran, oldest first; empty when it never did.
+    /// `profile.cores` is the size after the newest one.
+    public let resizes: [LeaseResize]
+
     /// Lifecycle state.
     public let state: LeaseState
 
@@ -1219,6 +1223,7 @@ public struct Lease: Codable, Sendable, Equatable {
         case minCores = "min_cores"
         case profile
         case requestedAtMs = "requested_at_ms"
+        case resizes
         case state
     }
 
@@ -1241,6 +1246,7 @@ public struct Lease: Codable, Sendable, Equatable {
         self.minCores = try container.decodeIfPresent(Float.self, forKey: .minCores)
         self.profile = try container.decode(JobProfile.self, forKey: .profile)
         self.requestedAtMs = try container.decode(Int64.self, forKey: .requestedAtMs)
+        self.resizes = try container.decodeIfPresent([LeaseResize].self, forKey: .resizes) ?? []
         self.state = try container.decode(LeaseState.self, forKey: .state)
     }
 }
@@ -1305,6 +1311,33 @@ public enum LeaseKind: String, Codable, Sendable, Equatable {
     case normal
     /// Runs alone on a quiet machine so that measurements are not disturbed.
     case benchmarkExclusive = "benchmark_exclusive"
+}
+
+/// One change of a running lease's reserved cores, made by allotd from what the lease measured.
+public struct LeaseResize: Codable, Sendable, Equatable {
+    /// When the lease was resized, in milliseconds since the Unix epoch.
+    public let atMs: Int64
+
+    /// Why allotd resized it.
+    public let cause: ResizeCause
+
+    /// Cores reserved before.
+    public let fromCores: Float
+
+    /// The average cores the lease used over the window that decided it, or `nil` when no
+    /// measurement decided it.
+    public let measuredCores: Float?
+
+    /// Cores reserved after.
+    public let toCores: Float
+
+    private enum CodingKeys: String, CodingKey {
+        case atMs = "at_ms"
+        case cause
+        case fromCores = "from_cores"
+        case measuredCores = "measured_cores"
+        case toCores = "to_cores"
+    }
 }
 
 /// Where a lease is in its lifecycle.
@@ -1438,6 +1471,8 @@ public enum NoticeKind: String, Codable, Sendable, Equatable {
     case removed
     /// The session kept the machine busy with no active lease.
     case unleasedLoad = "unleased_load"
+    /// allotd resized one of the session's running leases to what it measured.
+    case resized
     /// A value this build does not know, from a newer allotd.
     case unknown
 
@@ -1447,7 +1482,7 @@ public enum NoticeKind: String, Codable, Sendable, Equatable {
     }
 }
 
-/// The lease a kill or removal notice is about.
+/// The lease a kill, removal or resize notice is about.
 public struct NoticeLease: Codable, Sendable, Equatable {
     /// The lease's label, usually the command.
     public let command: String
@@ -1609,6 +1644,22 @@ public struct Requirement: Codable, Sendable, Equatable {
     }
 }
 
+/// Why allotd resized a running lease. Generated clients read a cause they do not know as
+/// `unknown`, so a later allotd can add causes that older panels show without one.
+public enum ResizeCause: String, Codable, Sendable, Equatable {
+    /// The lease used well below its reservation for a whole window, so it was lowered.
+    case measuredBelow = "measured_below"
+    /// The lease used more than its reservation, so it grew into room that was free.
+    case measuredAbove = "measured_above"
+    /// A value this build does not know, from a newer allotd.
+    case unknown
+
+    public init(from decoder: any Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        self = ResizeCause(rawValue: value) ?? .unknown
+    }
+}
+
 /// Resources used by a process or a group of processes, in the units of `JobProfile`.
 public struct ResourceUsage: Codable, Sendable, Equatable {
     /// CPU load in logical cores, for example `2.5` for two and a half busy cores.
@@ -1690,11 +1741,15 @@ public struct SessionNotice: Codable, Sendable, Equatable {
     /// What happened.
     public let kind: NoticeKind
 
-    /// The lease a kill or removal ended; `nil` for the other kinds.
+    /// The lease a kill or removal ended, or the lease allotd resized; `nil` for the other
+    /// kinds.
     public let lease: NoticeLease?
 
     /// What an unleased-load notice saw; `nil` for the other kinds.
     public let load: UnleasedLoad?
+
+    /// How a resized notice's lease changed; `nil` for the other kinds.
+    public let resize: LeaseResize?
 
     /// Session to tell.
     public let session: String
@@ -1706,6 +1761,7 @@ public struct SessionNotice: Codable, Sendable, Equatable {
         case kind
         case lease
         case load
+        case resize
         case session
     }
 }

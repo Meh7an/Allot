@@ -158,6 +158,7 @@ pub fn lease(id: i64, state: LeaseState, profile: JobProfile) -> Lease {
         asked_cores: None,
         min_cores: None,
         declared_cores: None,
+        resizes: Vec::new(),
         isolation: None,
     }
 }
@@ -199,6 +200,7 @@ pub fn notice(id: i64, cause: EndCause, tool_use_id: Option<&str>) -> SessionNot
             tool_use_id: tool_use_id.map(str::to_owned),
         }),
         load: None,
+        resize: None,
     }
 }
 
@@ -222,5 +224,6 @@ pub fn unleased_notice(id: i64, busiest: bool) -> SessionNotice {
                 bound: false,
             }),
         }),
+        resize: None,
     }
 }

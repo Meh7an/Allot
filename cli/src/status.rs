@@ -558,6 +558,7 @@ mod tests {
             asked_cores: None,
             min_cores: None,
             declared_cores: None,
+            resizes: Vec::new(),
             isolation: None,
         }
     }
@@ -685,6 +686,7 @@ mod tests {
                     bound: false,
                 }),
             }),
+            resize: None,
         };
         let unleased = [
             unleased_load(5, now - 120_000, Some("python.exe"), None),

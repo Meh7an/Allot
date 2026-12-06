@@ -1373,6 +1373,12 @@ public sealed record Lease
     public required long RequestedAtMs { get; init; }
 
     /// <summary>
+    /// Every time allotd resized the lease while it ran, oldest first; empty when it never did.
+    /// <c>profile.cores</c> is the size after the newest one.
+    /// </summary>
+    public IReadOnlyList<LeaseResize> Resizes { get; set; } = [];
+
+    /// <summary>
     /// Lifecycle state.
     /// </summary>
     public required LeaseState State { get; init; }
@@ -1448,6 +1454,38 @@ public enum LeaseKind
     /// </summary>
     [JsonStringEnumMemberName("benchmark_exclusive")]
     BenchmarkExclusive,
+}
+
+/// <summary>
+/// One change of a running lease's reserved cores, made by allotd from what the lease measured.
+/// </summary>
+public sealed record LeaseResize
+{
+    /// <summary>
+    /// When the lease was resized, in milliseconds since the Unix epoch.
+    /// </summary>
+    public required long AtMs { get; init; }
+
+    /// <summary>
+    /// Why allotd resized it.
+    /// </summary>
+    public required ResizeCause Cause { get; init; }
+
+    /// <summary>
+    /// Cores reserved before.
+    /// </summary>
+    public required float FromCores { get; init; }
+
+    /// <summary>
+    /// The average cores the lease used over the window that decided it, or <c>null</c> when no
+    /// measurement decided it.
+    /// </summary>
+    public float? MeasuredCores { get; init; }
+
+    /// <summary>
+    /// Cores reserved after.
+    /// </summary>
+    public required float ToCores { get; init; }
 }
 
 /// <summary>
@@ -1637,6 +1675,11 @@ public enum NoticeKind
     /// The session kept the machine busy with no active lease.
     /// </summary>
     UnleasedLoad,
+
+    /// <summary>
+    /// allotd resized one of the session's running leases to what it measured.
+    /// </summary>
+    Resized,
 }
 
 /// <summary>
@@ -1661,6 +1704,7 @@ public sealed class NoticeKindConverter : JsonConverter<NoticeKind>
             "killed" => NoticeKind.Killed,
             "removed" => NoticeKind.Removed,
             "unleased_load" => NoticeKind.UnleasedLoad,
+            "resized" => NoticeKind.Resized,
             _ => NoticeKind.Unknown,
         };
     }
@@ -1676,13 +1720,14 @@ public sealed class NoticeKindConverter : JsonConverter<NoticeKind>
             NoticeKind.Killed => "killed",
             NoticeKind.Removed => "removed",
             NoticeKind.UnleasedLoad => "unleased_load",
+            NoticeKind.Resized => "resized",
             _ => "unknown",
         });
     }
 }
 
 /// <summary>
-/// The lease a kill or removal notice is about.
+/// The lease a kill, removal or resize notice is about.
 /// </summary>
 public sealed record NoticeLease
 {
@@ -1914,6 +1959,69 @@ public sealed record Requirement
 }
 
 /// <summary>
+/// Why allotd resized a running lease. Generated clients read a cause they do not know as
+/// <c>unknown</c>, so a later allotd can add causes that older panels show without one.
+/// </summary>
+[JsonConverter(typeof(ResizeCauseConverter))]
+public enum ResizeCause
+{
+    /// <summary>
+    /// A value this build does not know, from a newer allotd.
+    /// </summary>
+    Unknown,
+
+    /// <summary>
+    /// The lease used well below its reservation for a whole window, so it was lowered.
+    /// </summary>
+    MeasuredBelow,
+
+    /// <summary>
+    /// The lease used more than its reservation, so it grew into room that was free.
+    /// </summary>
+    MeasuredAbove,
+}
+
+/// <summary>
+/// Reads <c>ResizeCause</c> by its serde name, and a name this build does not know as
+/// <c>Unknown</c>; never a number.
+/// </summary>
+public sealed class ResizeCauseConverter : JsonConverter<ResizeCause>
+{
+    /// <inheritdoc/>
+    public override ResizeCause Read(
+        ref System.Text.Json.Utf8JsonReader reader,
+        System.Type typeToConvert,
+        System.Text.Json.JsonSerializerOptions options)
+    {
+        if (reader.TokenType != System.Text.Json.JsonTokenType.String)
+        {
+            throw new System.Text.Json.JsonException("ResizeCause must be a string");
+        }
+
+        return reader.GetString() switch
+        {
+            "measured_below" => ResizeCause.MeasuredBelow,
+            "measured_above" => ResizeCause.MeasuredAbove,
+            _ => ResizeCause.Unknown,
+        };
+    }
+
+    /// <inheritdoc/>
+    public override void Write(
+        System.Text.Json.Utf8JsonWriter writer,
+        ResizeCause value,
+        System.Text.Json.JsonSerializerOptions options)
+    {
+        writer.WriteStringValue(value switch
+        {
+            ResizeCause.MeasuredBelow => "measured_below",
+            ResizeCause.MeasuredAbove => "measured_above",
+            _ => "unknown",
+        });
+    }
+}
+
+/// <summary>
 /// Resources used by a process or a group of processes, in the units of <c>JobProfile</c>.
 /// </summary>
 public sealed record ResourceUsage
@@ -2018,7 +2126,8 @@ public sealed record SessionNotice
     public required NoticeKind Kind { get; init; }
 
     /// <summary>
-    /// The lease a kill or removal ended; <c>null</c> for the other kinds.
+    /// The lease a kill or removal ended, or the lease allotd resized; <c>null</c> for the other
+    /// kinds.
     /// </summary>
     public NoticeLease? Lease { get; init; }
 
@@ -2026,6 +2135,11 @@ public sealed record SessionNotice
     /// What an unleased-load notice saw; <c>null</c> for the other kinds.
     /// </summary>
     public UnleasedLoad? Load { get; init; }
+
+    /// <summary>
+    /// How a resized notice's lease changed; <c>null</c> for the other kinds.
+    /// </summary>
+    public LeaseResize? Resize { get; init; }
 
     /// <summary>
     /// Session to tell.

@@ -240,7 +240,8 @@
         "command": "cargo clippy --workspace",
         "tool_use_id": null
       },
-      "load": null
+      "load": null,
+      "resize": null
     }
   ]
 }

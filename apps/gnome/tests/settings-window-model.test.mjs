@@ -189,6 +189,7 @@ test("pages list their parts in the design's order, advanced keys last", async (
       "Keep free for your desktop (keep_free)",
       "Learn from past runs (learn)",
       "what_fits",
+      "Resize running jobs (resize)",
       "reset",
     ],
     sizes: ["sizes: Classes", "sizes: Presets", "reset"],

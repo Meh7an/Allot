@@ -25,7 +25,8 @@
     "ended_at_ms": 1792824700000,
     "expires_at_ms": 1792824765000,
     "end_cause": "killed",
-    "bindings": []
+    "bindings": [],
+    "resizes": []
   },
   "terminated": [],
   "failed": [],

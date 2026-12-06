@@ -128,6 +128,7 @@ pub(crate) fn queued_lease(
         asked_cores: None,
         min_cores: None,
         declared_cores: None,
+        resizes: Vec::new(),
         isolation: None,
     }
 }

@@ -6,8 +6,8 @@
 use allot_shared::{
     types::{
         BoundProcess, BusyUsage, EndCause, Holder, JobClass, JobProfile, JobRun, Lease,
-        LeaseBinding, LeaseId, LeaseKind, LeaseState, NoiseReport, NoticeId, ResourceUsage,
-        SessionKey,
+        LeaseBinding, LeaseId, LeaseKind, LeaseResize, LeaseState, NoiseReport, NoticeId,
+        ResizeCause, ResourceUsage, SessionKey,
     },
     ui::{JobProcess, NoticeKind, NoticeLease, SessionNotice, UnleasedLoad},
 };
@@ -16,7 +16,7 @@ use diesel::prelude::*;
 
 use super::{
     repo::{LeaseDraft, LeaseEvent},
-    schema::{job_runs, lease_bindings, lease_events, leases, notices},
+    schema::{job_runs, lease_bindings, lease_events, lease_resizes, leases, notices},
 };
 
 #[derive(Debug, Queryable, Selectable)]
@@ -95,6 +95,8 @@ impl TryFrom<LeaseRow> for Lease {
                 .transpose()?,
             // Stored in `lease_bindings`; the repository adds them.
             bindings: Vec::new(),
+            // Stored in `lease_resizes`; the repository adds them.
+            resizes: Vec::new(),
             isolation: None,
         })
     }
@@ -267,8 +269,64 @@ impl<'a> NewLeaseEventRow<'a> {
     }
 }
 
-/// One session notice. A kill or removal names its lease; an unleased-load notice carries the
-/// load columns.
+/// One resize of a running lease.
+#[derive(Debug, Queryable, Selectable)]
+#[diesel(table_name = lease_resizes, check_for_backend(diesel::sqlite::Sqlite))]
+pub(super) struct ResizeRow {
+    pub(super) id: i64,
+    pub(super) lease_id: i64,
+    at_ms: i64,
+    from_cores: f32,
+    to_cores: f32,
+    cause: String,
+    measured_cores: Option<f32>,
+}
+
+impl TryFrom<ResizeRow> for LeaseResize {
+    type Error = anyhow::Error;
+
+    fn try_from(row: ResizeRow) -> anyhow::Result<Self> {
+        Ok(Self {
+            at_ms: row.at_ms,
+            from_cores: row.from_cores,
+            to_cores: row.to_cores,
+            cause: parse_name(
+                &ResizeCause::ALL,
+                ResizeCause::as_str,
+                &row.cause,
+                "lease_resizes.cause",
+            )?,
+            measured_cores: row.measured_cores,
+        })
+    }
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = lease_resizes)]
+pub(super) struct NewResizeRow {
+    lease_id: i64,
+    at_ms: i64,
+    from_cores: f32,
+    to_cores: f32,
+    cause: &'static str,
+    measured_cores: Option<f32>,
+}
+
+impl NewResizeRow {
+    pub(super) fn new(lease_id: LeaseId, resize: &LeaseResize) -> Self {
+        Self {
+            lease_id: lease_id.0,
+            at_ms: resize.at_ms,
+            from_cores: resize.from_cores,
+            to_cores: resize.to_cores,
+            cause: resize.cause.as_str(),
+            measured_cores: resize.measured_cores,
+        }
+    }
+}
+
+/// One session notice. A kill, removal or resize names its lease; an unleased-load notice
+/// carries the load columns, and a resized notice its resize.
 #[derive(Debug, Queryable, Selectable)]
 #[diesel(table_name = notices, check_for_backend(diesel::sqlite::Sqlite))]
 pub(super) struct NoticeRow {
@@ -283,11 +341,17 @@ pub(super) struct NoticeRow {
     process_pid: Option<i64>,
     process_name: Option<String>,
     process_exe: Option<String>,
+    pub(super) resize_id: Option<i64>,
 }
 
 impl NoticeRow {
-    /// The notice, with `lease` the lease a kill or removal ended, when it is still stored.
-    pub(super) fn into_notice(self, lease: Option<NoticeLease>) -> anyhow::Result<SessionNotice> {
+    /// The notice, with `lease` the lease a kill, removal or resize is about and `resize` the
+    /// resize it tells, when they are still stored.
+    pub(super) fn into_notice(
+        self,
+        lease: Option<NoticeLease>,
+        resize: Option<LeaseResize>,
+    ) -> anyhow::Result<SessionNotice> {
         let kind = NoticeKind::parse(&self.kind)
             .with_context(|| format!("notices.kind holds unknown value {:?}", self.kind))?;
         let load = match kind {
@@ -312,8 +376,12 @@ impl NoticeRow {
             }
             _ => None,
         };
-        if kind.end_cause().is_some() && lease.is_none() {
+        let about_lease = kind.end_cause().is_some() || kind == NoticeKind::Resized;
+        if about_lease && lease.is_none() {
             bail!("{} notice {} has no lease", kind.as_str(), self.id);
+        }
+        if kind == NoticeKind::Resized && resize.is_none() {
+            bail!("resized notice {} has no resize", self.id);
         }
         Ok(SessionNotice {
             id: NoticeId(self.id),
@@ -323,6 +391,7 @@ impl NoticeRow {
             delivered_at_ms: self.delivered_at_ms,
             lease,
             load,
+            resize: resize.filter(|_| kind == NoticeKind::Resized),
         })
     }
 }
@@ -339,10 +408,11 @@ pub(super) struct NewNoticeRow<'a> {
     process_pid: Option<i64>,
     process_name: Option<&'a str>,
     process_exe: Option<&'a str>,
+    resize_id: Option<i64>,
 }
 
 impl<'a> NewNoticeRow<'a> {
-    /// The notice of a lease's end that its session must be told about.
+    /// The notice of `kind` about `lease`, such as its end, that its session must be told about.
     pub(super) fn lease_end(lease: &'a Lease, kind: NoticeKind, at_ms: i64) -> Self {
         Self {
             session_id: &lease.holder.session.0,
@@ -354,6 +424,15 @@ impl<'a> NewNoticeRow<'a> {
             process_pid: None,
             process_name: None,
             process_exe: None,
+            resize_id: None,
+        }
+    }
+
+    /// The notice that allotd resized `lease`, telling the stored resize `resize_id`.
+    pub(super) fn resized(lease: &'a Lease, resize_id: i64, at_ms: i64) -> Self {
+        Self {
+            resize_id: Some(resize_id),
+            ..Self::lease_end(lease, NoticeKind::Resized, at_ms)
         }
     }
 
@@ -370,6 +449,7 @@ impl<'a> NewNoticeRow<'a> {
             process_pid: busiest.map(|process| i64::from(process.pid)),
             process_name: busiest.map(|process| process.name.as_str()),
             process_exe: busiest.and_then(|process| process.exe.as_deref()),
+            resize_id: None,
         }
     }
 }

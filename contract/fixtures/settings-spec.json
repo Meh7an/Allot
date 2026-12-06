@@ -97,6 +97,142 @@
               }
             }
           ]
+        },
+        {
+          "id": "resize",
+          "label": "Resize running jobs",
+          "settings": [
+            {
+              "key": "resize.enabled",
+              "label": "Resize long runs to what they use",
+              "help": "Gives room back from a run that settles well below its reservation, and lets a run that grows take room that is free. Benchmarks never resize.",
+              "control": {
+                "kind": "switch",
+                "default": true
+              },
+              "advanced": false,
+              "needs_restart": false,
+              "platforms": []
+            },
+            {
+              "key": "resize.delay_secs",
+              "label": "First check after",
+              "help": "How long a run keeps its reservation before allotd first compares it with what the run uses.",
+              "control": {
+                "kind": "number",
+                "quantity": "seconds",
+                "integer": true,
+                "default": 300.0,
+                "min": {
+                  "value": 0.0,
+                  "exclusive": false
+                }
+              },
+              "advanced": false,
+              "needs_restart": false,
+              "platforms": [],
+              "requires": {
+                "key": "resize.enabled",
+                "note": "Used only while resizing is on."
+              }
+            },
+            {
+              "key": "resize.interval_secs",
+              "label": "Check every",
+              "help": "How often a run is checked again after the first check.",
+              "control": {
+                "kind": "number",
+                "quantity": "seconds",
+                "integer": true,
+                "default": 120.0,
+                "min": {
+                  "value": 10.0,
+                  "exclusive": false
+                }
+              },
+              "advanced": false,
+              "needs_restart": false,
+              "platforms": [],
+              "requires": {
+                "key": "resize.enabled",
+                "note": "Used only while resizing is on."
+              }
+            },
+            {
+              "key": "resize.window_secs",
+              "label": "Measured over",
+              "help": "The stretch of recent use each check looks at, in 10-second averages.",
+              "control": {
+                "kind": "number",
+                "quantity": "seconds",
+                "integer": true,
+                "default": 120.0,
+                "min": {
+                  "value": 10.0,
+                  "exclusive": false
+                }
+              },
+              "advanced": false,
+              "needs_restart": false,
+              "platforms": [],
+              "requires": {
+                "key": "resize.enabled",
+                "note": "Used only while resizing is on."
+              }
+            },
+            {
+              "key": "resize.gap_pct",
+              "label": "Lower when use stays below by",
+              "help": "How far below its reservation a run's use must stay for the whole stretch, as a share of the reservation, before it is lowered.",
+              "control": {
+                "kind": "number",
+                "quantity": "percent",
+                "integer": false,
+                "default": 30.0,
+                "min": {
+                  "value": 0.0,
+                  "exclusive": true
+                },
+                "max": {
+                  "value": 100.0,
+                  "exclusive": true
+                }
+              },
+              "advanced": false,
+              "needs_restart": false,
+              "platforms": [],
+              "requires": {
+                "key": "resize.enabled",
+                "note": "Used only while resizing is on."
+              }
+            },
+            {
+              "key": "resize.margin_pct",
+              "label": "Safety margin",
+              "help": "Added on top of what the run uses when it is resized, so a slightly heavier stretch still fits.",
+              "control": {
+                "kind": "number",
+                "quantity": "percent",
+                "integer": false,
+                "default": 25.0,
+                "min": {
+                  "value": 0.0,
+                  "exclusive": false
+                },
+                "max": {
+                  "value": 100.0,
+                  "exclusive": false
+                }
+              },
+              "advanced": false,
+              "needs_restart": false,
+              "platforms": [],
+              "requires": {
+                "key": "resize.enabled",
+                "note": "Used only while resizing is on."
+              }
+            }
+          ]
         }
       ]
     },

@@ -248,7 +248,7 @@ public sealed class UnleasedNoticeTests
         var rules = new ToastRules(_time);
         _ = Poll(rules, Quiet(), On);
 
-        var update = Poll(rules, Decode(FixtureJson("unleased_load", "resized")), On);
+        var update = Poll(rules, Decode(FixtureJson("unleased_load", "rescheduled")), On);
 
         Assert.IsEmpty(update.Show);
     }
@@ -256,7 +256,7 @@ public sealed class UnleasedNoticeTests
     [TestMethod]
     public void UnknownKindAndGapCauseDecodeAsUnknown()
     {
-        var json = FixtureJson("unleased_load", "resized").Replace(
+        var json = FixtureJson("unleased_load", "rescheduled").Replace(
             "\"cause\": \"left_job\"",
             "\"cause\": \"teleport\"",
             StringComparison.Ordinal);

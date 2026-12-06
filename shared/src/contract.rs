@@ -36,7 +36,8 @@ use crate::{
     types::{
         Accuracy, BoundProcess, DriveUsage, EndCause, EnforcedLimits, GapCause, Holder,
         IsolationKind, JobClass, JobProfile, JobRun, Lease, LeaseBinding, LeaseId, LeaseIsolation,
-        LeaseKind, LeaseState, MeasurementGap, NoiseReport, NoticeId, ResourceUsage, SessionKey,
+        LeaseKind, LeaseResize, LeaseState, MeasurementGap, NoiseReport, NoticeId, ResizeCause,
+        ResourceUsage, SessionKey,
     },
     ui::{
         ActiveJob, CpuMeter, EndedLease, GpuMeter, JobProcess, Meters, Notice, NoticeKind,
@@ -159,6 +160,7 @@ fn active_lease(id: i64, holder: Holder, label: &str, cwd: &str, granted_ago_ms:
         asked_cores: Some(8.0),
         min_cores: Some(4.0),
         declared_cores: None,
+        resizes: Vec::new(),
         isolation: None,
     }
 }
@@ -280,12 +282,29 @@ pub(crate) fn busy() -> UiState {
         r"E:\work\app",
         186_000,
     );
+    // Lowered at its first check, then grown back to the cores it asked for.
     let train = Lease {
         class: Some(JobClass::GpuHeavy),
         profile: profile(2.0, 4096, 80.0, 4096, 1_800),
         asked_cores: Some(2.0),
         min_cores: Some(1.0),
         declared_cores: None,
+        resizes: vec![
+            LeaseResize {
+                at_ms: NOW_MS - 600_000,
+                from_cores: 2.0,
+                to_cores: 1.5,
+                cause: ResizeCause::MeasuredBelow,
+                measured_cores: Some(1.1),
+            },
+            LeaseResize {
+                at_ms: NOW_MS - 360_000,
+                from_cores: 1.5,
+                to_cores: 2.0,
+                cause: ResizeCause::MeasuredAbove,
+                measured_cores: Some(1.9),
+            },
+        ],
         ..active_lease(
             42,
             holder(TRAINER, 22_016),
@@ -407,6 +426,7 @@ pub(crate) fn busy() -> UiState {
                         bound: false,
                     }),
                 }),
+                resize: None,
             },
             SessionNotice {
                 id: NoticeId(11),
@@ -420,6 +440,7 @@ pub(crate) fn busy() -> UiState {
                     tool_use_id: Some("toolu_01FixtureBusyNotice".into()),
                 }),
                 load: None,
+                resize: None,
             },
         ],
         ended: vec![
@@ -645,6 +666,7 @@ fn idle() -> UiState {
                 tool_use_id: None,
             }),
             load: None,
+            resize: None,
         }],
         ended: Vec::new(),
         update: Some(UpdateStatus {
@@ -944,6 +966,7 @@ fn unleased_notice(
             cores,
             busiest,
         }),
+        resize: None,
     }
 }
 

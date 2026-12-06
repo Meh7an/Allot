@@ -11,7 +11,7 @@ use allot_shared::{
     config::RetentionConfig,
     types::{
         EndCause, Holder, JobClass, JobProfile, JobRun, Lease, LeaseBinding, LeaseId, LeaseKind,
-        LeaseState, NoticeId, SessionKey,
+        LeaseResize, LeaseState, NoticeId, SessionKey,
     },
     ui::{EndedLease, Notice, NoticeKind, NoticeLease, RecentRun, SessionNotice, UnleasedLoad},
 };
@@ -21,9 +21,9 @@ use diesel::prelude::*;
 use super::{
     models::{
         BindingRow, JobRunRow, LeaseEventRow, LeaseRow, NewBindingRow, NewJobRunRow,
-        NewLeaseEventRow, NewLeaseRow, NewNoticeRow, NoticeRow,
+        NewLeaseEventRow, NewLeaseRow, NewNoticeRow, NewResizeRow, NoticeRow, ResizeRow,
     },
-    schema::{job_runs, lease_bindings, lease_events, leases, meta, notices},
+    schema::{job_runs, lease_bindings, lease_events, lease_resizes, leases, meta, notices},
 };
 
 /// A lease about to be stored. It is stored as `Queued`; [`transition_lease`] moves it on.
@@ -108,6 +108,7 @@ pub fn get_lease(conn: &mut SqliteConnection, id: LeaseId) -> anyhow::Result<Opt
     };
     let mut lease = [Lease::try_from(row)?];
     add_bindings(conn, &mut lease)?;
+    add_resizes(conn, &mut lease)?;
     let [lease] = lease;
     Ok(Some(lease))
 }
@@ -134,6 +135,7 @@ pub fn list_leases(conn: &mut SqliteConnection, query: &LeaseQuery) -> anyhow::R
         .map(Lease::try_from)
         .collect::<anyhow::Result<Vec<_>>>()?;
     add_bindings(conn, &mut found)?;
+    add_resizes(conn, &mut found)?;
     Ok(found)
 }
 
@@ -232,6 +234,7 @@ fn change_state(
         append_event(conn, id, at_ms, Some(current.state), to_state, reason)?;
         let lease = Lease {
             bindings: current.bindings,
+            resizes: current.resizes,
             ..Lease::try_from(row)?
         };
         if let Some(kind) = cause.and_then(NoticeKind::of_end) {
@@ -254,6 +257,53 @@ pub fn shrink_lease(conn: &mut SqliteConnection, id: LeaseId, cores: f32) -> any
         .set(leases::cores.eq(cores))
         .execute(conn)?;
     Ok(updated == 1)
+}
+
+/// Resizes lease `id` to `resize.to_cores` while it runs: stores the resize, records it in the
+/// audit trail, and raises a resized notice for the holder's session. Its asked and minimum
+/// cores stay as they were. Returns the notice, or `None` when no lease has `id`.
+///
+/// Whether the resize is allowed is the ledger's decision; this only records it.
+///
+/// # Errors
+///
+/// Returns an error when the database write fails; nothing is changed in that case.
+pub fn resize_lease(
+    conn: &mut SqliteConnection,
+    id: LeaseId,
+    resize: &LeaseResize,
+) -> anyhow::Result<Option<SessionNotice>> {
+    conn.transaction(|conn| {
+        let Some(lease) = get_lease(conn, id)? else {
+            return Ok(None);
+        };
+        diesel::update(leases::table.find(id.0))
+            .set(leases::cores.eq(resize.to_cores))
+            .execute(conn)?;
+        let resize_id = diesel::insert_into(lease_resizes::table)
+            .values(NewResizeRow::new(id, resize))
+            .returning(lease_resizes::id)
+            .get_result::<i64>(conn)?;
+        let reason = format!(
+            "resized from {} to {} cores ({})",
+            resize.from_cores,
+            resize.to_cores,
+            resize.cause.as_str()
+        );
+        append_event(
+            conn,
+            id,
+            resize.at_ms,
+            Some(lease.state),
+            lease.state,
+            &reason,
+        )?;
+        let row = diesel::insert_into(notices::table)
+            .values(NewNoticeRow::resized(&lease, resize_id, resize.at_ms))
+            .returning(NoticeRow::as_returning())
+            .get_result(conn)?;
+        Ok(load_notices(conn, vec![row])?.pop())
+    })
 }
 
 /// Moves a lease's heartbeat deadline. Returns `false` when no lease has `id`.
@@ -368,6 +418,48 @@ fn add_bindings(conn: &mut SqliteConnection, leases: &mut [Lease]) -> anyhow::Re
         lease.bindings = stored.remove(&lease.id.0).unwrap_or_default();
     }
     Ok(())
+}
+
+/// Fills in the stored resizes of each of `leases`, oldest first.
+fn add_resizes(conn: &mut SqliteConnection, leases: &mut [Lease]) -> anyhow::Result<()> {
+    let ids: Vec<i64> = leases.iter().map(|lease| lease.id.0).collect();
+    let mut stored: HashMap<i64, Vec<LeaseResize>> = HashMap::new();
+    for batch in ids.chunks(ID_BATCH) {
+        let rows = lease_resizes::table
+            .filter(lease_resizes::lease_id.eq_any(batch))
+            .order(lease_resizes::id.asc())
+            .select(ResizeRow::as_select())
+            .load(conn)?;
+        for row in rows {
+            let lease_id = row.lease_id;
+            stored
+                .entry(lease_id)
+                .or_default()
+                .push(LeaseResize::try_from(row)?);
+        }
+    }
+    for lease in leases {
+        lease.resizes = stored.remove(&lease.id.0).unwrap_or_default();
+    }
+    Ok(())
+}
+
+/// The stored resizes with the IDs `ids`, by ID.
+fn resizes_by_id(
+    conn: &mut SqliteConnection,
+    ids: &[i64],
+) -> anyhow::Result<HashMap<i64, LeaseResize>> {
+    let mut stored = HashMap::with_capacity(ids.len());
+    for batch in ids.chunks(ID_BATCH) {
+        let rows = lease_resizes::table
+            .filter(lease_resizes::id.eq_any(batch))
+            .select(ResizeRow::as_select())
+            .load(conn)?;
+        for row in rows {
+            stored.insert(row.id, LeaseResize::try_from(row)?);
+        }
+    }
+    Ok(stored)
 }
 
 /// Kills and removals `session` has not been told about yet, oldest first, for clients that
@@ -491,7 +583,7 @@ pub fn add_unleased_notice(
         .values(NewNoticeRow::unleased(session, at_ms, load))
         .returning(NoticeRow::as_returning())
         .get_result(conn)?;
-    row.into_notice(None)
+    row.into_notice(None, None)
 }
 
 /// Leases that ended at `since_ms` or later, newest end first, at most `limit`, each with the
@@ -619,7 +711,7 @@ fn load_notices(
         }
     }
     add_bindings(conn, &mut ended)?;
-    let mut by_id: HashMap<i64, NoticeLease> = ended
+    let by_id: HashMap<i64, NoticeLease> = ended
         .into_iter()
         .map(|lease| {
             let tool_use_id = lease
@@ -635,10 +727,14 @@ fn load_notices(
             (lease.id.0, notice_lease)
         })
         .collect();
+    let resize_ids: Vec<i64> = rows.iter().filter_map(|row| row.resize_id).collect();
+    let mut resizes = resizes_by_id(conn, &resize_ids)?;
     rows.into_iter()
         .map(|row| {
-            let lease = row.lease_id.and_then(|id| by_id.remove(&id));
-            row.into_notice(lease)
+            // Several resized notices may name one lease, so each takes a copy.
+            let lease = row.lease_id.and_then(|id| by_id.get(&id).cloned());
+            let resize = row.resize_id.and_then(|id| resizes.remove(&id));
+            row.into_notice(lease, resize)
         })
         .collect()
 }
@@ -877,7 +973,7 @@ fn append_event(
 #[cfg(test)]
 mod tests {
     use allot_shared::{
-        types::{BoundProcess, BusyUsage, NoiseReport, ResourceUsage},
+        types::{BoundProcess, BusyUsage, NoiseReport, ResizeCause, ResourceUsage},
         ui::JobProcess,
     };
     use diesel::sql_query;
@@ -1623,11 +1719,132 @@ mod tests {
     fn test_notice_of_an_unknown_kind_is_rejected() {
         let mut conn = memory_conn();
         add_unleased_notice(&mut conn, &SessionKey("s1".into()), 6_000, &load(3.0)).unwrap();
-        sql_query("UPDATE notices SET kind = 'resized'")
+        sql_query("UPDATE notices SET kind = 'rescheduled'")
             .execute(&mut conn)
             .unwrap();
         let error = recent_session_notices(&mut conn, 10).unwrap_err();
         assert!(format!("{error:#}").contains("unknown value"), "{error:#}");
+    }
+
+    fn lowered(at_ms: i64, from_cores: f32, to_cores: f32) -> LeaseResize {
+        LeaseResize {
+            at_ms,
+            from_cores,
+            to_cores,
+            cause: ResizeCause::MeasuredBelow,
+            measured_cores: Some(to_cores / 1.25),
+        }
+    }
+
+    #[test]
+    fn test_resize_lease_stores_the_resize_records_it_and_raises_a_notice() {
+        let mut conn = memory_conn();
+        let id = active_lease(&mut conn, "s1");
+        let resize = lowered(320_000, 8.0, 3.5);
+
+        let notice = resize_lease(&mut conn, id, &resize).unwrap().unwrap();
+
+        let lease = get_lease(&mut conn, id).unwrap().unwrap();
+        assert_eq!(lease.profile.cores, 3.5);
+        assert_eq!(lease.asked_cores, Some(8.0));
+        assert_eq!(lease.min_cores, Some(4.0));
+        assert_eq!(lease.state, LeaseState::Active);
+        assert_eq!(lease.resizes, [resize]);
+        assert_eq!(notice.kind, NoticeKind::Resized);
+        assert_eq!(notice.session, SessionKey("s1".into()));
+        assert_eq!(notice.at_ms, 320_000);
+        assert_eq!(notice.delivered_at_ms, None);
+        assert_eq!(notice.resize, Some(resize));
+        assert_eq!(notice.lease.as_ref().map(|lease| lease.lease_id), Some(id));
+        assert_eq!(notice.load, None);
+        assert_eq!(notice.as_lease_notice(), None);
+        let last = lease_events(&mut conn, id).unwrap().pop().unwrap();
+        assert_eq!(
+            (
+                last.at_ms,
+                last.from_state,
+                last.to_state,
+                last.reason.as_str()
+            ),
+            (
+                320_000,
+                Some(LeaseState::Active),
+                LeaseState::Active,
+                "resized from 8 to 3.5 cores (measured_below)"
+            )
+        );
+        let pending = undelivered_session_notices(&mut conn, &SessionKey("s1".into())).unwrap();
+        assert_eq!(pending, [notice]);
+        assert!(
+            undelivered_notices(&mut conn, &SessionKey("s1".into()))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn test_resizes_of_one_lease_list_oldest_first_each_with_its_notice() {
+        let mut conn = memory_conn();
+        let id = active_lease(&mut conn, "s1");
+        let other = active_lease(&mut conn, "s2");
+        let first = lowered(320_000, 8.0, 4.0);
+        let second = LeaseResize {
+            at_ms: 440_000,
+            from_cores: 4.0,
+            to_cores: 6.0,
+            cause: ResizeCause::MeasuredAbove,
+            measured_cores: None,
+        };
+        resize_lease(&mut conn, id, &first).unwrap();
+        resize_lease(&mut conn, id, &second).unwrap();
+
+        let leases = list_leases(&mut conn, &LeaseQuery::default()).unwrap();
+        assert_eq!(leases[0].resizes, [first, second]);
+        assert_eq!(leases[0].profile.cores, 6.0);
+        let untouched = leases.iter().find(|lease| lease.id == other).unwrap();
+        assert!(untouched.resizes.is_empty());
+        let notices = recent_session_notices(&mut conn, 10).unwrap();
+        let told: Vec<_> = notices
+            .iter()
+            .map(|notice| (notice.lease.as_ref().unwrap().lease_id, notice.resize))
+            .collect();
+        assert_eq!(told, [(id, Some(second)), (id, Some(first))]);
+    }
+
+    #[test]
+    fn test_resize_lease_of_an_unknown_lease_changes_nothing() {
+        let mut conn = memory_conn();
+        let resize = lowered(320_000, 8.0, 4.0);
+        let notice = resize_lease(&mut conn, LeaseId(404), &resize).unwrap();
+        assert_eq!(notice, None);
+        assert!(recent_session_notices(&mut conn, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_resize_of_an_unknown_cause_is_rejected() {
+        let mut conn = memory_conn();
+        let id = active_lease(&mut conn, "s1");
+        resize_lease(&mut conn, id, &lowered(320_000, 8.0, 4.0)).unwrap();
+        sql_query("UPDATE lease_resizes SET cause = 'pinned'")
+            .execute(&mut conn)
+            .unwrap();
+        let error = get_lease(&mut conn, id).unwrap_err();
+        assert!(format!("{error:#}").contains("unknown value"), "{error:#}");
+    }
+
+    #[test]
+    fn test_prune_drops_a_pruned_lease_with_its_resizes_and_their_notices() {
+        let mut conn = memory_conn();
+        let id = active_lease(&mut conn, "s1");
+        resize_lease(&mut conn, id, &lowered(320_000, 8.0, 4.0)).unwrap();
+        transition_lease(&mut conn, id, LeaseState::Released, 400_000, "released").unwrap();
+
+        let pruned = prune(&mut conn, &retention(20, 5_000), 45 * 86_400_000).unwrap();
+
+        assert_eq!(pruned.leases, 1);
+        assert!(recent_session_notices(&mut conn, 10).unwrap().is_empty());
+        let resizes: i64 = lease_resizes::table.count().get_result(&mut conn).unwrap();
+        assert_eq!(resizes, 0);
     }
 
     fn binding(root: Option<BoundProcess>) -> LeaseBinding {
