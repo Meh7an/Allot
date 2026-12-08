@@ -8,6 +8,8 @@
 
 mod edit;
 mod file;
+mod pins;
+mod records;
 mod rules;
 
 use std::{io, path::Path};
@@ -21,7 +23,7 @@ use self::{
     file::{HELD_RETRY, ReplaceError},
 };
 use crate::{
-    config::{Config, FieldError, HeavyRule},
+    config::{Config, FieldError, HeavyRule, ResizePin},
     settings::{SettingControl, SettingSpec, SettingsSpec, SizeRowSpec},
     types::JobProfile,
 };
@@ -62,6 +64,12 @@ pub enum Change {
     SetRules {
         /// The rules, in matching order.
         rules: Vec<HeavyRule>,
+    },
+    /// Replaces `resize.pins` as a whole; an empty list removes the key, as no job is pinned
+    /// by default.
+    SetPins {
+        /// The pins, each job at most once.
+        pins: Vec<ResizePin>,
     },
     /// Sets every field of a class or preset, adding the preset when it is new. A field is
     /// written when the file already has it or it differs from the row's default.
@@ -274,7 +282,10 @@ fn apply_change(
             set(doc, key, Value::Array(list))
         }
         Change::SetRules { rules } => {
-            rules::set(doc, rules).map_err(|blocked| not_a_table(RULES_KEY, &blocked))
+            records::set(doc, rules).map_err(|blocked| not_a_table(RULES_KEY, &blocked))
+        }
+        Change::SetPins { pins } => {
+            pins::set(doc, pins).map_err(|blocked| not_a_table(PINS_KEY, &blocked))
         }
         Change::SetRow {
             table,
@@ -290,7 +301,7 @@ fn apply_change(
         Change::Reset { key } => {
             control(spec, key)?;
             if key == RULES_KEY {
-                rules::reset(doc);
+                records::reset::<HeavyRule>(doc);
             } else {
                 edit::remove(doc, &path(key));
             }
@@ -300,6 +311,7 @@ fn apply_change(
 }
 
 const RULES_KEY: &str = "classifier.rules";
+const PINS_KEY: &str = "resize.pins";
 
 fn path(key: &str) -> Vec<&str> {
     key.split('.').collect()

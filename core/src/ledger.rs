@@ -30,7 +30,8 @@ use allot_shared::{
     config::Config,
     types::{
         EndCause, EnforcedLimits, Holder, IsolationKind, JobProfile, Lease, LeaseBinding, LeaseId,
-        LeaseIsolation, LeaseKind, LeaseResize, LeaseState, ResizeCause, SessionKey, Snapshot,
+        LeaseIsolation, LeaseKind, LeaseResize, LeaseState, ResizeCause, ResizeHold, SessionKey,
+        Snapshot,
     },
 };
 
@@ -438,13 +439,48 @@ impl Ledger {
         snapshot: &Snapshot,
         now_ms: i64,
     ) -> Result<Option<LeaseResize>, LedgerError> {
-        let index = self.index(id)?;
-        let lease = &self.leases[index];
+        let asked_cores = self.tracked(id)?.asked_profile().cores;
+        self.grow_by(
+            id,
+            wanted_cores.min(asked_cores),
+            ResizeCause::MeasuredAbove,
+            measured_cores,
+            snapshot,
+            now_ms,
+        )
+    }
+
+    /// Grows the active lease `id` toward `wanted_cores` for an answer to a resize, taking room
+    /// as [`Ledger::grow`] does but past its asked cores if the answer wants that.
+    ///
+    /// # Errors
+    ///
+    /// As [`Ledger::grow`]: [`LedgerError::NotResizable`] for a size not above the reservation.
+    pub fn grow_for_answer(
+        &mut self,
+        id: LeaseId,
+        wanted_cores: f32,
+        cause: ResizeCause,
+        snapshot: &Snapshot,
+        now_ms: i64,
+    ) -> Result<Option<LeaseResize>, LedgerError> {
+        self.grow_by(id, wanted_cores, cause, None, snapshot, now_ms)
+    }
+
+    fn grow_by(
+        &mut self,
+        id: LeaseId,
+        wanted_cores: f32,
+        cause: ResizeCause,
+        measured_cores: Option<f32>,
+        snapshot: &Snapshot,
+        now_ms: i64,
+    ) -> Result<Option<LeaseResize>, LedgerError> {
+        let lease = self.tracked(id)?;
         if lease.state != LeaseState::Active {
             return Err(LedgerError::NotActive(id));
         }
         let from_cores = lease.profile.cores;
-        let wanted_cores = wanted_cores.min(lease.asked_profile().cores);
         let allowed = lease.kind == LeaseKind::Normal
             && lease.min_cores.is_some()
             && f64::from(wanted_cores) > f64::from(from_cores) + EPSILON;
@@ -456,14 +492,24 @@ impl Ledger {
         if f64::from(to_cores) <= f64::from(from_cores) + EPSILON {
             return Ok(None);
         }
-        self.resize(
-            id,
-            to_cores,
-            ResizeCause::MeasuredAbove,
-            measured_cores,
-            now_ms,
-        )
-        .map(Some)
+        self.resize(id, to_cores, cause, measured_cores, now_ms)
+            .map(Some)
+    }
+
+    /// Puts `hold` on the active lease `id`, which the resize watch then follows, and returns
+    /// the lease.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::NotFound`] or [`LedgerError::NotActive`].
+    pub fn hold(&mut self, id: LeaseId, hold: ResizeHold) -> Result<&Lease, LedgerError> {
+        let index = self.index(id)?;
+        let lease = &mut self.leases[index];
+        if lease.state != LeaseState::Active {
+            return Err(LedgerError::NotActive(id));
+        }
+        lease.resize_hold = Some(hold);
+        Ok(lease)
     }
 
     /// The cores the active `lease` may grow by now, per [`Ledger::grow`].
@@ -715,6 +761,10 @@ impl Ledger {
             .iter()
             .position(|lease| lease.id == id)
             .ok_or(LedgerError::NotFound(id))
+    }
+
+    fn tracked(&self, id: LeaseId) -> Result<&Lease, LedgerError> {
+        self.index(id).map(|index| &self.leases[index])
     }
 
     fn owned_index(&self, id: LeaseId, session: &SessionKey) -> Result<usize, LedgerError> {
@@ -2521,6 +2571,63 @@ mod tests {
         assert_eq!(lease.profile.cores, 8.0);
         assert_eq!((lease.asked_cores, lease.min_cores), (Some(8.0), Some(2.0)));
         assert_eq!(lease.resizes, [resize]);
+    }
+
+    #[test]
+    fn test_grow_for_answer_passes_the_asked_cores_as_far_as_the_room_allows() {
+        let mut ledger = Ledger::new(settings());
+        ledger
+            .enqueue(shrinkable_in(1, "a", timed(8.0, 3_600), 2.0))
+            .unwrap();
+        ledger.tick(0, &idle(), &alive());
+
+        let resize = ledger
+            .grow_for_answer(LeaseId(1), 12.0, ResizeCause::AskedMore, &idle(), 1_000)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (resize.from_cores, resize.to_cores, resize.cause),
+            (8.0, 12.0, ResizeCause::AskedMore)
+        );
+        assert_eq!(resize.measured_cores, None);
+        // 14.4 usable cores: the rest of an ask for 20 is not there.
+        let resize = ledger
+            .grow_for_answer(LeaseId(1), 20.0, ResizeCause::AskedMore, &idle(), 2_000)
+            .unwrap()
+            .unwrap();
+        assert!(approx(resize.to_cores, 14.4), "{resize:?}");
+        assert_eq!(
+            ledger.grow_for_answer(LeaseId(1), 20.0, ResizeCause::AskedMore, &idle(), 3_000),
+            Ok(None)
+        );
+        assert_eq!(
+            ledger.grow_for_answer(LeaseId(1), 5.0, ResizeCause::Kept, &idle(), 3_000),
+            Err(LedgerError::NotResizable(LeaseId(1)))
+        );
+        assert_eq!(ledger.leases()[0].asked_cores, Some(8.0));
+    }
+
+    #[test]
+    fn test_hold_marks_an_active_lease_and_refuses_a_queued_one() {
+        let mut ledger = Ledger::new(settings());
+        ledger
+            .enqueue(shrinkable_in(1, "a", timed(14.0, 3_600), 14.0))
+            .unwrap();
+        ledger
+            .enqueue(shrinkable_in(2, "b", timed(8.0, 3_600), 8.0))
+            .unwrap();
+        ledger.tick(0, &idle(), &alive());
+
+        let held = ledger.hold(LeaseId(1), ResizeHold::Held).unwrap();
+        assert_eq!(held.resize_hold, Some(ResizeHold::Held));
+        assert_eq!(
+            ledger.hold(LeaseId(2), ResizeHold::Pinned).unwrap_err(),
+            LedgerError::NotActive(LeaseId(2))
+        );
+        assert_eq!(
+            ledger.hold(LeaseId(3), ResizeHold::Held).unwrap_err(),
+            LedgerError::NotFound(LeaseId(3))
+        );
     }
 
     #[test]

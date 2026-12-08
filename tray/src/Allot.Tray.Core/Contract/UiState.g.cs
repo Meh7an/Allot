@@ -127,6 +127,45 @@ public sealed record RemoveResponse
 }
 
 /// <summary>
+/// Body of <c>POST /leases/{id}/answer</c>.
+/// </summary>
+public sealed record AnswerRequest
+{
+    /// <summary>
+    /// The answer.
+    /// </summary>
+    public required ResizeAnswer Answer { get; init; }
+
+    /// <summary>
+    /// For <c>more</c>, the cores to grow to, and for <c>pin</c>, the cores to pin; <c>null</c> takes the
+    /// lease's asked cores. Ignored for <c>keep</c>.
+    /// </summary>
+    public float? Cores { get; init; }
+}
+
+/// <summary>
+/// Response of <c>POST /leases/{id}/answer</c>.
+/// </summary>
+public sealed record AnswerResponse
+{
+    /// <summary>
+    /// The lease after the answer, with its hold.
+    /// </summary>
+    public required Lease Lease { get; init; }
+
+    /// <summary>
+    /// The pin the answer stored in <c>config.toml</c>; <c>null</c> unless the answer was <c>pin</c>.
+    /// </summary>
+    public ResizePin? Pin { get; init; }
+
+    /// <summary>
+    /// The resize the answer made; <c>null</c> when the size stayed, as when no room was free or
+    /// the lease already had the size.
+    /// </summary>
+    public LeaseResize? Resize { get; init; }
+}
+
+/// <summary>
 /// Every allotd setting, page by page, in the order the Settings window shows them.
 ///
 /// Panels add what holds no key themselves: the Panel page of their own settings, live
@@ -497,6 +536,7 @@ public sealed record BoundProcess
 [JsonDerivedType(typeof(Change.SetNumber), "set_number")]
 [JsonDerivedType(typeof(Change.SetList), "set_list")]
 [JsonDerivedType(typeof(Change.SetRules), "set_rules")]
+[JsonDerivedType(typeof(Change.SetPins), "set_pins")]
 [JsonDerivedType(typeof(Change.SetRow), "set_row")]
 [JsonDerivedType(typeof(Change.ResetRow), "reset_row")]
 [JsonDerivedType(typeof(Change.Reset), "reset")]
@@ -563,6 +603,18 @@ public abstract record Change
         /// The rules, in matching order.
         /// </summary>
         public required IReadOnlyList<HeavyRule> Rules { get; init; }
+    }
+
+    /// <summary>
+    /// Replaces <c>resize.pins</c> as a whole; an empty list removes the key, as no job is pinned
+    /// by default.
+    /// </summary>
+    public sealed record SetPins : Change
+    {
+        /// <summary>
+        /// The pins, each job at most once.
+        /// </summary>
+        public required IReadOnlyList<ResizePin> Pins { get; init; }
     }
 
     /// <summary>
@@ -1373,6 +1425,11 @@ public sealed record Lease
     public required long RequestedAtMs { get; init; }
 
     /// <summary>
+    /// How an answer to a resize holds the lease; <c>null</c> while allotd resizes it freely.
+    /// </summary>
+    public ResizeHold? ResizeHold { get; init; }
+
+    /// <summary>
     /// Every time allotd resized the lease while it ran, oldest first; empty when it never did.
     /// <c>profile.cores</c> is the size after the newest one.
     /// </summary>
@@ -1457,7 +1514,8 @@ public enum LeaseKind
 }
 
 /// <summary>
-/// One change of a running lease's reserved cores, made by allotd from what the lease measured.
+/// One change of a running lease's reserved cores: made by allotd from what the lease measured,
+/// or by an answer to a resize.
 /// </summary>
 public sealed record LeaseResize
 {
@@ -1959,6 +2017,34 @@ public sealed record Requirement
 }
 
 /// <summary>
+/// An answer to a resize of a running lease. Leaving a resize unanswered accepts it.
+/// </summary>
+[JsonConverter(typeof(StrictEnumConverter<ResizeAnswer>))]
+public enum ResizeAnswer
+{
+    /// <summary>
+    /// Grow to the cores asked for, as far as the room free now allows, and resize no more in
+    /// this run.
+    /// </summary>
+    [JsonStringEnumMemberName("more")]
+    More,
+
+    /// <summary>
+    /// Go back to the size before allotd's last resize, as far as the room allows, and resize
+    /// no more in this run.
+    /// </summary>
+    [JsonStringEnumMemberName("keep")]
+    Keep,
+
+    /// <summary>
+    /// Pin the job's size: this run takes it as far as the room allows, and every later run
+    /// reserves it and is never lowered.
+    /// </summary>
+    [JsonStringEnumMemberName("pin")]
+    Pin,
+}
+
+/// <summary>
 /// Why allotd resized a running lease. Generated clients read a cause they do not know as
 /// <c>unknown</c>, so a later allotd can add causes that older panels show without one.
 /// </summary>
@@ -1979,6 +2065,21 @@ public enum ResizeCause
     /// The lease used more than its reservation, so it grew into room that was free.
     /// </summary>
     MeasuredAbove,
+
+    /// <summary>
+    /// Its holder or the user asked for more cores, which it took from room that was free.
+    /// </summary>
+    AskedMore,
+
+    /// <summary>
+    /// Its holder or the user kept the size it had before allotd's last resize.
+    /// </summary>
+    Kept,
+
+    /// <summary>
+    /// Its holder or the user pinned its job's size, which the lease took.
+    /// </summary>
+    Pinned,
 }
 
 /// <summary>
@@ -2002,6 +2103,9 @@ public sealed class ResizeCauseConverter : JsonConverter<ResizeCause>
         {
             "measured_below" => ResizeCause.MeasuredBelow,
             "measured_above" => ResizeCause.MeasuredAbove,
+            "asked_more" => ResizeCause.AskedMore,
+            "kept" => ResizeCause.Kept,
+            "pinned" => ResizeCause.Pinned,
             _ => ResizeCause.Unknown,
         };
     }
@@ -2016,9 +2120,92 @@ public sealed class ResizeCauseConverter : JsonConverter<ResizeCause>
         {
             ResizeCause.MeasuredBelow => "measured_below",
             ResizeCause.MeasuredAbove => "measured_above",
+            ResizeCause.AskedMore => "asked_more",
+            ResizeCause.Kept => "kept",
+            ResizeCause.Pinned => "pinned",
             _ => "unknown",
         });
     }
+}
+
+/// <summary>
+/// How an answer to a resize holds a running lease. Generated clients read a hold they do not
+/// know as <c>unknown</c>.
+/// </summary>
+[JsonConverter(typeof(ResizeHoldConverter))]
+public enum ResizeHold
+{
+    /// <summary>
+    /// A value this build does not know, from a newer allotd.
+    /// </summary>
+    Unknown,
+
+    /// <summary>
+    /// Not resized again in this run: its holder or the user asked for more or kept its size.
+    /// </summary>
+    Held,
+
+    /// <summary>
+    /// Its job's size is pinned: never lowered, and grown back up to the pin when room frees.
+    /// </summary>
+    Pinned,
+}
+
+/// <summary>
+/// Reads <c>ResizeHold</c> by its serde name, and a name this build does not know as
+/// <c>Unknown</c>; never a number.
+/// </summary>
+public sealed class ResizeHoldConverter : JsonConverter<ResizeHold>
+{
+    /// <inheritdoc/>
+    public override ResizeHold Read(
+        ref System.Text.Json.Utf8JsonReader reader,
+        System.Type typeToConvert,
+        System.Text.Json.JsonSerializerOptions options)
+    {
+        if (reader.TokenType != System.Text.Json.JsonTokenType.String)
+        {
+            throw new System.Text.Json.JsonException("ResizeHold must be a string");
+        }
+
+        return reader.GetString() switch
+        {
+            "held" => ResizeHold.Held,
+            "pinned" => ResizeHold.Pinned,
+            _ => ResizeHold.Unknown,
+        };
+    }
+
+    /// <inheritdoc/>
+    public override void Write(
+        System.Text.Json.Utf8JsonWriter writer,
+        ResizeHold value,
+        System.Text.Json.JsonSerializerOptions options)
+    {
+        writer.WriteStringValue(value switch
+        {
+            ResizeHold.Held => "held",
+            ResizeHold.Pinned => "pinned",
+            _ => "unknown",
+        });
+    }
+}
+
+/// <summary>
+/// A job whose size is pinned, so its leases are never lowered.
+/// </summary>
+public sealed record ResizePin
+{
+    /// <summary>
+    /// The cores every lease of the job reserves.
+    /// </summary>
+    public required float Cores { get; init; }
+
+    /// <summary>
+    /// The job's fingerprint, as <c>allot history</c> prints it: its command, <c>|</c>, and its working
+    /// directory.
+    /// </summary>
+    public required string Job { get; init; }
 }
 
 /// <summary>
@@ -2842,6 +3029,8 @@ public sealed class StrictEnumConverter<TEnum> : JsonStringEnumConverter<TEnum>
 [JsonSerializable(typeof(UiState))]
 [JsonSerializable(typeof(KillResponse))]
 [JsonSerializable(typeof(RemoveResponse))]
+[JsonSerializable(typeof(AnswerRequest))]
+[JsonSerializable(typeof(AnswerResponse))]
 [JsonSerializable(typeof(SettingsSpec))]
 [JsonSerializable(typeof(StopRecord))]
 [JsonSerializable(typeof(SettingsState))]

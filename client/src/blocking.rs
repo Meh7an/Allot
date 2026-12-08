@@ -2,9 +2,10 @@
 
 use allot_shared::{
     api::{
-        AcquireRequest, AcquireResponse, BindRequest, CanFitRequest, GuardRequest, HealthResponse,
-        HeartbeatResponse, HistoryRunsResponse, JobSummary, KillResponse, LeaseQuery,
-        ReleaseResponse, RemoveResponse, Verdict,
+        AcquireRequest, AcquireResponse, AnswerRequest, AnswerResponse, BindRequest, CanFitRequest,
+        GuardRequest, HealthResponse, HeartbeatResponse, HistoryRunsResponse, JobSummary,
+        KillResponse, LeaseQuery, ReleaseResponse, RemoveResponse, SettingsPatch, SettingsState,
+        Verdict,
     },
     stop::{StopRecord, StoppedBy},
     types::{Holder, JobRun, Lease, LeaseId, NoticeId, SessionKey, SessionUsage, Snapshot},
@@ -174,6 +175,30 @@ impl BlockingClient {
     /// As [`Client::remove`].
     pub fn remove(&self, id: LeaseId) -> Result<RemoveResponse> {
         self.runtime.block_on(self.client.remove(id))
+    }
+
+    /// See [`Client::answer`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::answer`].
+    pub fn answer(
+        &self,
+        id: LeaseId,
+        session: Option<&SessionKey>,
+        request: &AnswerRequest,
+    ) -> Result<AnswerResponse> {
+        self.runtime
+            .block_on(self.client.answer(id, session, request))
+    }
+
+    /// See [`Client::change_settings`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::change_settings`].
+    pub fn change_settings(&self, patch: &SettingsPatch) -> Result<SettingsState> {
+        self.runtime.block_on(self.client.change_settings(patch))
     }
 
     /// See [`Client::notices`].

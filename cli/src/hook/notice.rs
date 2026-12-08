@@ -1,5 +1,6 @@
 //! What the hooks tell Claude, each exactly once: the user's kills and removals, heavy work
-//! the session ran with no lease, and leases allotd lowered to what they used.
+//! the session ran with no lease, leases allotd resized to what they used, and the user's
+//! answers to those resizes.
 //!
 //! The text states facts only. How to react (ask retry or skip, say the request was cancelled,
 //! take a lease) is in the resource-guard skill, because imperatives injected into a tool result
@@ -72,12 +73,13 @@ pub fn describe(
         }
         NoticeKind::Resized => {
             let resize = notice.resize.as_ref()?;
+            let lease = notice.lease.as_ref()?;
             let verb = match resize.cause {
                 ResizeCause::MeasuredBelow => "lowered",
                 ResizeCause::MeasuredAbove => "raised",
-                _ => return None,
+                _ => return answered_text(lease, resize),
             };
-            Some(resized_text(verb, notice.lease.as_ref()?, resize, window))
+            Some(resized_text(verb, lease, resize, window))
         }
         _ => None,
     }
@@ -98,6 +100,32 @@ fn resized_text(verb: &str, lease: &NoticeLease, resize: &LeaseResize, window: D
     }
     text.push_str(". The command keeps running and nothing needs doing.");
     text
+}
+
+/// The user's answer to a resize, which changed the lease's size; `None` for a cause this build
+/// does not know.
+fn answered_text(lease: &NoticeLease, resize: &LeaseResize) -> Option<String> {
+    let (id, command) = (lease.lease_id.0, &lease.command);
+    let (from, to) = (resize.from_cores, resize.to_cores);
+    let text = match resize.cause {
+        ResizeCause::AskedMore => format!(
+            "The user asked Allot for more cores for lease {id} (`{command}`), which went from \
+             {from:.1} to {to:.1} cores; Allot does not resize it again in this run."
+        ),
+        ResizeCause::Kept => format!(
+            "The user kept the size of lease {id} (`{command}`) in Allot, which went back from \
+             {from:.1} to {to:.1} cores; Allot does not resize it again in this run."
+        ),
+        ResizeCause::Pinned => format!(
+            "The user pinned the size of this job in Allot: lease {id} (`{command}`) went from \
+             {from:.1} to {to:.1} cores, and later runs reserve the pinned size and are never \
+             lowered."
+        ),
+        _ => return None,
+    };
+    Some(format!(
+        "{text} The command keeps running and nothing needs doing."
+    ))
 }
 
 /// `2 min` for whole minutes, else as [`duration`] writes it.
@@ -254,6 +282,39 @@ mod tests {
             text(&grown, None, false),
             "Allot raised lease 42 (`cargo build`) from 3.5 to 6.0 cores: it used about 5.1 \
              cores for the last 2 min. The command keeps running and nothing needs doing."
+        );
+    }
+
+    #[test]
+    fn test_describe_the_users_answers_names_the_lease_the_sizes_and_the_hold() {
+        let answered = |cause, from_cores, to_cores| {
+            let mut notice = resized_notice(8, 42);
+            notice.resize = Some(LeaseResize {
+                at_ms: NOTICE_AT_MS,
+                from_cores,
+                to_cores,
+                cause,
+                measured_cores: None,
+            });
+            text(&notice, None, false)
+        };
+        assert_eq!(
+            answered(ResizeCause::AskedMore, 3.5, 10.0),
+            "The user asked Allot for more cores for lease 42 (`cargo build`), which went from \
+             3.5 to 10.0 cores; Allot does not resize it again in this run. The command keeps \
+             running and nothing needs doing."
+        );
+        assert_eq!(
+            answered(ResizeCause::Kept, 3.5, 8.0),
+            "The user kept the size of lease 42 (`cargo build`) in Allot, which went back from \
+             3.5 to 8.0 cores; Allot does not resize it again in this run. The command keeps \
+             running and nothing needs doing."
+        );
+        assert_eq!(
+            answered(ResizeCause::Pinned, 3.5, 6.0),
+            "The user pinned the size of this job in Allot: lease 42 (`cargo build`) went from \
+             3.5 to 6.0 cores, and later runs reserve the pinned size and are never lowered. \
+             The command keeps running and nothing needs doing."
         );
     }
 

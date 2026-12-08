@@ -1,14 +1,18 @@
-//! The MCP server and its five tools.
+//! The MCP server and its six tools.
 
 use std::sync::Arc;
 
 use allot_client::ClientError;
 use allot_shared::{
     api::{
-        AcquireRequest, CanFitRequest, LeaseQuery, NextReservation, REASON_BEYOND_LEASES,
-        RunReport, Verdict,
+        AcquireRequest, AnswerRequest, AnswerResponse, CanFitRequest, LeaseQuery, NextReservation,
+        REASON_BEYOND_LEASES, RunReport, Verdict,
     },
-    types::{EndCause, Holder, JobProfile, Lease, LeaseId, LeaseKind, LeaseState, NoiseReport},
+    config::ResizePin,
+    types::{
+        EndCause, Holder, JobProfile, Lease, LeaseId, LeaseKind, LeaseResize, LeaseState,
+        NoiseReport, ResizeHold,
+    },
 };
 use rmcp::{
     ServerHandler,
@@ -21,7 +25,10 @@ use serde::Serialize;
 use crate::{
     daemon::DaemonApi,
     held::HeldLeases,
-    params::{AcquireParams, CanFitParams, DEFAULT_WAIT_SECS, ListLeasesParams, ReleaseParams},
+    params::{
+        AcquireParams, AnswerParams, CanFitParams, DEFAULT_WAIT_SECS, ListLeasesParams,
+        ReleaseParams,
+    },
     summary::SnapshotSummary,
 };
 
@@ -89,6 +96,56 @@ struct ReleaseOutcome {
     /// What the user did to the lease, when they stopped it.
     #[serde(skip_serializing_if = "Option::is_none")]
     note: Option<String>,
+}
+
+/// What `answer_resize` reports.
+#[derive(Debug, Serialize)]
+struct AnswerOutcome {
+    lease_id: i64,
+    /// The cores the lease reserves now.
+    cores: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hold: Option<ResizeHold>,
+    /// The resize the answer made, when the size changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resize: Option<LeaseResize>,
+    /// The pin stored for the job, for `pin`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pin: Option<ResizePin>,
+    note: String,
+}
+
+impl AnswerOutcome {
+    fn new(response: AnswerResponse) -> Self {
+        let lease = &response.lease;
+        let (id, cores) = (lease.id.0, lease.profile.cores);
+        let size = match &response.resize {
+            Some(resize) => format!(
+                "Lease {id} went from {:.1} to {cores:.1} cores.",
+                resize.from_cores
+            ),
+            None => format!("Lease {id} keeps {cores:.1} cores."),
+        };
+        let hold = match (&response.pin, lease.resize_hold) {
+            (Some(pin), _) => format!(
+                " Job `{}` is pinned at {:.1} cores: its later runs reserve that and are never \
+                 lowered.",
+                pin.job, pin.cores
+            ),
+            (None, Some(ResizeHold::Held)) => {
+                " Allot does not resize it again in this run.".to_owned()
+            }
+            _ => String::new(),
+        };
+        Self {
+            lease_id: id,
+            cores,
+            hold: lease.resize_hold,
+            resize: response.resize,
+            note: format!("{size}{hold}"),
+            pin: response.pin,
+        }
+    }
 }
 
 /// What `list_leases` reports.
@@ -306,6 +363,33 @@ impl<C: DaemonApi> AllotServer<C> {
     }
 
     #[tool(
+        description = "Answers Allot's resize of one of this session's running leases. Allot \
+                       resizes a long run to what it uses and tells the session; leaving it \
+                       unanswered accepts it. more: grow to cores (default: what the lease \
+                       asked for) as far as free room allows, for a job about to get \
+                       heavier; keep: go back to the size before Allot's last resize; both \
+                       stop resizing for the rest of this run. pin: store cores (default: \
+                       what the lease asked for) for this job, so its later runs reserve \
+                       that and are never lowered, and this run takes it as far as room \
+                       allows. Returns the lease's cores now and a note."
+    )]
+    async fn answer_resize(
+        &self,
+        Parameters(params): Parameters<AnswerParams>,
+    ) -> Result<String, String> {
+        let request = AnswerRequest {
+            answer: params.answer.into(),
+            cores: params.cores,
+        };
+        let response = self
+            .client
+            .answer(LeaseId(params.lease_id), &self.holder.session, &request)
+            .await
+            .map_err(|e| e.to_string())?;
+        to_json(&AnswerOutcome::new(response))
+    }
+
+    #[tool(
         description = "Active and queued leases: this session's by default, or every \
                        session's with all_sessions. stopped_by_user lists this session's \
                        leases the user stopped or removed in Allot since it was \
@@ -421,11 +505,12 @@ fn to_json<T: Serialize>(value: &T) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use allot_shared::{api::ResizeAnswer, types::SessionKey};
     use serde_json::Value;
 
     use super::*;
     use crate::{
-        params::{ClassParam, KindParam, ProfileParams},
+        params::{AnswerParam, ClassParam, KindParam, ProfileParams},
         test_support::{MockDaemon, holder, lease},
     };
 
@@ -808,6 +893,95 @@ mod tests {
         assert!(again.get("run").is_none() && again.get("next").is_none());
     }
 
+    fn answer(lease_id: i64, answer: AnswerParam, cores: Option<f32>) -> Parameters<AnswerParams> {
+        Parameters(AnswerParams {
+            lease_id,
+            answer,
+            cores,
+        })
+    }
+
+    #[tokio::test]
+    async fn test_answer_resize_asks_for_more_as_this_session_and_says_it_is_held() {
+        let (server, daemon) = server_with(MockDaemon::default());
+        daemon.add_lease(lease(1, holder("me"), LeaseState::Active));
+
+        let more = json(
+            server
+                .answer_resize(answer(1, AnswerParam::More, Some(12.0)))
+                .await,
+        );
+
+        assert_eq!(more["lease_id"], 1);
+        assert_eq!(more["cores"], 12.0);
+        assert_eq!(more["hold"], "held");
+        assert_eq!(more["resize"]["cause"], "asked_more");
+        assert!(more.get("pin").is_none());
+        assert_eq!(
+            more["note"],
+            "Lease 1 went from 8.0 to 12.0 cores. Allot does not resize it again in this run."
+        );
+        let [(id, session, request)] = daemon.answers().try_into().unwrap();
+        assert_eq!((id, session), (LeaseId(1), SessionKey("me".into())));
+        assert_eq!(
+            (request.answer, request.cores),
+            (ResizeAnswer::More, Some(12.0))
+        );
+    }
+
+    #[tokio::test]
+    async fn test_answer_resize_keeps_the_size_and_holds_the_run() {
+        let (server, daemon) = server_with(MockDaemon::default());
+        daemon.add_lease(lease(1, holder("me"), LeaseState::Active));
+
+        let kept = json(
+            server
+                .answer_resize(answer(1, AnswerParam::Keep, None))
+                .await,
+        );
+
+        assert_eq!(kept["cores"], 8.0);
+        assert!(kept.get("resize").is_none());
+        assert_eq!(
+            kept["note"],
+            "Lease 1 keeps 8.0 cores. Allot does not resize it again in this run."
+        );
+        assert_eq!(daemon.answers()[0].2.answer, ResizeAnswer::Keep);
+    }
+
+    #[tokio::test]
+    async fn test_answer_resize_pins_the_job_and_names_the_pin() {
+        let (server, daemon) = server_with(MockDaemon::default());
+        daemon.add_lease(lease(1, holder("me"), LeaseState::Active));
+
+        let pinned = json(
+            server
+                .answer_resize(answer(1, AnswerParam::Pin, Some(8.0)))
+                .await,
+        );
+
+        assert_eq!(pinned["hold"], "pinned");
+        assert_eq!(pinned["pin"]["job"], "cargo build|");
+        assert_eq!(pinned["pin"]["cores"], 8.0);
+        assert_eq!(
+            pinned["note"],
+            "Lease 1 keeps 8.0 cores. Job `cargo build|` is pinned at 8.0 cores: its later runs \
+             reserve that and are never lowered."
+        );
+        assert_eq!(daemon.answers()[0].2.answer, ResizeAnswer::Pin);
+    }
+
+    #[tokio::test]
+    async fn test_answer_resize_of_another_sessions_lease_is_a_tool_error() {
+        let (server, daemon) = server_with(MockDaemon::default());
+        daemon.add_lease(lease(2, holder("them"), LeaseState::Active));
+        let error = server
+            .answer_resize(answer(2, AnswerParam::Keep, None))
+            .await
+            .unwrap_err();
+        assert!(error.contains("another session"), "{error}");
+    }
+
     #[tokio::test]
     async fn test_list_leases_defaults_to_this_session() {
         let (server, daemon) = server_with(MockDaemon::default());
@@ -863,7 +1037,7 @@ mod tests {
     }
 
     #[test]
-    fn test_tool_router_lists_the_five_tools() {
+    fn test_tool_router_lists_the_six_tools() {
         let mut names: Vec<String> = AllotServer::<MockDaemon>::tool_router()
             .list_all()
             .into_iter()
@@ -874,6 +1048,7 @@ mod tests {
             names,
             [
                 "acquire_lease",
+                "answer_resize",
                 "can_fit",
                 "list_leases",
                 "release_lease",

@@ -1,7 +1,7 @@
 //! Tool parameters as Claude sends them, and their conversion to API types.
 
 use allot_shared::{
-    api::ProfileSpec,
+    api::{ProfileSpec, ResizeAnswer},
     types::{JobClass, JobProfile, LeaseKind},
 };
 use schemars::JsonSchema;
@@ -186,6 +186,43 @@ pub struct AcquireParams {
 pub struct ReleaseParams {
     /// The lease to end, as returned by `acquire_lease`.
     pub lease_id: i64,
+}
+
+/// An answer to a resize of a running lease.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerParam {
+    /// Grow to `cores` (default: the cores the lease asked for) as far as free room allows,
+    /// and resize no more in this run, for a job about to get heavier.
+    More,
+    /// Go back to the size before Allot's last resize as far as the room allows, and resize no
+    /// more in this run.
+    Keep,
+    /// Pin this job's size at `cores` (default: the cores the lease asked for): every later run
+    /// reserves it and is never lowered, and this run takes it as far as the room allows.
+    Pin,
+}
+
+impl From<AnswerParam> for ResizeAnswer {
+    fn from(answer: AnswerParam) -> Self {
+        match answer {
+            AnswerParam::More => Self::More,
+            AnswerParam::Keep => Self::Keep,
+            AnswerParam::Pin => Self::Pin,
+        }
+    }
+}
+
+/// Parameters of `answer_resize`.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct AnswerParams {
+    /// The running lease Allot resized, as the notice or `list_leases` names it.
+    pub lease_id: i64,
+    /// The answer.
+    pub answer: AnswerParam,
+    /// For `more`, the cores to grow to; for `pin`, the cores to pin. Ignored for `keep`.
+    #[serde(default)]
+    pub cores: Option<f32>,
 }
 
 /// Parameters of `list_leases`.

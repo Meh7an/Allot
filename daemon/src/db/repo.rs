@@ -11,7 +11,7 @@ use allot_shared::{
     config::RetentionConfig,
     types::{
         EndCause, Holder, JobClass, JobProfile, JobRun, Lease, LeaseBinding, LeaseId, LeaseKind,
-        LeaseResize, LeaseState, NoticeId, SessionKey,
+        LeaseResize, LeaseState, NoticeId, ResizeHold, SessionKey,
     },
     ui::{EndedLease, Notice, NoticeKind, NoticeLease, RecentRun, SessionNotice, UnleasedLoad},
 };
@@ -51,6 +51,8 @@ pub struct LeaseDraft {
     pub requested_at_ms: i64,
     /// First heartbeat deadline.
     pub expires_at_ms: i64,
+    /// [`ResizeHold::Pinned`] when the lease's job is pinned; `None` otherwise.
+    pub resize_hold: Option<ResizeHold>,
 }
 
 /// One entry of a lease's audit trail.
@@ -277,33 +279,80 @@ pub fn resize_lease(
         let Some(lease) = get_lease(conn, id)? else {
             return Ok(None);
         };
-        diesel::update(leases::table.find(id.0))
-            .set(leases::cores.eq(resize.to_cores))
-            .execute(conn)?;
-        let resize_id = diesel::insert_into(lease_resizes::table)
-            .values(NewResizeRow::new(id, resize))
-            .returning(lease_resizes::id)
-            .get_result::<i64>(conn)?;
-        let reason = format!(
-            "resized from {} to {} cores ({})",
-            resize.from_cores,
-            resize.to_cores,
-            resize.cause.as_str()
-        );
-        append_event(
-            conn,
-            id,
-            resize.at_ms,
-            Some(lease.state),
-            lease.state,
-            &reason,
-        )?;
-        let row = diesel::insert_into(notices::table)
-            .values(NewNoticeRow::resized(&lease, resize_id, resize.at_ms))
-            .returning(NoticeRow::as_returning())
-            .get_result(conn)?;
-        Ok(load_notices(conn, vec![row])?.pop())
+        store_resize(conn, &lease, resize, true)
     })
+}
+
+/// Records an answer to a resize of lease `id`: the resize it made, if any, and the hold it
+/// puts on the lease, with both in the audit trail. The holder's session gets a resized notice
+/// only when `notify`, as when the user answered rather than the session itself. Returns the
+/// notice, or `None` when there is none or no lease has `id`.
+///
+/// # Errors
+///
+/// Returns an error when the database write fails; nothing is changed in that case.
+pub fn answer_resize(
+    conn: &mut SqliteConnection,
+    id: LeaseId,
+    resize: Option<&LeaseResize>,
+    hold: ResizeHold,
+    at_ms: i64,
+    notify: bool,
+) -> anyhow::Result<Option<SessionNotice>> {
+    conn.transaction(|conn| {
+        let Some(lease) = get_lease(conn, id)? else {
+            return Ok(None);
+        };
+        let notice = match resize {
+            Some(resize) => store_resize(conn, &lease, resize, notify)?,
+            None => None,
+        };
+        diesel::update(leases::table.find(id.0))
+            .set(leases::resize_hold.eq(hold.as_str()))
+            .execute(conn)?;
+        let reason = format!("resize hold set to {}", hold.as_str());
+        append_event(conn, id, at_ms, Some(lease.state), lease.state, &reason)?;
+        Ok(notice)
+    })
+}
+
+/// Stores `resize` of `lease` and its audit event, and with `notify` its resized notice.
+fn store_resize(
+    conn: &mut SqliteConnection,
+    lease: &Lease,
+    resize: &LeaseResize,
+    notify: bool,
+) -> anyhow::Result<Option<SessionNotice>> {
+    let id = lease.id;
+    diesel::update(leases::table.find(id.0))
+        .set(leases::cores.eq(resize.to_cores))
+        .execute(conn)?;
+    let resize_id = diesel::insert_into(lease_resizes::table)
+        .values(NewResizeRow::new(id, resize))
+        .returning(lease_resizes::id)
+        .get_result::<i64>(conn)?;
+    let reason = format!(
+        "resized from {} to {} cores ({})",
+        resize.from_cores,
+        resize.to_cores,
+        resize.cause.as_str()
+    );
+    append_event(
+        conn,
+        id,
+        resize.at_ms,
+        Some(lease.state),
+        lease.state,
+        &reason,
+    )?;
+    if !notify {
+        return Ok(None);
+    }
+    let row = diesel::insert_into(notices::table)
+        .values(NewNoticeRow::resized(lease, resize_id, resize.at_ms))
+        .returning(NoticeRow::as_returning())
+        .get_result(conn)?;
+    Ok(load_notices(conn, vec![row])?.pop())
 }
 
 /// Moves a lease's heartbeat deadline. Returns `false` when no lease has `id`.
@@ -1825,10 +1874,94 @@ mod tests {
         let mut conn = memory_conn();
         let id = active_lease(&mut conn, "s1");
         resize_lease(&mut conn, id, &lowered(320_000, 8.0, 4.0)).unwrap();
-        sql_query("UPDATE lease_resizes SET cause = 'pinned'")
+        sql_query("UPDATE lease_resizes SET cause = 'rescheduled'")
             .execute(&mut conn)
             .unwrap();
         let error = get_lease(&mut conn, id).unwrap_err();
+        assert!(format!("{error:#}").contains("unknown value"), "{error:#}");
+    }
+
+    #[test]
+    fn test_answer_resize_stores_the_hold_and_the_resize_and_notifies_only_when_asked() {
+        let mut conn = memory_conn();
+        let id = active_lease(&mut conn, "s1");
+        let lowered = lowered(320_000, 8.0, 3.5);
+        resize_lease(&mut conn, id, &lowered).unwrap();
+        let kept = LeaseResize {
+            at_ms: 330_000,
+            from_cores: 3.5,
+            to_cores: 8.0,
+            cause: ResizeCause::Kept,
+            measured_cores: None,
+        };
+
+        let notice = answer_resize(&mut conn, id, Some(&kept), ResizeHold::Held, 330_000, false);
+
+        assert_eq!(notice.unwrap(), None);
+        let lease = get_lease(&mut conn, id).unwrap().unwrap();
+        assert_eq!(lease.profile.cores, 8.0);
+        assert_eq!(lease.resizes, [lowered, kept]);
+        assert_eq!(lease.resize_hold, Some(ResizeHold::Held));
+        let reasons: Vec<String> = lease_events(&mut conn, id)
+            .unwrap()
+            .into_iter()
+            .rev()
+            .take(2)
+            .map(|event| event.reason)
+            .collect();
+        assert_eq!(
+            reasons,
+            [
+                "resize hold set to held",
+                "resized from 3.5 to 8 cores (kept)"
+            ]
+        );
+        let pending = undelivered_session_notices(&mut conn, &SessionKey("s1".into())).unwrap();
+        assert_eq!(pending.len(), 1, "only allotd's own lower: {pending:?}");
+
+        let more = LeaseResize {
+            at_ms: 340_000,
+            from_cores: 8.0,
+            to_cores: 10.0,
+            cause: ResizeCause::AskedMore,
+            measured_cores: None,
+        };
+        let told = answer_resize(&mut conn, id, Some(&more), ResizeHold::Held, 340_000, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(told.resize, Some(more));
+        assert_eq!(told.kind, NoticeKind::Resized);
+    }
+
+    #[test]
+    fn test_answer_resize_without_a_resize_only_holds_and_an_unknown_lease_changes_nothing() {
+        let mut conn = memory_conn();
+        let id = active_lease(&mut conn, "s1");
+        let notice = answer_resize(&mut conn, id, None, ResizeHold::Pinned, 3_000, true).unwrap();
+        assert_eq!(notice, None);
+        let lease = get_lease(&mut conn, id).unwrap().unwrap();
+        assert_eq!(
+            (lease.resize_hold, lease.resizes.len()),
+            (Some(ResizeHold::Pinned), 0)
+        );
+        let missing = answer_resize(&mut conn, LeaseId(404), None, ResizeHold::Held, 3_000, true);
+        assert_eq!(missing.unwrap(), None);
+    }
+
+    #[test]
+    fn test_insert_lease_stores_a_pinned_hold_and_an_unknown_hold_is_rejected() {
+        let mut conn = memory_conn();
+        let draft = LeaseDraft {
+            resize_hold: Some(ResizeHold::Pinned),
+            ..sample_draft("s1", 1_000)
+        };
+        let lease = insert_lease(&mut conn, &draft).unwrap();
+        assert_eq!(lease.resize_hold, Some(ResizeHold::Pinned));
+        assert_eq!(get_lease(&mut conn, lease.id).unwrap(), Some(lease.clone()));
+        sql_query("UPDATE leases SET resize_hold = 'frozen'")
+            .execute(&mut conn)
+            .unwrap();
+        let error = get_lease(&mut conn, lease.id).unwrap_err();
         assert!(format!("{error:#}").contains("unknown value"), "{error:#}");
     }
 

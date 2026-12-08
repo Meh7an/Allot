@@ -12,7 +12,7 @@ use std::{
 };
 
 use allot_shared::{
-    config::{Config, HeavyRule, Presets, Sizing},
+    config::{Config, HeavyRule, Presets, ResizePin, Sizing},
     config_write::{self, Change, Revision, WriteError},
     types::{JobClass, JobProfile},
 };
@@ -134,6 +134,23 @@ fn rewritten_inline_rules() -> Vec<HeavyRule> {
 /// The `render` preset of `hand_edited.toml`.
 fn render() -> JobProfile {
     profile(6.0, 8_192, 60.0, 6_144, 900)
+}
+
+const CARGO_PIN: (&str, f32) = (r"cargo test|e:\app", 6.0);
+const PNPM_PIN: (&str, f32) = (r"pnpm build|e:\web", 2.5);
+const MAKE_PIN: (&str, f32) = ("make -j|/home/me/src", 3.0);
+
+fn pins(pins: &[(&str, f32)]) -> Vec<ResizePin> {
+    pins.iter()
+        .map(|&(job, cores)| ResizePin {
+            job: job.into(),
+            cores,
+        })
+        .collect()
+}
+
+fn set_pins(pinned: &[(&str, f32)]) -> Change {
+    Change::SetPins { pins: pins(pinned) }
 }
 
 const HAND: &str = "hand_edited.toml";
@@ -372,6 +389,29 @@ const CASES: &[Case] = &[
             config.estimates.min_runs = Config::default().estimates.min_runs;
             config.classifier.rules = rewritten_inline_rules();
         },
+    },
+    Case {
+        name: "pins_new_table",
+        fixture: HAND,
+        changes: || vec![set_pins(&[CARGO_PIN, PNPM_PIN])],
+        expect: |config| config.resize.pins = pins(&[CARGO_PIN, PNPM_PIN]),
+    },
+    Case {
+        name: "pins_rewrite_keeps_unchanged_pins",
+        fixture: HAND,
+        changes: || {
+            vec![
+                set_pins(&[CARGO_PIN, PNPM_PIN]),
+                set_pins(&[PNPM_PIN, MAKE_PIN]),
+            ]
+        },
+        expect: |config| config.resize.pins = pins(&[PNPM_PIN, MAKE_PIN]),
+    },
+    Case {
+        name: "pins_empty_removes_key",
+        fixture: HAND,
+        changes: || vec![set_pins(&[CARGO_PIN]), set_pins(&[])],
+        expect: |_| {},
     },
 ];
 

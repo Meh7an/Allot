@@ -53,6 +53,15 @@
     {
       "kind": "reset",
       "key": "daemon.port"
+    },
+    {
+      "kind": "set_pins",
+      "pins": [
+        {
+          "job": "cargo test --workspace|e:\\work\\app",
+          "cores": 6.0
+        }
+      ]
     }
   ]
 }

@@ -1,0 +1,54 @@
+{
+  "lease": {
+    "id": 44,
+    "holder": {
+      "session": "3f2a9c1e-77b0-4f6e-a2d8-5c9e1b4f7a02",
+      "pid": 18240,
+      "pid_start_time": 1792820000
+    },
+    "kind": "normal",
+    "state": "active",
+    "class": "cpu_heavy",
+    "profile": {
+      "cores": 10.0,
+      "ram_mb": 8192,
+      "gpu_pct": 0.0,
+      "vram_mb": 0,
+      "est_secs": 240
+    },
+    "asked_cores": 12.0,
+    "min_cores": 6.0,
+    "label": "cargo test --workspace",
+    "cwd": "E:\\work\\app",
+    "requested_at_ms": 1792824118500,
+    "granted_at_ms": 1792824120000,
+    "ended_at_ms": null,
+    "expires_at_ms": 1792824765000,
+    "bindings": [],
+    "resizes": [
+      {
+        "at_ms": 1792824600000,
+        "from_cores": 12.0,
+        "to_cores": 6.0,
+        "cause": "measured_below",
+        "measured_cores": 4.3
+      },
+      {
+        "at_ms": 1792824720000,
+        "from_cores": 6.0,
+        "to_cores": 10.0,
+        "cause": "asked_more",
+        "measured_cores": null
+      }
+    ],
+    "resize_hold": "held"
+  },
+  "resize": {
+    "at_ms": 1792824720000,
+    "from_cores": 6.0,
+    "to_cores": 10.0,
+    "cause": "asked_more",
+    "measured_cores": null
+  },
+  "pin": null
+}

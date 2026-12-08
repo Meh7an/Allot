@@ -15,11 +15,11 @@ use std::{
 
 use allot_shared::{
     api::{
-        AcquireRequest, AcquireResponse, BindRequest, CanFitRequest, DeliveredResponse,
-        GuardRequest, HealthResponse, HeartbeatResponse, HistoryResponse, HistoryRunsResponse,
-        JobSummary, KillResponse, LeaseQuery, LeasesResponse, NoticesResponse,
+        AcquireRequest, AcquireResponse, AnswerRequest, AnswerResponse, BindRequest, CanFitRequest,
+        DeliveredResponse, GuardRequest, HealthResponse, HeartbeatResponse, HistoryResponse,
+        HistoryRunsResponse, JobSummary, KillResponse, LeaseQuery, LeasesResponse, NoticesResponse,
         RegisterSessionRequest, ReleaseResponse, RemoveResponse, SessionNoticesResponse,
-        SessionsResponse, Verdict, WaitRequest,
+        SessionsResponse, SettingsPatch, SettingsState, Verdict, WaitRequest,
     },
     config::Config,
     paths::Paths,
@@ -397,6 +397,45 @@ impl Client {
         let url = self.url(&format!("/leases/{}/remove", id.0));
         let response = self
             .execute(|http, token| http.post(&url).bearer_auth(token))
+            .await?;
+        decode(response).await
+    }
+
+    /// `POST /leases/{id}/answer`: answers a resize of an active lease, as its holder `session`
+    /// or, with `None`, as the user.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; `Http` with 403 for another session's lease, 404 for an unknown
+    /// one, 409 for a lease that is not running or never resized or a pin `config.toml` could
+    /// not take, 422 for cores that are not more than the lease holds.
+    pub async fn answer(
+        &self,
+        id: LeaseId,
+        session: Option<&SessionKey>,
+        request: &AnswerRequest,
+    ) -> Result<AnswerResponse> {
+        let path = match session {
+            Some(session) => format!("/leases/{}/answer?session={}", id.0, encode(&session.0)),
+            None => format!("/leases/{}/answer", id.0),
+        };
+        let url = self.url(&path);
+        let response = self
+            .execute(|http, token| http.post(&url).bearer_auth(token).json(request))
+            .await?;
+        decode(response).await
+    }
+
+    /// `PATCH /settings`: writes `patch` to `config.toml` if the file still has its revision.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; `Http` with 409 when the file changed since its revision was read,
+    /// 422 naming each rejected value.
+    pub async fn change_settings(&self, patch: &SettingsPatch) -> Result<SettingsState> {
+        let url = self.url("/settings");
+        let response = self
+            .execute(|http, token| http.patch(&url).bearer_auth(token).json(patch))
             .await?;
         decode(response).await
     }

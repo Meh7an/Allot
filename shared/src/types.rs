@@ -611,6 +611,9 @@ pub struct Lease {
     // emitter needs.
     #[serde(default)]
     pub resizes: Vec<LeaseResize>,
+    /// How an answer to a resize holds the lease; `None` while allotd resizes it freely.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resize_hold: Option<ResizeHold>,
     /// How the lease's command is kept apart from the rest of the machine; `None` where allotd
     /// does not report it, as on Windows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -628,7 +631,8 @@ impl Lease {
     }
 }
 
-/// One change of a running lease's reserved cores, made by allotd from what the lease measured.
+/// One change of a running lease's reserved cores: made by allotd from what the lease measured,
+/// or by an answer to a resize.
 #[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct LeaseResize {
@@ -658,23 +662,75 @@ pub enum ResizeCause {
     MeasuredBelow,
     /// The lease used more than its reservation, so it grew into room that was free.
     MeasuredAbove,
+    /// Its holder or the user asked for more cores, which it took from room that was free.
+    AskedMore,
+    /// Its holder or the user kept the size it had before allotd's last resize.
+    Kept,
+    /// Its holder or the user pinned its job's size, which the lease took.
+    Pinned,
 }
 
 impl ResizeCause {
     /// Every cause, in declaration order.
-    pub const ALL: [Self; 2] = [Self::MeasuredBelow, Self::MeasuredAbove];
+    pub const ALL: [Self; 5] = [
+        Self::MeasuredBelow,
+        Self::MeasuredAbove,
+        Self::AskedMore,
+        Self::Kept,
+        Self::Pinned,
+    ];
 
     /// The name used in storage and on the wire, for example `measured_below`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::MeasuredBelow => "measured_below",
             Self::MeasuredAbove => "measured_above",
+            Self::AskedMore => "asked_more",
+            Self::Kept => "kept",
+            Self::Pinned => "pinned",
         }
     }
 
     /// The cause named `name` in storage, or `None` for a name this build does not know.
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|cause| cause.as_str() == name)
+    }
+
+    /// Whether an answer to a resize made it, rather than allotd's measurement.
+    pub fn is_answer(self) -> bool {
+        matches!(self, Self::AskedMore | Self::Kept | Self::Pinned)
+    }
+}
+
+/// How an answer to a resize holds a running lease. Generated clients read a hold they do not
+/// know as `unknown`.
+#[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
+#[cfg_attr(any(feature = "schema", test), schemars(extend("x-open-enum" = true)))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ResizeHold {
+    /// Not resized again in this run: its holder or the user asked for more or kept its size.
+    Held,
+    /// Its job's size is pinned: never lowered, and grown back up to the pin when room frees.
+    Pinned,
+}
+
+impl ResizeHold {
+    /// Every hold, in declaration order.
+    pub const ALL: [Self; 2] = [Self::Held, Self::Pinned];
+
+    /// The name used in storage and on the wire, for example `held`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Held => "held",
+            Self::Pinned => "pinned",
+        }
+    }
+
+    /// The hold named `name` in storage, or `None` for a name this build does not know.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|hold| hold.as_str() == name)
     }
 }
 

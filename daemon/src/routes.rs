@@ -21,7 +21,7 @@ use allot_shared::{
     stop::StopRecord,
     types::{
         EndCause, JobClass, JobProfile, JobRun, Lease, LeaseBinding, LeaseId, LeaseKind,
-        LeaseState, NoticeId, SessionKey, Snapshot,
+        LeaseState, NoticeId, ResizeHold, SessionKey, Snapshot,
     },
     ui::UiState,
 };
@@ -41,6 +41,7 @@ use axum::{
 use tokio::sync::watch;
 
 use crate::{
+    answers,
     db::repo::{self, LeaseDraft},
     error::AppError,
     scopes, settings,
@@ -91,6 +92,7 @@ pub fn router(state: AppState) -> Router {
         .route("/leases/{id}/guard", post(guard))
         .route("/leases/{id}/kill", post(kill))
         .route("/leases/{id}/remove", post(remove))
+        .route("/leases/{id}/answer", post(answers::answer))
         .route("/notices", get(notices))
         .route("/notices/{id}/delivered", post(notice_delivered))
         .route("/session-notices", get(session_notices))
@@ -305,7 +307,9 @@ async fn can_fit(
                 request.kind,
                 request.min_cores,
             );
-            estimate(&state, declared, label, cwd, lowering).await?
+            estimate(&state, declared, label, cwd, request.kind, lowering)
+                .await?
+                .0
         }
         None => Estimate {
             profile: declared,
@@ -333,35 +337,57 @@ fn start_minimum(min_cores: f32, estimated: &JobProfile) -> f32 {
 
 /// `declared` changed by what similar past runs of `label` in `cwd` used: raised, and lowered
 /// as far as `lowering` allows. Before the first sample there is no ceiling to cap at, so
-/// history is left out.
+/// history is left out. A normal request whose job is pinned reserves the pinned cores in place
+/// of history's, up to the ceiling, and comes with [`ResizeHold::Pinned`] for its lease.
 async fn estimate(
     state: &AppState,
     declared: JobProfile,
     label: &str,
     cwd: &str,
+    kind: LeaseKind,
     lowering: Option<Lowering>,
-) -> Result<Estimate, AppError> {
-    let unchanged = Estimate {
+) -> Result<(Estimate, Option<ResizeHold>), AppError> {
+    let settings = state.settings();
+    let fingerprint = history::fingerprint(&settings.classifier, label, cwd);
+    let pinned_cores = (kind == LeaseKind::Normal)
+        .then(|| settings.config.resize.pinned_cores(&fingerprint))
+        .flatten();
+    let mut estimate = Estimate {
         profile: declared,
         reasons: Vec::new(),
     };
     let Some(latest) = state.latest() else {
-        return Ok(unchanged);
+        return Ok(pinned(estimate, pinned_cores, None));
     };
-    let fingerprint = history::fingerprint(&state.settings().classifier, label, cwd);
     let runs = state
         .with_db(move |conn| repo::recent_job_runs(conn, &fingerprint, ESTIMATE_SCAN))
         .await?;
-    let Some(learned) = history::learned(&runs) else {
-        return Ok(unchanged);
-    };
     let ceiling = state.ledger.lock().await.ceiling(&latest.snapshot);
-    Ok(history::estimate(
-        &declared,
-        Some(&learned),
-        &ceiling,
-        lowering.as_ref(),
-    ))
+    if let Some(learned) = history::learned(&runs) {
+        estimate = history::estimate(&declared, Some(&learned), &ceiling, lowering.as_ref());
+    }
+    Ok(pinned(estimate, pinned_cores, Some(ceiling.cores)))
+}
+
+/// `estimate` with its cores set to `pinned_cores`, capped at `ceiling_cores`, when the job is
+/// pinned, and the hold its lease starts with.
+fn pinned(
+    mut estimate: Estimate,
+    pinned_cores: Option<f32>,
+    ceiling_cores: Option<f64>,
+) -> (Estimate, Option<ResizeHold>) {
+    let Some(pinned_cores) = pinned_cores else {
+        return (estimate, None);
+    };
+    // A ceiling is a sum of whole and fractional cores of this machine, well inside f32.
+    let cores = ceiling_cores.map_or(pinned_cores, |ceiling| {
+        pinned_cores.min(ceiling.max(0.0) as f32)
+    });
+    estimate.profile.cores = cores;
+    estimate
+        .reasons
+        .push(format!("this job is pinned to {pinned_cores} cores"));
+    (estimate, Some(ResizeHold::Pinned))
 }
 
 async fn job_history(State(state): State<AppState>) -> Result<Json<HistoryResponse>, AppError> {
@@ -420,7 +446,15 @@ async fn acquire(
         request.kind,
         request.min_cores,
     );
-    let estimate = estimate(&state, resolved.profile, &request.label, &cwd, lowering).await?;
+    let (estimate, resize_hold) = estimate(
+        &state,
+        resolved.profile,
+        &request.label,
+        &cwd,
+        request.kind,
+        lowering,
+    )
+    .await?;
     // History only raises cores up to the ceiling, never below the declared cores, so fewer
     // cores here means they were lowered.
     let declared_cores =
@@ -445,6 +479,7 @@ async fn acquire(
         cwd,
         requested_at_ms: now,
         expires_at_ms: now.saturating_add(ttl_ms),
+        resize_hold,
     };
 
     let changes = state.changes.subscribe();
@@ -646,11 +681,12 @@ async fn next_reservation(
         requested.declared,
         &lease.label,
         &lease.cwd,
+        lease.kind,
         requested.lowering,
     )
     .await
     {
-        Ok(estimate) => Some(NextReservation {
+        Ok((estimate, _)) => Some(NextReservation {
             profile: estimate.profile,
             reasons: estimate.reasons,
         }),
@@ -1046,13 +1082,13 @@ pub(crate) async fn store_job_run(state: &AppState, job: JobRun) {
     }
 }
 
-fn tracked(ledger: &Ledger, id: LeaseId) -> Option<&Lease> {
+pub(crate) fn tracked(ledger: &Ledger, id: LeaseId) -> Option<&Lease> {
     ledger.leases().iter().find(|lease| lease.id == id)
 }
 
 /// Why a request on lease `id` fails once the ledger no longer tracks it: it ended, or it
 /// never existed.
-async fn untracked(state: &AppState, id: LeaseId) -> AppError {
+pub(crate) async fn untracked(state: &AppState, id: LeaseId) -> AppError {
     match state.with_db(move |conn| repo::get_lease(conn, id)).await {
         Ok(Some(lease)) => AppError::Conflict(format!(
             "lease {} has already ended ({})",

@@ -5,8 +5,8 @@ use std::future::Future;
 use allot_client::{Client, Result};
 use allot_shared::{
     api::{
-        AcquireRequest, AcquireResponse, CanFitRequest, HeartbeatResponse, LeaseQuery,
-        ReleaseResponse, Verdict,
+        AcquireRequest, AcquireResponse, AnswerRequest, AnswerResponse, CanFitRequest,
+        HeartbeatResponse, LeaseQuery, ReleaseResponse, Verdict,
     },
     types::{Holder, Lease, LeaseId, SessionKey, Snapshot},
     ui::Notice,
@@ -42,6 +42,13 @@ pub trait DaemonApi: Send + Sync + 'static {
         id: LeaseId,
         session: &SessionKey,
     ) -> impl Future<Output = Result<ReleaseResponse>> + Send;
+    /// See [`Client::answer`], always as the holder `session`.
+    fn answer(
+        &self,
+        id: LeaseId,
+        session: &SessionKey,
+        request: &AnswerRequest,
+    ) -> impl Future<Output = Result<AnswerResponse>> + Send;
     /// See [`Client::leases`].
     fn leases(&self, query: &LeaseQuery) -> impl Future<Output = Result<Vec<Lease>>> + Send;
     /// See [`Client::register_session`].
@@ -103,6 +110,15 @@ impl DaemonApi for Client {
         session: &SessionKey,
     ) -> impl Future<Output = Result<ReleaseResponse>> + Send {
         Client::release(self, id, session)
+    }
+
+    fn answer(
+        &self,
+        id: LeaseId,
+        session: &SessionKey,
+        request: &AnswerRequest,
+    ) -> impl Future<Output = Result<AnswerResponse>> + Send {
+        Client::answer(self, id, Some(session), request)
     }
 
     fn leases(&self, query: &LeaseQuery) -> impl Future<Output = Result<Vec<Lease>>> + Send {

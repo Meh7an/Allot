@@ -128,6 +128,27 @@
           ]
         },
         {
+          "description": "Replaces `resize.pins` as a whole; an empty list removes the key, as no job is pinned\nby default.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "set_pins"
+            },
+            "pins": {
+              "description": "The pins, each job at most once.",
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/ResizePin"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "pins"
+          ]
+        },
+        {
           "description": "Sets every field of a class or preset, adding the preset when it is new. A field is\nwritten when the file already has it or it differs from the row's default.",
           "type": "object",
           "properties": {
@@ -305,6 +326,26 @@
         "gpu_pct",
         "vram_mb",
         "est_secs"
+      ]
+    },
+    "ResizePin": {
+      "description": "A job whose size is pinned, so its leases are never lowered.",
+      "type": "object",
+      "properties": {
+        "cores": {
+          "description": "The cores every lease of the job reserves.",
+          "type": "number",
+          "format": "float"
+        },
+        "job": {
+          "description": "The job's fingerprint, as `allot history` prints it: its command, `|`, and its working\ndirectory.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "job",
+        "cores"
       ]
     },
     "Shell": {

@@ -17,17 +17,18 @@ use std::{
 use allot_core::sampler::RawProcess;
 use allot_shared::{
     api::{
-        AcquireRequest, AcquireResponse, BenchmarkProgress, BindRequest, CanFitRequest,
-        DeliveredResponse, GuardRequest, HealthResponse, HeartbeatResponse, HistoryResponse,
-        HistoryRunsResponse, KillResponse, LeasesResponse, NoticesResponse, ProfileSpec,
-        RegisterSessionRequest, ReleaseResponse, RemoveResponse, SessionNoticesResponse,
-        SessionsResponse, Verdict, WaitRequest,
+        AcquireRequest, AcquireResponse, AnswerResponse, BenchmarkProgress, BindRequest,
+        CanFitRequest, DeliveredResponse, GuardRequest, HealthResponse, HeartbeatResponse,
+        HistoryResponse, HistoryRunsResponse, KillResponse, LeasesResponse, NoticesResponse,
+        ProfileSpec, RegisterSessionRequest, ReleaseResponse, RemoveResponse,
+        SessionNoticesResponse, SessionsResponse, Verdict, WaitRequest,
     },
     config::Config,
     platform::CLI_EXE,
     types::{
         BoundProcess, EndCause, GapCause, Holder, JobClass, JobProfile, Lease, LeaseBinding,
-        LeaseId, LeaseKind, LeaseState, NoticeId, ResourceUsage, SessionKey, Snapshot,
+        LeaseId, LeaseKind, LeaseResize, LeaseState, NoticeId, ResizeCause, ResizeHold,
+        ResourceUsage, SessionKey, Snapshot,
     },
     ui::{Notice, NoticeKind, SessionNotice, UiState},
 };
@@ -487,6 +488,7 @@ async fn test_settled_long_run_is_lowered_and_the_queued_build_starts() {
             cwd: String::new(),
             requested_at_ms: now_ms,
             expires_at_ms: now_ms + 1,
+            resize_hold: None,
         };
         let lease = repo::insert_lease(conn, &draft).unwrap();
         repo::transition_lease(conn, lease.id, LeaseState::Active, now_ms, "granted").unwrap();
@@ -604,6 +606,7 @@ async fn test_shrunk_lease_that_runs_over_grows_back_into_free_room() {
             cwd: String::new(),
             requested_at_ms: now_ms,
             expires_at_ms: now_ms + 1,
+            resize_hold: None,
         };
         let lease = repo::insert_lease(conn, &draft).unwrap();
         repo::transition_lease(conn, lease.id, LeaseState::Active, now_ms, "granted").unwrap();
@@ -1026,6 +1029,7 @@ fn stored_active_lease(conn: &mut SqliteConnection, holder: Holder, at_ms: i64) 
         cwd: String::new(),
         requested_at_ms: at_ms,
         expires_at_ms: at_ms + 1,
+        resize_hold: None,
     };
     let lease = repo::insert_lease(conn, &draft).unwrap();
     repo::transition_lease(conn, lease.id, LeaseState::Active, at_ms, "granted").unwrap();
@@ -2381,4 +2385,323 @@ async fn test_graceful_shutdown_after_the_flyout_routes_takes_milliseconds() {
         started.elapsed()
     );
     assert_answered_for_restart(waiting).await;
+}
+
+/// Answers to a resize, as a session or as the user.
+impl Daemon {
+    async fn answer(&self, id: LeaseId, session: Option<&str>, body: Value) -> Response {
+        let path = match session {
+            Some(session) => format!("/leases/{}/answer?session={session}", id.0),
+            None => format!("/leases/{}/answer", id.0),
+        };
+        send(self.post(&path).json(&body)).await
+    }
+
+    async fn answered(&self, id: LeaseId, session: Option<&str>, body: Value) -> AnswerResponse {
+        let response = self.answer(id, session, body).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        response.json().await.unwrap()
+    }
+}
+
+fn now_ms() -> i64 {
+    i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap()
+}
+
+/// An active 8-core lease of alice's, `long run` with a 2-core minimum, that allotd lowered
+/// to 3 cores.
+fn lowered_long_run(conn: &mut SqliteConnection) -> LeaseId {
+    let now_ms = now_ms();
+    let draft = LeaseDraft {
+        holder: alice(),
+        kind: LeaseKind::Normal,
+        class: None,
+        profile: JobProfile {
+            cores: 8.0,
+            ram_mb: 100,
+            gpu_pct: 0.0,
+            vram_mb: 0,
+            est_secs: 3_600,
+        },
+        min_cores: 2.0,
+        declared_cores: None,
+        label: "long run".into(),
+        cwd: String::new(),
+        requested_at_ms: now_ms,
+        expires_at_ms: now_ms + 1,
+        resize_hold: None,
+    };
+    let lease = repo::insert_lease(conn, &draft).unwrap();
+    repo::transition_lease(conn, lease.id, LeaseState::Active, now_ms, "granted").unwrap();
+    let lowered = LeaseResize {
+        at_ms: now_ms,
+        from_cores: 8.0,
+        to_cores: 3.0,
+        cause: ResizeCause::MeasuredBelow,
+        measured_cores: Some(2.3),
+    };
+    repo::resize_lease(conn, lease.id, &lowered).unwrap();
+    lease.id
+}
+
+#[tokio::test]
+async fn test_answer_keep_from_the_user_undoes_the_lower_holds_and_tells_the_session() {
+    let mut stored = None;
+    let daemon = Daemon::start_with(Config::default(), |conn| {
+        stored = Some(lowered_long_run(conn));
+    })
+    .await;
+    let id = stored.unwrap();
+
+    let kept = daemon
+        .answered(id, None, serde_json::json!({ "answer": "keep" }))
+        .await;
+
+    let resize = kept.resize.unwrap();
+    assert_eq!(
+        (resize.from_cores, resize.to_cores, resize.cause),
+        (3.0, 8.0, ResizeCause::Kept)
+    );
+    assert_eq!(resize.measured_cores, None);
+    assert_eq!(kept.lease.profile.cores, 8.0);
+    assert_eq!(kept.lease.resize_hold, Some(ResizeHold::Held));
+    assert_eq!(kept.pin, None);
+    let notices = daemon.session_notices("alice").await;
+    let causes: Vec<_> = notices
+        .iter()
+        .filter_map(|notice| notice.resize.map(|resize| resize.cause))
+        .collect();
+    assert_eq!(causes, [ResizeCause::MeasuredBelow, ResizeCause::Kept]);
+    let stored = &daemon.leases("?session=alice").await[0];
+    assert_eq!(stored.resize_hold, Some(ResizeHold::Held));
+    assert_eq!(stored.resizes.len(), 2);
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn test_answer_more_from_the_holder_grows_into_free_room_without_a_notice() {
+    let mut stored = None;
+    let daemon = Daemon::start_with(Config::default(), |conn| {
+        stored = Some(lowered_long_run(conn));
+    })
+    .await;
+    let id = stored.unwrap();
+
+    let more = daemon
+        .answered(
+            id,
+            Some("alice"),
+            serde_json::json!({ "answer": "more", "cores": 12.0 }),
+        )
+        .await;
+
+    let resize = more.resize.unwrap();
+    assert_eq!(
+        (resize.from_cores, resize.to_cores, resize.cause),
+        (3.0, 12.0, ResizeCause::AskedMore)
+    );
+    assert_eq!(more.lease.resize_hold, Some(ResizeHold::Held));
+    // Its asked cores stay as they were, so its expected end does not stretch.
+    assert_eq!(more.lease.asked_cores, Some(8.0));
+    // Only allotd's own lower: the session answered, so it is not told of its answer.
+    assert_eq!(daemon.session_notices("alice").await.len(), 1);
+
+    // 16 cores less the 15% headroom leave 13.6: an ask for 20 takes what is left.
+    let rest = daemon
+        .answered(
+            id,
+            Some("alice"),
+            serde_json::json!({ "answer": "more", "cores": 20.0 }),
+        )
+        .await;
+    let to_cores = rest.resize.unwrap().to_cores;
+    assert!((to_cores - 13.6).abs() < 1e-4, "{to_cores}");
+    let none_left = daemon
+        .answered(
+            id,
+            Some("alice"),
+            serde_json::json!({ "answer": "more", "cores": 20.0 }),
+        )
+        .await;
+    assert_eq!(none_left.resize, None);
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn test_answer_refuses_other_sessions_unknown_queued_and_unusable_requests() {
+    let mut stored = None;
+    let daemon = Daemon::start_with(Config::default(), |conn| {
+        stored = Some(lowered_long_run(conn));
+    })
+    .await;
+    let id = stored.unwrap();
+    let keep = || serde_json::json!({ "answer": "keep" });
+
+    let status = |response: Response| response.status();
+    assert_eq!(
+        status(daemon.answer(id, Some("bob"), keep()).await),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        status(daemon.answer(LeaseId(404), None, keep()).await),
+        StatusCode::NOT_FOUND
+    );
+    let as_much = serde_json::json!({ "answer": "more", "cores": 3.0 });
+    assert_eq!(
+        status(daemon.answer(id, Some("alice"), as_much).await),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let negative = serde_json::json!({ "answer": "pin", "cores": -1.0 });
+    assert_eq!(
+        status(daemon.answer(id, None, negative).await),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let unknown = serde_json::json!({ "answer": "later" });
+    assert!(
+        daemon
+            .answer(id, None, unknown)
+            .await
+            .status()
+            .is_client_error()
+    );
+    // 3 of 13.6 cores held, so bob's 8-core build starts; a second one queues behind it.
+    daemon.acquire_build(bob(), 0).await;
+    let queued = daemon.acquire_build(bob(), 0).await.lease;
+    assert_eq!(queued.state, LeaseState::Queued);
+    assert_eq!(
+        status(daemon.answer(queued.id, None, keep()).await),
+        StatusCode::CONFLICT
+    );
+    let benchmark = daemon
+        .acquire_benchmark(holder("carol", CAROL_PID, 300), 0)
+        .await;
+    assert_eq!(
+        status(daemon.answer(benchmark.lease.id, None, keep()).await),
+        StatusCode::CONFLICT
+    );
+    // Nothing above changed the lease.
+    let lease = &daemon.leases("?session=alice").await[0];
+    assert_eq!((lease.profile.cores, lease.resize_hold), (3.0, None));
+    daemon.stop().await;
+}
+
+/// A request for `long run` with an 8-core reservation that may start on 2.
+fn long_run(holder: Holder, label: &str) -> AcquireRequest {
+    AcquireRequest {
+        holder,
+        profile: ProfileSpec::Custom(JobProfile {
+            cores: 8.0,
+            ram_mb: 100,
+            gpu_pct: 0.0,
+            vram_mb: 0,
+            est_secs: 3_600,
+        }),
+        kind: LeaseKind::Normal,
+        min_cores: Some(2.0),
+        label: label.into(),
+        cwd: None,
+        wait_timeout_secs: 0,
+    }
+}
+
+/// Binds `id` to a new 2-core child of `holder_pid`, which runs in the holder's job so its
+/// measurement has no gap on Windows.
+async fn run_two_cores(daemon: &Daemon, id: LeaseId, session: &str, holder_pid: u32, pid: u32) {
+    let bound = daemon.bind(id, session, &format!("toolu_{pid}")).await;
+    assert_eq!(bound.status(), StatusCode::NO_CONTENT);
+    let job = {
+        let mut machine = daemon.machine.lock().unwrap();
+        let holder = machine
+            .processes
+            .iter_mut()
+            .find(|process| process.pid == holder_pid)
+            .unwrap();
+        holder.job = Some((holder_pid, holder.start_time));
+        holder.job
+    };
+    daemon.add_process(RawProcess {
+        parent_pid: Some(holder_pid),
+        name: "python.exe".into(),
+        usage: ResourceUsage {
+            cores: 2.0,
+            ..ResourceUsage::default()
+        },
+        job,
+        ..process(pid, u64::try_from(now_ms() / 1_000).unwrap())
+    });
+}
+
+/// The user pins a job from one run; its next run reserves the pin and is never lowered,
+/// while an unpinned run beside it with the same use is.
+#[tokio::test]
+async fn test_pinned_job_is_not_lowered_on_its_next_run() {
+    let daemon = Daemon::start().await;
+    // In the file, so the pin's write keeps the quick resize checks.
+    let quick = "[resize]\ndelay_secs = 0\ninterval_secs = 10\nwindow_secs = 10\n";
+    daemon.write_config(quick);
+    let first = send(daemon.post("/leases").json(&long_run(alice(), "long run"))).await;
+    let first: AcquireResponse = first.json().await.unwrap();
+    assert_eq!(first.lease.resize_hold, None);
+
+    let pinned = daemon
+        .answered(first.lease.id, None, serde_json::json!({ "answer": "pin" }))
+        .await;
+
+    let pin = pinned.pin.unwrap();
+    assert_eq!((pin.job.as_str(), pin.cores), ("long run|", 8.0));
+    assert_eq!(pinned.resize, None);
+    assert_eq!(pinned.lease.resize_hold, Some(ResizeHold::Pinned));
+    let file = fs::read_to_string(daemon.config_file()).unwrap();
+    assert!(file.starts_with(quick), "{file}");
+    assert!(file.contains("[[resize.pins]]"), "{file}");
+    daemon.release(first.lease.id, "alice").await;
+
+    let next = send(daemon.post("/leases").json(&long_run(alice(), "long run"))).await;
+    let next: AcquireResponse = next.json().await.unwrap();
+    assert_eq!(next.lease.state, LeaseState::Active);
+    assert_eq!(next.lease.profile.cores, 8.0);
+    assert_eq!(next.lease.resize_hold, Some(ResizeHold::Pinned));
+    assert!(
+        next.verdict
+            .reasons
+            .iter()
+            .any(|reason| reason == "this job is pinned to 8 cores"),
+        "{:?}",
+        next.verdict.reasons
+    );
+    let control = send(daemon.post("/leases").json(&long_run(bob(), "other run"))).await;
+    let control: AcquireResponse = control.json().await.unwrap();
+    assert_eq!(control.lease.state, LeaseState::Active);
+    run_two_cores(&daemon, next.lease.id, "alice", ALICE_PID, 7_400).await;
+    run_two_cores(&daemon, control.lease.id, "bob", BOB_PID, 7_500).await;
+
+    let lease_of = |id: LeaseId| {
+        let daemon = &daemon;
+        async move {
+            daemon
+                .leases("?state=active")
+                .await
+                .into_iter()
+                .find(|lease| lease.id == id)
+                .unwrap()
+        }
+    };
+    let deadline = Instant::now() + Duration::from_secs(25);
+    while lease_of(control.lease.id).await.resizes.is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "the unpinned run was never lowered"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let pinned_run = lease_of(next.lease.id).await;
+    assert!(pinned_run.resizes.is_empty(), "{:?}", pinned_run.resizes);
+    assert_eq!(pinned_run.profile.cores, 8.0);
+    daemon.stop().await;
 }

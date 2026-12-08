@@ -41,7 +41,9 @@ impl From<LedgerError> for AppError {
         match error {
             LedgerError::NotFound(_) => Self::NotFound(error.to_string()),
             LedgerError::NotOwner(_) => Self::Forbidden(error.to_string()),
-            LedgerError::NotActive(_) => Self::Conflict(error.to_string()),
+            LedgerError::NotActive(_) | LedgerError::NotResizable(_) => {
+                Self::Conflict(error.to_string())
+            }
             _ => Self::Internal(error.into()),
         }
     }

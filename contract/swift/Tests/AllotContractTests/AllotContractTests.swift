@@ -40,6 +40,12 @@ private func reencode(_ name: String) throws -> Data {
     if name.hasPrefix("remove-response") {
         return try reencode(RemoveResponse.self)
     }
+    if name.hasPrefix("answer-request") {
+        return try reencode(AnswerRequest.self)
+    }
+    if name.hasPrefix("answer-response-") {
+        return try reencode(AnswerResponse.self)
+    }
     if name.hasPrefix("stop-record") {
         return try reencode(StopRecord.self)
     }

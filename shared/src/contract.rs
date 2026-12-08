@@ -1,5 +1,5 @@
-//! Golden files for the desktop apps: the JSON Schemas of [`UiState`], of the kill and remove
-//! responses, of [`SettingsSpec`], of the [`StopRecord`] file and of the settings routes'
+//! Golden files for the desktop apps: the JSON Schemas of [`UiState`], of the kill, remove and
+//! answer requests and responses, of [`SettingsSpec`], of the [`StopRecord`] file and of the settings routes'
 //! requests and responses, one fixture per flyout scenario and response shape plus the full
 //! settings spec and a stop record, kept in `contract/` at the repository root, and the types
 //! generated from the schemas: C# in the
@@ -21,11 +21,12 @@ use serde::Serialize;
 
 use crate::{
     api::{
-        BenchmarkProgress, ClassifyRequest, HealthResponse, JobSummary, KillResponse,
-        KilledProcess, PreviewRequest, RemoveResponse, RunStats, SettingsPatch, SettingsRefusal,
-        SettingsState, ShutdownRequest, UnkilledProcess, Verdict,
+        AnswerRequest, AnswerResponse, BenchmarkProgress, ClassifyRequest, HealthResponse,
+        JobSummary, KillResponse, KilledProcess, PreviewRequest, RemoveResponse, ResizeAnswer,
+        RunStats, SettingsPatch, SettingsRefusal, SettingsState, ShutdownRequest, UnkilledProcess,
+        Verdict,
     },
-    config::{Config, FieldError, HeavyRule},
+    config::{Config, FieldError, HeavyRule, ResizePin},
     config_write::{Change, Revision},
     explain::{
         ClassSize, CommandKind, CommandResult, CommandTest, FitPreview, Fits, KeptFree, Shell,
@@ -37,7 +38,7 @@ use crate::{
         Accuracy, BoundProcess, DriveUsage, EndCause, EnforcedLimits, GapCause, Holder,
         IsolationKind, JobClass, JobProfile, JobRun, Lease, LeaseBinding, LeaseId, LeaseIsolation,
         LeaseKind, LeaseResize, LeaseState, MeasurementGap, NoiseReport, NoticeId, ResizeCause,
-        ResourceUsage, SessionKey,
+        ResizeHold, ResourceUsage, SessionKey,
     },
     ui::{
         ActiveJob, CpuMeter, EndedLease, GpuMeter, JobProcess, Meters, Notice, NoticeKind,
@@ -51,6 +52,8 @@ const UPDATE_VAR: &str = "ALLOT_UPDATE_CONTRACT";
 const SCHEMA_FILE: &str = "contract/ui-state.schema.json";
 const KILL_SCHEMA_FILE: &str = "contract/kill-response.schema.json";
 const REMOVE_SCHEMA_FILE: &str = "contract/remove-response.schema.json";
+const ANSWER_REQUEST_SCHEMA_FILE: &str = "contract/answer-request.schema.json";
+const ANSWER_RESPONSE_SCHEMA_FILE: &str = "contract/answer-response.schema.json";
 const SETTINGS_SCHEMA_FILE: &str = "contract/settings-spec.schema.json";
 const SETTINGS_FIXTURE_FILE: &str = "contract/fixtures/settings-spec.json";
 const STOP_SCHEMA_FILE: &str = "contract/stop-record.schema.json";
@@ -161,6 +164,7 @@ fn active_lease(id: i64, holder: Holder, label: &str, cwd: &str, granted_ago_ms:
         min_cores: Some(4.0),
         declared_cores: None,
         resizes: Vec::new(),
+        resize_hold: None,
         isolation: None,
     }
 }
@@ -1139,6 +1143,70 @@ fn remove_scenario() -> RemoveResponse {
     }
 }
 
+/// The user asked for more cores for the `cargo test` lowered from 12 to 6, and got 10 of
+/// them; and pinned the job of a build at its asked cores, which it already held.
+fn answer_scenarios() -> [(&'static str, AnswerResponse); 2] {
+    let lowered = LeaseResize {
+        at_ms: NOW_MS - 120_000,
+        from_cores: 12.0,
+        to_cores: 6.0,
+        cause: ResizeCause::MeasuredBelow,
+        measured_cores: Some(4.3),
+    };
+    let more = LeaseResize {
+        at_ms: NOW_MS,
+        from_cores: 6.0,
+        to_cores: 10.0,
+        cause: ResizeCause::AskedMore,
+        measured_cores: None,
+    };
+    let test = Lease {
+        profile: profile(10.0, 8192, 0.0, 0, 240),
+        asked_cores: Some(12.0),
+        min_cores: Some(6.0),
+        resizes: vec![lowered, more],
+        resize_hold: Some(ResizeHold::Held),
+        ..active_lease(
+            44,
+            holder(APP, 18_240),
+            "cargo test --workspace",
+            r"E:\work\app",
+            600_000,
+        )
+    };
+    let build = Lease {
+        resize_hold: Some(ResizeHold::Pinned),
+        ..active_lease(
+            41,
+            holder(APP, 18_240),
+            "cargo build --release",
+            r"E:\work\app",
+            186_000,
+        )
+    };
+    [
+        (
+            "more",
+            AnswerResponse {
+                lease: test,
+                resize: Some(more),
+                pin: None,
+            },
+        ),
+        (
+            "pin",
+            AnswerResponse {
+                lease: build,
+                resize: None,
+                pin: Some(ResizePin {
+                    job: r"cargo build --release|e:\work\app".into(),
+                    cores: 8.0,
+                }),
+            },
+        ),
+    ]
+}
+
 fn root_schema<T: schemars::JsonSchema>() -> Schema {
     SchemaSettings::draft07()
         .into_generator()
@@ -1147,11 +1215,13 @@ fn root_schema<T: schemars::JsonSchema>() -> Schema {
 
 /// Every root the desktop apps decode or send, with its committed schema file; `UiState`
 /// first.
-fn contract_schemas() -> [(&'static str, Schema); 14] {
+fn contract_schemas() -> [(&'static str, Schema); 16] {
     [
         (SCHEMA_FILE, root_schema::<UiState>()),
         (KILL_SCHEMA_FILE, root_schema::<KillResponse>()),
         (REMOVE_SCHEMA_FILE, root_schema::<RemoveResponse>()),
+        (ANSWER_REQUEST_SCHEMA_FILE, root_schema::<AnswerRequest>()),
+        (ANSWER_RESPONSE_SCHEMA_FILE, root_schema::<AnswerResponse>()),
         (SETTINGS_SCHEMA_FILE, root_schema::<SettingsSpec>()),
         (STOP_SCHEMA_FILE, root_schema::<StopRecord>()),
         (SETTINGS_STATE_SCHEMA_FILE, root_schema::<SettingsState>()),
@@ -1234,6 +1304,9 @@ fn test_response_fixtures_match_committed_files() {
         "contract/fixtures/remove-response.json",
         &pretty_json(&remove_scenario()),
     );
+    for (name, response) in answer_scenarios() {
+        assert_fixture(&format!("answer-response-{name}"), &response);
+    }
 }
 
 #[test]
@@ -1425,6 +1498,12 @@ fn settings_patch_scenario() -> SettingsPatch {
             Change::Reset {
                 key: "daemon.port".into(),
             },
+            Change::SetPins {
+                pins: vec![ResizePin {
+                    job: r"cargo test --workspace|e:\work\app".into(),
+                    cores: 6.0,
+                }],
+            },
         ],
     }
 }
@@ -1454,6 +1533,13 @@ fn test_request_fixtures_match_committed_files() {
         "announce-request",
         &AnnounceRequest {
             version: "0.3.0".into(),
+        },
+    );
+    assert_fixture(
+        "answer-request",
+        &AnswerRequest {
+            answer: ResizeAnswer::More,
+            cores: Some(10.0),
         },
     );
 }

@@ -1,14 +1,14 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    config::FieldError,
+    config::{FieldError, ResizePin},
     config_write::{Change, Revision},
     explain::Shell,
     settings::{SettingValue, SettingsSpec},
     stop::StoppedBy,
     types::{
-        BoundProcess, EndCause, Holder, JobClass, JobProfile, JobRun, Lease, LeaseKind, LeaseState,
-        NoiseReport, SessionKey, SessionUsage,
+        BoundProcess, EndCause, Holder, JobClass, JobProfile, JobRun, Lease, LeaseKind,
+        LeaseResize, LeaseState, NoiseReport, SessionKey, SessionUsage,
     },
     ui::{Notice, SessionNotice},
 };
@@ -267,6 +267,59 @@ pub struct UnkilledProcess {
 pub struct RemoveResponse {
     /// The lease, ended with cause `removed` before it started.
     pub lease: Lease,
+}
+
+/// An answer to a resize of a running lease. Leaving a resize unanswered accepts it.
+#[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ResizeAnswer {
+    /// Grow to the cores asked for, as far as the room free now allows, and resize no more in
+    /// this run.
+    More,
+    /// Go back to the size before allotd's last resize, as far as the room allows, and resize
+    /// no more in this run.
+    Keep,
+    /// Pin the job's size: this run takes it as far as the room allows, and every later run
+    /// reserves it and is never lowered.
+    Pin,
+}
+
+/// Body of `POST /leases/{id}/answer`.
+#[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AnswerRequest {
+    /// The answer.
+    pub answer: ResizeAnswer,
+    /// For `more`, the cores to grow to, and for `pin`, the cores to pin; `None` takes the
+    /// lease's asked cores. Ignored for `keep`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cores: Option<f32>,
+}
+
+/// Who answers a resize: the session that holds the lease, or the user when `session` is
+/// left out. The daemon refuses a session that does not hold the lease.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct AnswerOwner {
+    /// Session that claims to own the lease; `None` for the user, from a panel or the CLI.
+    #[serde(default)]
+    pub session: Option<SessionKey>,
+}
+
+/// Response of `POST /leases/{id}/answer`.
+#[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnswerResponse {
+    /// The lease after the answer, with its hold.
+    pub lease: Lease,
+    /// The resize the answer made; `None` when the size stayed, as when no room was free or
+    /// the lease already had the size.
+    #[serde(default)]
+    pub resize: Option<LeaseResize>,
+    /// The pin the answer stored in `config.toml`; `None` unless the answer was `pin`.
+    #[serde(default)]
+    pub pin: Option<ResizePin>,
 }
 
 /// Body of `POST /leases/{id}/bind`: the PreToolUse hook let a command run under the lease.

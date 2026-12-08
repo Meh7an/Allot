@@ -59,7 +59,7 @@ public sealed class SettingsClientTests
             request.Body);
         var body = JsonNode.Parse(request.Body!)!.AsObject();
         Assert.AreEqual("69fd99abe4f654c7", body["revision"]!.GetValue<string>());
-        Assert.AreEqual(7, body["changes"]!.AsArray().Count);
+        Assert.AreEqual(8, body["changes"]!.AsArray().Count);
     }
 
     [TestMethod]

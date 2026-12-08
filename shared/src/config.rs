@@ -145,6 +145,25 @@ impl Config {
             "resize.margin_pct",
             "must be 0 to 100",
         );
+        for (index, pin) in resize.pins.iter().enumerate() {
+            check(
+                !pin.job.trim().is_empty(),
+                "resize.pins",
+                "must not have a pin with a blank job",
+            );
+            check(
+                pin.cores.is_finite() && pin.cores > 0.0,
+                "resize.pins",
+                "must pin every job to a positive number of cores",
+            );
+            check(
+                resize.pins[..index]
+                    .iter()
+                    .all(|other| other.job != pin.job),
+                "resize.pins",
+                "must pin each job once",
+            );
+        }
         let benchmark = &self.benchmark;
         check(
             is_pct(benchmark.quiet_cpu_pct),
@@ -358,6 +377,32 @@ pub struct ResizeConfig {
     /// Added on top of the measured use when a lease is resized, so a run slightly heavier
     /// than its window still fits.
     pub margin_pct: f32,
+    /// Jobs whose size is pinned, each at most once: a lease of one reserves the pinned cores
+    /// and is never lowered. Written by the "don't ask again" answer to a resize.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<ResizePin>,
+}
+
+impl ResizeConfig {
+    /// The cores `job`, a fingerprint, is pinned to, if it is.
+    pub fn pinned_cores(&self, job: &str) -> Option<f32> {
+        self.pins
+            .iter()
+            .find(|pin| pin.job == job)
+            .map(|pin| pin.cores)
+    }
+}
+
+/// A job whose size is pinned, so its leases are never lowered.
+#[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResizePin {
+    /// The job's fingerprint, as `allot history` prints it: its command, `|`, and its working
+    /// directory.
+    pub job: String,
+    /// The cores every lease of the job reserves.
+    pub cores: f32,
 }
 
 impl Default for ResizeConfig {
@@ -369,6 +414,7 @@ impl Default for ResizeConfig {
             window_secs: 120,
             gap_pct: 30.0,
             margin_pct: 25.0,
+            pins: Vec::new(),
         }
     }
 }
@@ -1053,6 +1099,26 @@ mod tests {
         let edges =
             "[resize]\ninterval_secs = 10\nwindow_secs = 10\ngap_pct = 99\nmargin_pct = 0\n";
         assert!(Config::from_toml(edges).is_ok());
+    }
+
+    #[test]
+    fn test_config_resize_pins_read_by_job_and_reject_blank_doubled_or_empty_pins() {
+        let text = "[[resize.pins]]\njob = 'cargo test|e:\\app'\ncores = 6\n\n\
+                    [[resize.pins]]\njob = 'pnpm build|e:\\web'\ncores = 2.5\n";
+        let resize = Config::from_toml(text).unwrap().resize;
+        assert_eq!(resize.pinned_cores(r"cargo test|e:\app"), Some(6.0));
+        assert_eq!(resize.pinned_cores(r"pnpm build|e:\web"), Some(2.5));
+        assert_eq!(resize.pinned_cores(r"cargo test|e:\other"), None);
+        assert!(Config::from_toml("").unwrap().resize.pins.is_empty());
+
+        let blank = "[[resize.pins]]\njob = ' '\ncores = 2\n";
+        assert!(config_error(blank).contains("resize.pins"));
+        let empty = "[[resize.pins]]\njob = 'x|'\ncores = 0\n";
+        assert!(config_error(empty).contains("resize.pins"));
+        let doubled = "resize.pins = [{ job = 'x|', cores = 2 }, { job = 'x|', cores = 3 }]\n";
+        assert!(config_error(doubled).contains("pin each job once"));
+        let unknown = Config::from_toml("[[resize.pins]]\njob = 'x|'\ncores = 2\nram_mb = 1\n");
+        assert!(matches!(unknown, Err(Error::ConfigParse(_))));
     }
 
     #[test]

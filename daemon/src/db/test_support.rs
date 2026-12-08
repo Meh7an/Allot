@@ -34,5 +34,6 @@ pub(crate) fn sample_draft(session: &str, requested_at_ms: i64) -> LeaseDraft {
         cwd: r"E:\work\app".into(),
         requested_at_ms,
         expires_at_ms: requested_at_ms + 60_000,
+        resize_hold: None,
     }
 }

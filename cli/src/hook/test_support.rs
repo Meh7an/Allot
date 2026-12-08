@@ -160,6 +160,7 @@ pub fn lease(id: i64, state: LeaseState, profile: JobProfile) -> Lease {
         min_cores: None,
         declared_cores: None,
         resizes: Vec::new(),
+        resize_hold: None,
         isolation: None,
     }
 }

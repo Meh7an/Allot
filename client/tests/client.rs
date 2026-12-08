@@ -13,12 +13,16 @@ use allot_client::{
 };
 use allot_core::sampler::{RawProcess, RawSample, Sampler};
 use allot_shared::{
-    api::{AcquireRequest, BindRequest, CanFitRequest, LeaseQuery, ProfileSpec},
+    api::{
+        AcquireRequest, AnswerRequest, BindRequest, CanFitRequest, LeaseQuery, ProfileSpec,
+        ResizeAnswer,
+    },
     config::Config,
     paths::Paths,
     stop::{StopRecord, StoppedBy},
     types::{
-        EndCause, Holder, JobClass, LeaseKind, LeaseState, MemStats, ResourceUsage, SessionKey,
+        EndCause, Holder, JobClass, LeaseKind, LeaseState, MemStats, ResizeCause, ResizeHold,
+        ResourceUsage, SessionKey,
     },
     ui::NoticeKind,
 };
@@ -278,6 +282,57 @@ async fn test_client_binds_kills_removes_and_delivers_notices() {
     assert_eq!(state.service.pid, std::process::id());
     assert_eq!(state.notices.len(), 2);
     assert_eq!(state.session_notices.len(), 2);
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn test_client_answers_a_resize_as_the_holder_or_the_user() {
+    let daemon = Daemon::start().await;
+    let client = daemon.client();
+    let session = holder().session;
+    let lease = client.acquire(&build_request(0)).await.unwrap().lease;
+    assert_eq!(lease.state, LeaseState::Active);
+
+    let more = AnswerRequest {
+        answer: ResizeAnswer::More,
+        cores: Some(10.0),
+    };
+    let answered = client
+        .answer(lease.id, Some(&session), &more)
+        .await
+        .unwrap();
+    let resize = answered.resize.unwrap();
+    assert_eq!(
+        (resize.from_cores, resize.to_cores, resize.cause),
+        (8.0, 10.0, ResizeCause::AskedMore)
+    );
+    assert_eq!(answered.lease.resize_hold, Some(ResizeHold::Held));
+    assert_eq!(answered.pin, None);
+
+    let stranger = SessionKey("session two".into());
+    let error = client
+        .answer(lease.id, Some(&stranger), &more)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, ClientError::Http { status: 403, .. }),
+        "{error:?}"
+    );
+    let keep = AnswerRequest {
+        answer: ResizeAnswer::Keep,
+        cores: None,
+    };
+    let kept = client.answer(lease.id, None, &keep).await.unwrap();
+    assert_eq!((kept.resize, kept.lease.profile.cores), (None, 10.0));
+    let pin = AnswerRequest {
+        answer: ResizeAnswer::Pin,
+        cores: None,
+    };
+    let error = client.answer(lease.id, None, &pin).await.unwrap_err();
+    assert!(
+        matches!(error, ClientError::Http { status: 409, .. }),
+        "{error:?}"
+    );
     daemon.stop().await;
 }
 

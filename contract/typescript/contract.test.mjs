@@ -5,6 +5,8 @@ import { test } from "node:test";
 import {
   ContractError,
   decodeAnnounceRequest,
+  decodeAnswerRequest,
+  decodeAnswerResponse,
   decodeClassifyRequest,
   decodeCommandTest,
   decodeFitPreview,
@@ -26,6 +28,8 @@ const DECODERS = [
   ["ui-state-", decodeUiState],
   ["kill-response-", decodeKillResponse],
   ["remove-response", decodeRemoveResponse],
+  ["answer-request", decodeAnswerRequest],
+  ["answer-response-", decodeAnswerResponse],
   ["settings-spec", decodeSettingsSpec],
   ["stop-record", decodeStopRecord],
   ["settings-state", decodeSettingsState],

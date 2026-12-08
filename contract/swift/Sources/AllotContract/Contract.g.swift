@@ -116,6 +116,40 @@ public struct RemoveResponse: Codable, Sendable, Equatable {
     }
 }
 
+/// Body of `POST /leases/{id}/answer`.
+public struct AnswerRequest: Codable, Sendable, Equatable {
+    /// The answer.
+    public let answer: ResizeAnswer
+
+    /// For `more`, the cores to grow to, and for `pin`, the cores to pin; `nil` takes the
+    /// lease's asked cores. Ignored for `keep`.
+    public let cores: Float?
+
+    private enum CodingKeys: String, CodingKey {
+        case answer
+        case cores
+    }
+}
+
+/// Response of `POST /leases/{id}/answer`.
+public struct AnswerResponse: Codable, Sendable, Equatable {
+    /// The lease after the answer, with its hold.
+    public let lease: Lease
+
+    /// The pin the answer stored in `config.toml`; `nil` unless the answer was `pin`.
+    public let pin: ResizePin?
+
+    /// The resize the answer made; `nil` when the size stayed, as when no room was free or
+    /// the lease already had the size.
+    public let resize: LeaseResize?
+
+    private enum CodingKeys: String, CodingKey {
+        case lease
+        case pin
+        case resize
+    }
+}
+
 /// Every allotd setting, page by page, in the order the Settings window shows them.
 ///
 /// Panels add what holds no key themselves: the Panel page of their own settings, live
@@ -483,6 +517,9 @@ public enum Change: Codable, Sendable, Equatable {
     /// Replaces `classifier.rules` as a whole. An empty list is written as `rules = []`, so
     /// no rule applies; `Change::Reset` of `classifier.rules` brings back the built-in ones.
     case setRules(SetRules)
+    /// Replaces `resize.pins` as a whole; an empty list removes the key, as no job is pinned
+    /// by default.
+    case setPins(SetPins)
     /// Sets every field of a class or preset, adding the preset when it is new. A field is
     /// written when the file already has it or it differs from the row's default.
     case setRow(SetRow)
@@ -549,6 +586,17 @@ public enum Change: Codable, Sendable, Equatable {
         }
     }
 
+    /// Replaces `resize.pins` as a whole; an empty list removes the key, as no job is pinned
+    /// by default.
+    public struct SetPins: Codable, Sendable, Equatable {
+        /// The pins, each job at most once.
+        public let pins: [ResizePin]
+
+        private enum CodingKeys: String, CodingKey {
+            case pins
+        }
+    }
+
     /// Sets every field of a class or preset, adding the preset when it is new. A field is
     /// written when the file already has it or it differs from the row's default.
     public struct SetRow: Codable, Sendable, Equatable {
@@ -610,6 +658,7 @@ public enum Change: Codable, Sendable, Equatable {
         case "set_number": self = try .setNumber(SetNumber(from: decoder))
         case "set_list": self = try .setList(SetList(from: decoder))
         case "set_rules": self = try .setRules(SetRules(from: decoder))
+        case "set_pins": self = try .setPins(SetPins(from: decoder))
         case "set_row": self = try .setRow(SetRow(from: decoder))
         case "reset_row": self = try .resetRow(ResetRow(from: decoder))
         case "reset": self = try .reset(Reset(from: decoder))
@@ -636,6 +685,9 @@ public enum Change: Codable, Sendable, Equatable {
             try variant.encode(to: encoder)
         case .setRules(let variant):
             try container.encode("set_rules", forKey: .kind)
+            try variant.encode(to: encoder)
+        case .setPins(let variant):
+            try container.encode("set_pins", forKey: .kind)
             try variant.encode(to: encoder)
         case .setRow(let variant):
             try container.encode("set_row", forKey: .kind)
@@ -1198,6 +1250,9 @@ public struct Lease: Codable, Sendable, Equatable {
     /// When the lease was requested, in milliseconds since the Unix epoch.
     public let requestedAtMs: Int64
 
+    /// How an answer to a resize holds the lease; `nil` while allotd resizes it freely.
+    public let resizeHold: ResizeHold?
+
     /// Every time allotd resized the lease while it ran, oldest first; empty when it never did.
     /// `profile.cores` is the size after the newest one.
     public let resizes: [LeaseResize]
@@ -1223,6 +1278,7 @@ public struct Lease: Codable, Sendable, Equatable {
         case minCores = "min_cores"
         case profile
         case requestedAtMs = "requested_at_ms"
+        case resizeHold = "resize_hold"
         case resizes
         case state
     }
@@ -1246,6 +1302,7 @@ public struct Lease: Codable, Sendable, Equatable {
         self.minCores = try container.decodeIfPresent(Float.self, forKey: .minCores)
         self.profile = try container.decode(JobProfile.self, forKey: .profile)
         self.requestedAtMs = try container.decode(Int64.self, forKey: .requestedAtMs)
+        self.resizeHold = try container.decodeIfPresent(ResizeHold.self, forKey: .resizeHold)
         self.resizes = try container.decodeIfPresent([LeaseResize].self, forKey: .resizes) ?? []
         self.state = try container.decode(LeaseState.self, forKey: .state)
     }
@@ -1313,7 +1370,8 @@ public enum LeaseKind: String, Codable, Sendable, Equatable {
     case benchmarkExclusive = "benchmark_exclusive"
 }
 
-/// One change of a running lease's reserved cores, made by allotd from what the lease measured.
+/// One change of a running lease's reserved cores: made by allotd from what the lease measured,
+/// or by an answer to a resize.
 public struct LeaseResize: Codable, Sendable, Equatable {
     /// When the lease was resized, in milliseconds since the Unix epoch.
     public let atMs: Int64
@@ -1644,6 +1702,19 @@ public struct Requirement: Codable, Sendable, Equatable {
     }
 }
 
+/// An answer to a resize of a running lease. Leaving a resize unanswered accepts it.
+public enum ResizeAnswer: String, Codable, Sendable, Equatable {
+    /// Grow to the cores asked for, as far as the room free now allows, and resize no more in
+    /// this run.
+    case more
+    /// Go back to the size before allotd's last resize, as far as the room allows, and resize
+    /// no more in this run.
+    case keep
+    /// Pin the job's size: this run takes it as far as the room allows, and every later run
+    /// reserves it and is never lowered.
+    case pin
+}
+
 /// Why allotd resized a running lease. Generated clients read a cause they do not know as
 /// `unknown`, so a later allotd can add causes that older panels show without one.
 public enum ResizeCause: String, Codable, Sendable, Equatable {
@@ -1651,12 +1722,49 @@ public enum ResizeCause: String, Codable, Sendable, Equatable {
     case measuredBelow = "measured_below"
     /// The lease used more than its reservation, so it grew into room that was free.
     case measuredAbove = "measured_above"
+    /// Its holder or the user asked for more cores, which it took from room that was free.
+    case askedMore = "asked_more"
+    /// Its holder or the user kept the size it had before allotd's last resize.
+    case kept
+    /// Its holder or the user pinned its job's size, which the lease took.
+    case pinned
     /// A value this build does not know, from a newer allotd.
     case unknown
 
     public init(from decoder: any Decoder) throws {
         let value = try decoder.singleValueContainer().decode(String.self)
         self = ResizeCause(rawValue: value) ?? .unknown
+    }
+}
+
+/// How an answer to a resize holds a running lease. Generated clients read a hold they do not
+/// know as `unknown`.
+public enum ResizeHold: String, Codable, Sendable, Equatable {
+    /// Not resized again in this run: its holder or the user asked for more or kept its size.
+    case held
+    /// Its job's size is pinned: never lowered, and grown back up to the pin when room frees.
+    case pinned
+    /// A value this build does not know, from a newer allotd.
+    case unknown
+
+    public init(from decoder: any Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        self = ResizeHold(rawValue: value) ?? .unknown
+    }
+}
+
+/// A job whose size is pinned, so its leases are never lowered.
+public struct ResizePin: Codable, Sendable, Equatable {
+    /// The cores every lease of the job reserves.
+    public let cores: Float
+
+    /// The job's fingerprint, as `allot history` prints it: its command, `|`, and its working
+    /// directory.
+    public let job: String
+
+    private enum CodingKeys: String, CodingKey {
+        case cores
+        case job
     }
 }
 

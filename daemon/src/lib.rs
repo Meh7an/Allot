@@ -1,6 +1,7 @@
 //! The allot daemon: system sampling, the lease ledger, their persistence, and the
 //! HTTP API that serves them, with a D-Bus interface for the GNOME extension on Linux.
 
+mod answers;
 #[cfg(target_os = "linux")]
 pub mod bus;
 pub mod db;

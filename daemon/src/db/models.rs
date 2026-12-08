@@ -7,7 +7,7 @@ use allot_shared::{
     types::{
         BoundProcess, BusyUsage, EndCause, Holder, JobClass, JobProfile, JobRun, Lease,
         LeaseBinding, LeaseId, LeaseKind, LeaseResize, LeaseState, NoiseReport, NoticeId,
-        ResizeCause, ResourceUsage, SessionKey,
+        ResizeCause, ResizeHold, ResourceUsage, SessionKey,
     },
     ui::{JobProcess, NoticeKind, NoticeLease, SessionNotice, UnleasedLoad},
 };
@@ -44,6 +44,7 @@ pub(super) struct LeaseRow {
     asked_cores: Option<f32>,
     min_cores: Option<f32>,
     declared_cores: Option<f32>,
+    resize_hold: Option<String>,
 }
 
 impl TryFrom<LeaseRow> for Lease {
@@ -97,6 +98,18 @@ impl TryFrom<LeaseRow> for Lease {
             bindings: Vec::new(),
             // Stored in `lease_resizes`; the repository adds them.
             resizes: Vec::new(),
+            resize_hold: row
+                .resize_hold
+                .as_deref()
+                .map(|name| {
+                    parse_name(
+                        &ResizeHold::ALL,
+                        ResizeHold::as_str,
+                        name,
+                        "leases.resize_hold",
+                    )
+                })
+                .transpose()?,
             isolation: None,
         })
     }
@@ -124,6 +137,7 @@ pub(super) struct NewLeaseRow<'a> {
     asked_cores: f32,
     min_cores: f32,
     declared_cores: Option<f32>,
+    resize_hold: Option<&'static str>,
 }
 
 impl<'a> NewLeaseRow<'a> {
@@ -147,6 +161,7 @@ impl<'a> NewLeaseRow<'a> {
             asked_cores: draft.profile.cores,
             min_cores: draft.min_cores,
             declared_cores: draft.declared_cores,
+            resize_hold: draft.resize_hold.map(ResizeHold::as_str),
         })
     }
 }

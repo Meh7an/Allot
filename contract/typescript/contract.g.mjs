@@ -68,6 +68,30 @@
  */
 
 /**
+ * Body of `POST /leases/{id}/answer`.
+ *
+ * @typedef {object} AnswerRequest
+ * @property {ResizeAnswer} answer
+ *   The answer.
+ * @property {number | null} cores
+ *   For `more`, the cores to grow to, and for `pin`, the cores to pin; `null` takes the
+ *   lease's asked cores. Ignored for `keep`.
+ */
+
+/**
+ * Response of `POST /leases/{id}/answer`.
+ *
+ * @typedef {object} AnswerResponse
+ * @property {Lease} lease
+ *   The lease after the answer, with its hold.
+ * @property {ResizePin | null} pin
+ *   The pin the answer stored in `config.toml`; `null` unless the answer was `pin`.
+ * @property {LeaseResize | null} resize
+ *   The resize the answer made; `null` when the size stayed, as when no room was free or
+ *   the lease already had the size.
+ */
+
+/**
  * Every allotd setting, page by page, in the order the Settings window shows them.
  *
  * Panels add what holds no key themselves: the Panel page of their own settings, live
@@ -297,6 +321,7 @@
  *   | ChangeSetNumber
  *   | ChangeSetList
  *   | ChangeSetRules
+ *   | ChangeSetPins
  *   | ChangeSetRow
  *   | ChangeResetRow
  *   | ChangeReset
@@ -347,6 +372,16 @@
  * @property {"set_rules"} kind
  * @property {HeavyRule[]} rules
  *   The rules, in matching order.
+ */
+
+/**
+ * Replaces `resize.pins` as a whole; an empty list removes the key, as no job is pinned
+ * by default.
+ *
+ * @typedef {object} ChangeSetPins
+ * @property {"set_pins"} kind
+ * @property {ResizePin[]} pins
+ *   The pins, each job at most once.
  */
 
 /**
@@ -752,6 +787,8 @@
  *   which is fewer than `asked_cores` when the grant shrank to fit.
  * @property {number} requested_at_ms
  *   When the lease was requested, in milliseconds since the Unix epoch.
+ * @property {ResizeHold | null} resize_hold
+ *   How an answer to a resize holds the lease; `null` while allotd resizes it freely.
  * @property {LeaseResize[]} resizes
  *   Every time allotd resized the lease while it ran, oldest first; empty when it never did.
  *   `profile.cores` is the size after the newest one.
@@ -801,7 +838,8 @@
  */
 
 /**
- * One change of a running lease's reserved cores, made by allotd from what the lease measured.
+ * One change of a running lease's reserved cores: made by allotd from what the lease measured,
+ * or by an answer to a resize.
  *
  * @typedef {object} LeaseResize
  * @property {number} at_ms
@@ -1022,14 +1060,59 @@
  */
 
 /**
+ * An answer to a resize of a running lease. Leaving a resize unanswered accepts it.
+ *
+ * - `more`: Grow to the cores asked for, as far as the room free now allows, and resize no more in
+ *   this run.
+ * - `keep`: Go back to the size before allotd's last resize, as far as the room allows, and resize
+ *   no more in this run.
+ * - `pin`: Pin the job's size: this run takes it as far as the room allows, and every later run
+ *   reserves it and is never lowered.
+ *
+ * @typedef {"more" | "keep" | "pin"} ResizeAnswer
+ */
+
+/**
  * Why allotd resized a running lease. Generated clients read a cause they do not know as
  * `unknown`, so a later allotd can add causes that older panels show without one.
  *
  * - `measured_below`: The lease used well below its reservation for a whole window, so it was lowered.
  * - `measured_above`: The lease used more than its reservation, so it grew into room that was free.
+ * - `asked_more`: Its holder or the user asked for more cores, which it took from room that was free.
+ * - `kept`: Its holder or the user kept the size it had before allotd's last resize.
+ * - `pinned`: Its holder or the user pinned its job's size, which the lease took.
  * - `unknown`: A value this build does not know, from a newer allotd.
  *
- * @typedef {"measured_below" | "measured_above" | "unknown"} ResizeCause
+ * @typedef {(
+ *   | "measured_below"
+ *   | "measured_above"
+ *   | "asked_more"
+ *   | "kept"
+ *   | "pinned"
+ *   | "unknown"
+ * )} ResizeCause
+ */
+
+/**
+ * How an answer to a resize holds a running lease. Generated clients read a hold they do not
+ * know as `unknown`.
+ *
+ * - `held`: Not resized again in this run: its holder or the user asked for more or kept its size.
+ * - `pinned`: Its job's size is pinned: never lowered, and grown back up to the pin when room frees.
+ * - `unknown`: A value this build does not know, from a newer allotd.
+ *
+ * @typedef {"held" | "pinned" | "unknown"} ResizeHold
+ */
+
+/**
+ * A job whose size is pinned, so its leases are never lowered.
+ *
+ * @typedef {object} ResizePin
+ * @property {number} cores
+ *   The cores every lease of the job reserves.
+ * @property {string} job
+ *   The job's fingerprint, as `allot history` prints it: its command, `|`, and its working
+ *   directory.
  */
 
 /**
@@ -1552,6 +1635,19 @@ const TYPES = {
       lease: { type: "Lease" },
     },
   },
+  AnswerRequest: {
+    fields: {
+      answer: { type: "ResizeAnswer" },
+      cores: { type: "float", nullable: true, absent: null },
+    },
+  },
+  AnswerResponse: {
+    fields: {
+      lease: { type: "Lease" },
+      pin: { type: "ResizePin", nullable: true, absent: null },
+      resize: { type: "LeaseResize", nullable: true, absent: null },
+    },
+  },
   SettingsSpec: {
     fields: {
       pages: { array: { type: "SettingsPageSpec" } },
@@ -1693,6 +1789,11 @@ const TYPES = {
       set_rules: {
         fields: {
           rules: { array: { type: "HeavyRule" } },
+        },
+      },
+      set_pins: {
+        fields: {
+          pins: { array: { type: "ResizePin" } },
         },
       },
       set_row: {
@@ -1878,6 +1979,7 @@ const TYPES = {
       min_cores: { type: "float", nullable: true, absent: null },
       profile: { type: "JobProfile" },
       requested_at_ms: { type: "int64" },
+      resize_hold: { type: "ResizeHold", nullable: true, absent: null },
       resizes: { array: { type: "LeaseResize" }, absent: [] },
       state: { type: "LeaseState" },
     },
@@ -1995,7 +2097,15 @@ const TYPES = {
       note: { type: "string" },
     },
   },
-  ResizeCause: { values: ["measured_below", "measured_above"], open: true },
+  ResizeAnswer: { values: ["more", "keep", "pin"] },
+  ResizeCause: { values: ["measured_below", "measured_above", "asked_more", "kept", "pinned"], open: true },
+  ResizeHold: { values: ["held", "pinned"], open: true },
+  ResizePin: {
+    fields: {
+      cores: { type: "float" },
+      job: { type: "string" },
+    },
+  },
   ResourceUsage: {
     fields: {
       cores: { type: "float" },
@@ -2423,6 +2533,28 @@ export function decodeKillResponse(json) {
  */
 export function decodeRemoveResponse(json) {
   return /** @type {RemoveResponse} */ (decodeType(json, "RemoveResponse", "RemoveResponse"));
+}
+
+/**
+ * Decodes a parsed `AnswerRequest` body.
+ *
+ * @param {unknown} json The value `JSON.parse` returned.
+ * @returns {AnswerRequest}
+ * @throws {ContractError} When the value does not match the contract.
+ */
+export function decodeAnswerRequest(json) {
+  return /** @type {AnswerRequest} */ (decodeType(json, "AnswerRequest", "AnswerRequest"));
+}
+
+/**
+ * Decodes a parsed `AnswerResponse` body.
+ *
+ * @param {unknown} json The value `JSON.parse` returned.
+ * @returns {AnswerResponse}
+ * @throws {ContractError} When the value does not match the contract.
+ */
+export function decodeAnswerResponse(json) {
+  return /** @type {AnswerResponse} */ (decodeType(json, "AnswerResponse", "AnswerResponse"));
 }
 
 /**

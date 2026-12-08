@@ -6,13 +6,16 @@ use std::{
 use allot_client::{ClientError, Result};
 use allot_shared::{
     api::{
-        AcquireRequest, AcquireResponse, CanFitRequest, HeartbeatResponse, LeaseQuery,
-        NextReservation, ProfileSpec, ReleaseResponse, RunReport, Verdict,
+        AcquireRequest, AcquireResponse, AnswerRequest, AnswerResponse, CanFitRequest,
+        HeartbeatResponse, LeaseQuery, NextReservation, ProfileSpec, ReleaseResponse, ResizeAnswer,
+        RunReport, Verdict,
     },
+    config::ResizePin,
     types::{
         Accuracy, CpuStats, EndCause, GpuAdapter, GpuEngines, GpuSource, Holder, JobClass,
-        JobProfile, Lease, LeaseId, LeaseKind, LeaseState, MemStats, NoiseReport, ProcessUsage,
-        ResourceUsage, Rolling, SessionKey, SessionUsage, Snapshot,
+        JobProfile, Lease, LeaseId, LeaseKind, LeaseResize, LeaseState, MemStats, NoiseReport,
+        ProcessUsage, ResizeCause, ResizeHold, ResourceUsage, Rolling, SessionKey, SessionUsage,
+        Snapshot,
     },
     ui::Notice,
 };
@@ -104,6 +107,7 @@ struct MockState {
     heartbeats: Vec<LeaseId>,
     releases: Vec<LeaseId>,
     delivered: Vec<LeaseId>,
+    answers: Vec<(LeaseId, SessionKey, AnswerRequest)>,
 }
 
 impl MockDaemon {
@@ -129,6 +133,10 @@ impl MockDaemon {
 
     pub(crate) fn heartbeats(&self) -> Vec<LeaseId> {
         self.lock().heartbeats.clone()
+    }
+
+    pub(crate) fn answers(&self) -> Vec<(LeaseId, SessionKey, AnswerRequest)> {
+        self.lock().answers.clone()
     }
 
     pub(crate) fn releases(&self) -> Vec<LeaseId> {
@@ -238,6 +246,7 @@ pub(crate) fn lease(id: i64, holder: Holder, state: LeaseState) -> Lease {
         min_cores: None,
         declared_cores: None,
         resizes: Vec::new(),
+        resize_hold: None,
         isolation: None,
     }
 }
@@ -385,6 +394,57 @@ impl DaemonApi for MockDaemon {
                         "cores 2.2 from p90 of 3 past run(s) plus 10% (declared 8.0)".into(),
                     ],
                 }),
+            })
+        });
+        async move { result }
+    }
+
+    /// `more` grows to the cores asked for at once and `pin` pins the lease's label; both, like
+    /// `keep`, hold the lease. Another session's lease is refused as allotd refuses it.
+    fn answer(
+        &self,
+        id: LeaseId,
+        session: &SessionKey,
+        request: &AnswerRequest,
+    ) -> impl Future<Output = Result<AnswerResponse>> + Send {
+        let result = self.reply(|state| {
+            state.answers.push((id, session.clone(), *request));
+            let lease = state.leases.iter_mut().find(|lease| lease.id == id);
+            let lease = lease.ok_or_else(|| not_found(id))?;
+            if &lease.holder.session != session {
+                return Err(ClientError::Http {
+                    status: 403,
+                    message: format!("lease {} belongs to another session", id.0),
+                });
+            }
+            let wanted = request.cores.unwrap_or(lease.profile.cores);
+            let (cause, hold, pin) = match request.answer {
+                ResizeAnswer::Pin => {
+                    let pin = ResizePin {
+                        job: format!("{}|{}", lease.label, lease.cwd),
+                        cores: wanted,
+                    };
+                    (ResizeCause::Pinned, ResizeHold::Pinned, Some(pin))
+                }
+                ResizeAnswer::Keep => (ResizeCause::Kept, ResizeHold::Held, None),
+                _ => (ResizeCause::AskedMore, ResizeHold::Held, None),
+            };
+            let resize = (wanted > lease.profile.cores).then_some(LeaseResize {
+                at_ms: 5_000,
+                from_cores: lease.profile.cores,
+                to_cores: wanted,
+                cause,
+                measured_cores: None,
+            });
+            if let Some(resize) = resize {
+                lease.profile.cores = resize.to_cores;
+                lease.resizes.push(resize);
+            }
+            lease.resize_hold = Some(hold);
+            Ok(AnswerResponse {
+                lease: lease.clone(),
+                resize,
+                pin,
             })
         });
         async move { result }

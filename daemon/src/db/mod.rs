@@ -116,7 +116,7 @@ mod tests {
     use allot_shared::{
         types::{
             BoundProcess, EndCause, LeaseBinding, LeaseId, LeaseResize, LeaseState, ResizeCause,
-            SessionKey,
+            ResizeHold, SessionKey,
         },
         ui::NoticeKind,
     };
@@ -136,7 +136,7 @@ mod tests {
     // End causes, lease bindings, and the meta table.
     const V0_2_MIGRATIONS: usize = 3;
     // Migrations after v0.2's, reverted first to reach the schema before it.
-    const LATER_MIGRATIONS: usize = 6;
+    const LATER_MIGRATIONS: usize = 7;
 
     #[derive(QueryableByName)]
     struct TableName {
@@ -299,8 +299,9 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let pool = open_pool(&dir.path().join("allot.db")).unwrap();
         let mut conn = pool.get().unwrap();
-        // The resize table, the notices table, the guard column, then the binding table.
-        for _ in 0..4 {
+        // The hold column, the resize table, the notices table, the guard column, then the
+        // binding table.
+        for _ in 0..5 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         sql_query(
@@ -362,8 +363,8 @@ mod tests {
             4_300,
         );
         repo::set_bindings(&mut conn, id, &[call.clone(), guard]).unwrap();
-        // The resize table, the notices table, then the guard column.
-        for _ in 0..3 {
+        // The hold column, the resize table, the notices table, then the guard column.
+        for _ in 0..4 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         run_migrations(&mut conn).unwrap();
@@ -384,8 +385,8 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let pool = open_pool(&dir.path().join("allot.db")).unwrap();
         let mut conn = pool.get().unwrap();
-        // The resize table, then the notices table.
-        for _ in 0..2 {
+        // The hold column, the resize table, then the notices table.
+        for _ in 0..3 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         sql_query(
@@ -419,7 +420,7 @@ mod tests {
         assert_eq!(recent[1].delivered_at_ms, Some(4_300));
         repo::mark_notice_delivered(&mut conn, LeaseId(2), 7_000).unwrap();
 
-        for _ in 0..2 {
+        for _ in 0..3 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         let notified = sql_query("SELECT id, notified_at_ms FROM leases ORDER BY id")
@@ -456,7 +457,10 @@ mod tests {
         repo::resize_lease(&mut conn, id, &resize).unwrap();
         repo::end_lease(&mut conn, id, EndCause::Killed, 400_000, "killed").unwrap();
 
-        conn.revert_last_migration(MIGRATIONS).unwrap();
+        // The hold column, then the resize table.
+        for _ in 0..2 {
+            conn.revert_last_migration(MIGRATIONS).unwrap();
+        }
         let kinds: Vec<String> = sql_query("SELECT kind FROM notices ORDER BY id")
             .load::<NoticeKindRow>(&mut conn)
             .unwrap()
@@ -474,5 +478,23 @@ mod tests {
         assert_eq!(notices.len(), 1);
         assert_eq!(notices[0].kind, NoticeKind::Killed);
         assert_eq!(notices[0].resize, None);
+    }
+
+    #[test]
+    fn test_hold_migration_reverted_drops_the_hold_and_keeps_the_lease() {
+        let dir = TempDir::new().unwrap();
+        let pool = open_pool(&dir.path().join("allot.db")).unwrap();
+        let mut conn = pool.get().unwrap();
+        let id = repo::insert_lease(&mut conn, &sample_draft("s1", 1_000))
+            .unwrap()
+            .id;
+        repo::transition_lease(&mut conn, id, LeaseState::Active, 2_000, "granted").unwrap();
+        repo::answer_resize(&mut conn, id, None, ResizeHold::Held, 3_000, false).unwrap();
+
+        conn.revert_last_migration(MIGRATIONS).unwrap();
+        run_migrations(&mut conn).unwrap();
+
+        let lease = repo::get_lease(&mut conn, id).unwrap().unwrap();
+        assert_eq!((lease.state, lease.resize_hold), (LeaseState::Active, None));
     }
 }

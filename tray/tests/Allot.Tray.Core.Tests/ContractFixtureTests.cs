@@ -28,6 +28,8 @@ public sealed class ContractFixtureTests
             ["ui-state-"] = typeof(UiState),
             ["kill-response-"] = typeof(KillResponse),
             ["remove-response"] = typeof(RemoveResponse),
+            ["answer-request"] = typeof(AnswerRequest),
+            ["answer-response-"] = typeof(AnswerResponse),
             ["settings-spec"] = typeof(SettingsSpec),
             ["stop-record"] = typeof(StopRecord),
             ["settings-state"] = typeof(SettingsState),

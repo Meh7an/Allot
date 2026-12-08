@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AnswerRequest",
+  "description": "Body of `POST /leases/{id}/answer`.",
+  "type": "object",
+  "properties": {
+    "answer": {
+      "description": "The answer.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/ResizeAnswer"
+        }
+      ]
+    },
+    "cores": {
+      "description": "For `more`, the cores to grow to, and for `pin`, the cores to pin; `None` takes the\nlease's asked cores. Ignored for `keep`.",
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "float"
+    }
+  },
+  "required": [
+    "answer"
+  ],
+  "definitions": {
+    "ResizeAnswer": {
+      "description": "An answer to a resize of a running lease. Leaving a resize unanswered accepts it.",
+      "oneOf": [
+        {
+          "description": "Grow to the cores asked for, as far as the room free now allows, and resize no more in\nthis run.",
+          "type": "string",
+          "const": "more"
+        },
+        {
+          "description": "Go back to the size before allotd's last resize, as far as the room allows, and resize\nno more in this run.",
+          "type": "string",
+          "const": "keep"
+        },
+        {
+          "description": "Pin the job's size: this run takes it as far as the room allows, and every later run\nreserves it and is never lowered.",
+          "type": "string",
+          "const": "pin"
+        }
+      ]
+    }
+  }
+}

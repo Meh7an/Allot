@@ -93,6 +93,7 @@ diesel::table! {
         asked_cores -> Nullable<Float>,
         min_cores -> Nullable<Float>,
         declared_cores -> Nullable<Float>,
+        resize_hold -> Nullable<Text>,
     }
 }
 

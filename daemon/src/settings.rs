@@ -11,7 +11,7 @@ use allot_core::explain::{self, Invalid};
 use allot_shared::{
     Error,
     api::{ClassifyRequest, PreviewRequest, SettingsPatch, SettingsRefusal, SettingsState},
-    config::{Config, FieldError},
+    config::{Config, FieldError, ResizePin},
     config_write::{self, Change, Revision, WriteError},
     explain::{CommandTest, FitPreview},
     platform::DAEMON_LOG_TEXT,
@@ -182,6 +182,61 @@ pub async fn classify(
         &request.line,
         request.shell,
     )?))
+}
+
+/// Pins `pin.job` at `pin.cores` in the config file, replacing an older pin of the job, and puts
+/// the result into effect. The pin goes into the file as it is now, not as allotd last read it.
+///
+/// # Errors
+///
+/// [`AppError::Conflict`] when allotd has no config file or the file cannot take the pin,
+/// [`AppError::Validation`] for a pin the config rejects.
+pub(crate) async fn store_pin(state: &Shared, pin: ResizePin) -> Result<(), AppError> {
+    let path = config_path(state).map_err(pin_error)?;
+    let writing = state.config_writes.lock().await;
+    let applied = blocking({
+        let path = path.clone();
+        move || {
+            let snapshot = config_write::read(&path)?;
+            let config = Config::from_toml(&snapshot.text)
+                .map_err(|error| WriteError::File(error.to_string()))?;
+            let mut pins = config.resize.pins;
+            match pins.iter_mut().find(|old| old.job == pin.job) {
+                Some(old) => old.cores = pin.cores,
+                None => pins.push(pin),
+            }
+            config_write::apply(&path, snapshot.revision, &[Change::SetPins { pins }])
+        }
+    })
+    .await
+    .map_err(pin_error)?;
+    if applied.written {
+        tracing::info!(revision = %applied.revision, "pin written to {}", path.display());
+        state.reload_config(applied.config, "a pinned job").await;
+    }
+    drop(writing);
+    Ok(())
+}
+
+/// The error a failed pin answers with.
+fn pin_error(error: SettingsError) -> AppError {
+    match error {
+        SettingsError::Write(WriteError::Invalid(problems)) => {
+            let text: Vec<String> = problems.iter().map(ToString::to_string).collect();
+            AppError::Validation(text.join("; "))
+        }
+        SettingsError::Write(WriteError::Conflict { .. }) => AppError::Conflict(
+            "config.toml changed while the pin was written; answer again".to_owned(),
+        ),
+        SettingsError::Write(error @ (WriteError::File(_) | WriteError::Held(_))) => {
+            AppError::Conflict(format!("the pin was not stored: {error}"))
+        }
+        SettingsError::NoFile => AppError::Conflict(
+            "allotd runs without a config file, so it cannot pin a job".to_owned(),
+        ),
+        SettingsError::App(error) => error,
+        other => AppError::Internal(anyhow!("storing a pin failed: {other}")),
+    }
 }
 
 fn config_path(state: &Shared) -> Result<PathBuf, SettingsError> {

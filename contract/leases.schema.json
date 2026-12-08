@@ -333,6 +333,17 @@
           "type": "integer",
           "format": "int64"
         },
+        "resize_hold": {
+          "description": "How an answer to a resize holds the lease; `None` while allotd resizes it freely.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ResizeHold"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "resizes": {
           "description": "Every time allotd resized the lease while it ran, oldest first; empty when it never did.\n`profile.cores` is the size after the newest one.",
           "type": "array",
@@ -450,7 +461,7 @@
       ]
     },
     "LeaseResize": {
-      "description": "One change of a running lease's reserved cores, made by allotd from what the lease measured.",
+      "description": "One change of a running lease's reserved cores: made by allotd from what the lease measured,\nor by an answer to a resize.",
       "type": "object",
       "properties": {
         "at_ms": {
@@ -530,6 +541,37 @@
           "description": "The lease used more than its reservation, so it grew into room that was free.",
           "type": "string",
           "const": "measured_above"
+        },
+        {
+          "description": "Its holder or the user asked for more cores, which it took from room that was free.",
+          "type": "string",
+          "const": "asked_more"
+        },
+        {
+          "description": "Its holder or the user kept the size it had before allotd's last resize.",
+          "type": "string",
+          "const": "kept"
+        },
+        {
+          "description": "Its holder or the user pinned its job's size, which the lease took.",
+          "type": "string",
+          "const": "pinned"
+        }
+      ],
+      "x-open-enum": true
+    },
+    "ResizeHold": {
+      "description": "How an answer to a resize holds a running lease. Generated clients read a hold they do not\nknow as `unknown`.",
+      "oneOf": [
+        {
+          "description": "Not resized again in this run: its holder or the user asked for more or kept its size.",
+          "type": "string",
+          "const": "held"
+        },
+        {
+          "description": "Its job's size is pinned: never lowered, and grown back up to the pin when room frees.",
+          "type": "string",
+          "const": "pinned"
         }
       ],
       "x-open-enum": true

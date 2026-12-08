@@ -576,6 +576,7 @@ mod tests {
             min_cores: None,
             declared_cores: None,
             resizes: Vec::new(),
+            resize_hold: None,
             isolation: None,
         }
     }

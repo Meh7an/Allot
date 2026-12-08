@@ -6,10 +6,12 @@ use clap::{Parser, Subcommand};
 use clap_complete::Shell;
 
 use crate::{
+    answers::AnswerArg,
     output::{BAD, ColorWhen, paint},
     status::StatusMode,
 };
 
+mod answers;
 mod channel;
 mod classes;
 mod completions;
@@ -135,6 +137,38 @@ Examples:
         /// The lease ID, as `allot leases` prints it.
         id: i64,
         /// Print allotd's response as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Answer allotd's resize of a running lease, whichever session holds it: ask for more
+    /// cores, keep the size it had, or pin its job's size. The session is told of any resize.
+    #[command(after_help = "Examples:
+  allot answer 12 more --cores 10
+  allot answer 12 keep
+  allot answer 12 pin")]
+    Answer {
+        /// The lease ID, as `allot leases` prints it.
+        id: i64,
+        /// The answer.
+        answer: AnswerArg,
+        /// For more, the cores to grow to; for pin, the cores to pin (default: what the lease
+        /// asked for).
+        #[arg(long, value_name = "N")]
+        cores: Option<f32>,
+        /// Print allotd's response as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the jobs whose size is pinned, or pin or unpin one. A pinned job's leases reserve
+    /// the pinned cores and are never lowered.
+    #[command(after_help = "Examples:
+  allot pins
+  allot pins set 'cargo test|/home/me/app' 6
+  allot pins remove 'cargo test|/home/me/app'")]
+    Pins {
+        #[command(subcommand)]
+        action: Option<PinsAction>,
+        /// Print the pins as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -337,6 +371,23 @@ enum Switch {
 }
 
 #[derive(Debug, Subcommand)]
+enum PinsAction {
+    /// Pin a job, or change its pin.
+    Set {
+        /// The job's fingerprint, as `allot history` or `allot pins` prints it (quote it: it
+        /// contains `|`).
+        job: String,
+        /// The cores its leases reserve.
+        cores: f32,
+    },
+    /// Unpin a job, so its leases are resized again.
+    Remove {
+        /// The job's fingerprint, as `allot pins` prints it.
+        job: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum DaemonAction {
     /// Start allotd in the background unless it is already running, and end a stop.
     Start,
@@ -381,6 +432,17 @@ fn main() -> ExitCode {
         Command::Leases { all, json } => status::leases(all, json),
         Command::Kill { id, json } => stop::kill(id, json),
         Command::Remove { id, json } => stop::remove(id, json),
+        Command::Answer {
+            id,
+            answer,
+            cores,
+            json,
+        } => answers::answer(id, answer, cores, json),
+        Command::Pins { action, json } => match action {
+            None => answers::pins(json),
+            Some(PinsAction::Set { job, cores }) => answers::set_pin(&job, cores),
+            Some(PinsAction::Remove { job }) => answers::remove_pin(&job),
+        },
         Command::Guard { lease, command } => std::process::exit(guarded::guard(lease, &command)),
         Command::Classes => classes::classes(),
         Command::History {

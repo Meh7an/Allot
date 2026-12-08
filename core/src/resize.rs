@@ -19,12 +19,16 @@
 //! another active lease, no bound command of the lease runs, or the session has a measurement
 //! gap, and an incomplete sample empties the window. Benchmarks are never lowered, nor leases
 //! from before minimums were recorded.
+//!
+//! Answers to a resize hold a lease: a [`ResizeHold::Held`] lease is not resized again in its
+//! run, and a [`ResizeHold::Pinned`] one, whose job's size is pinned, is never lowered but
+//! grows back up to the pin, its asked cores.
 
 use std::{collections::VecDeque, time::Duration};
 
 use allot_shared::{
     config::ResizeConfig,
-    types::{Lease, LeaseId, LeaseKind, LeaseState, ResizeCause, Snapshot},
+    types::{Lease, LeaseId, LeaseKind, LeaseState, ResizeCause, ResizeHold, Snapshot},
 };
 
 use crate::{binding, process::ProcessTable};
@@ -194,8 +198,9 @@ impl ResizeWatch {
             if full && now_ms >= window.next_check_ms {
                 window.next_check_ms = now_ms.saturating_add(rule.interval_ms);
                 let asked = lease.asked_profile().cores;
-                let lowered = rule
-                    .lowered(&window.samples, reserved, min_cores)
+                let lowered = (lease.resize_hold != Some(ResizeHold::Pinned))
+                    .then(|| rule.lowered(&window.samples, reserved, min_cores))
+                    .flatten()
                     .map(|found| (ResizeCause::MeasuredBelow, found));
                 let found = lowered.or_else(|| {
                     rule.grown(&window.samples, reserved, asked)
@@ -236,10 +241,13 @@ impl Window {
     }
 }
 
-/// Whether `lease` is one resize may change: an active normal lease. One with no recorded
-/// minimum is skipped too, as it never shrinks at its grant.
+/// Whether `lease` is one resize may change: an active normal lease no answer held for the
+/// rest of its run. One with no recorded minimum is skipped too, as it never shrinks at its
+/// grant.
 fn is_resizable(lease: &Lease) -> bool {
-    lease.state == LeaseState::Active && lease.kind == LeaseKind::Normal
+    lease.state == LeaseState::Active
+        && lease.kind == LeaseKind::Normal
+        && lease.resize_hold != Some(ResizeHold::Held)
 }
 
 /// The 10 s average of `lease`'s session when the sample measures it completely, else `None`:
@@ -660,6 +668,58 @@ mod tests {
             |_| 6.0,
         );
         assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn test_observe_never_resizes_a_held_lease_either_way() {
+        let held = |lease: Lease| Lease {
+            resize_hold: Some(ResizeHold::Held),
+            ..lease
+        };
+        let lowers = run(
+            &mut ResizeWatch::new(),
+            &[held(lease(1))],
+            0,
+            900_000,
+            |_| 1.0,
+        );
+        assert!(lowers.is_empty(), "{lowers:?}");
+        let grows = run(
+            &mut ResizeWatch::new(),
+            &[held(shrunk(2, 3.0))],
+            0,
+            900_000,
+            |_| 5.0,
+        );
+        assert!(grows.is_empty(), "{grows:?}");
+    }
+
+    #[test]
+    fn test_observe_never_lowers_a_pinned_lease_but_grows_it_back_to_the_pin() {
+        let pinned = |lease: Lease| Lease {
+            resize_hold: Some(ResizeHold::Pinned),
+            ..lease
+        };
+        let lowers = run(
+            &mut ResizeWatch::new(),
+            &[pinned(lease(1))],
+            0,
+            900_000,
+            |_| 1.0,
+        );
+        assert!(lowers.is_empty(), "{lowers:?}");
+        let grows = run(
+            &mut ResizeWatch::new(),
+            &[pinned(shrunk(2, 3.0))],
+            0,
+            300_000,
+            |_| 9.0,
+        );
+        assert_eq!(grows.len(), 1, "{grows:?}");
+        assert_eq!(
+            (grows[0].1.cause, grows[0].1.to_cores),
+            (ResizeCause::MeasuredAbove, 8.0)
+        );
     }
 
     #[test]
