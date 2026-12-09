@@ -1,0 +1,16 @@
+# pacman runs these as root, so they can only point each user to `allot install`, which sets up
+# ~/.allot/bin, allotd's autostart and Claude Code for whoever runs it.
+
+post_install() {
+  echo "To set up Allot, run 'allot install' as your user (not root). It copies these binaries"
+  echo "to ~/.allot/bin, starts allotd at login and registers Allot with Claude Code."
+}
+
+post_upgrade() {
+  echo "allotd and Claude Code run Allot from ~/.allot/bin, which this upgrade does not change."
+  echo "Run 'allot install' as your user to move it to this version."
+}
+
+post_remove() {
+  echo "Each user's ~/.allot install is still there; '~/.allot/bin/allot uninstall' removes it."
+}

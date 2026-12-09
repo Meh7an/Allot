@@ -19,7 +19,7 @@ on:
         description: Channel to run
         type: choice
         default: all
-        options: [all, homebrew, winget, npm, crates, checklist]
+        options: [all, homebrew, winget, npm, crates, aur, checklist]
       tap_branch:
         description: Tap branch to push to
         type: string
@@ -38,6 +38,10 @@ on:
         default: false
       crates_dry_run:
         description: crates.io test, package and build the crates without publishing them
+        type: boolean
+        default: false
+      aur_dry_run:
+        description: AUR test, build the package and print the change without pushing it
         type: boolean
         default: false
 
@@ -310,6 +314,95 @@ jobs:
           else
             bash .github/scripts/publish-crates.sh
           fi
+
+  # Fills packaging/aur in for the tag, builds and checks the package as an Arch user would get
+  # it, and pushes the recipe to the AUR's allot-bin with an SSH key on Mehran's AUR account.
+  aur:
+    needs: resolve
+    if: contains(fromJSON('["all", "aur"]'), needs.resolve.outputs.channel)
+    runs-on: ubuntu-24.04
+    container: archlinux/archlinux:base-devel
+    permissions:
+      contents: read
+    env:
+      AUR_REPO: aur.archlinux.org/allot-bin.git
+      # The Ed25519 host key's fingerprint, as the AUR's home page lists it.
+      AUR_HOST_KEY: SHA256:RFzBCUItH9LZS0cKB5UE6ceAYhBD5C8GeOBip8Z11+4
+    steps:
+      - name: Check the SSH key is set
+        if: ${{ !inputs.aur_dry_run }}
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+        run: |
+          if [ -z "$AUR_SSH_KEY" ]; then
+            echo "::error::Set the AUR_SSH_KEY secret; see Releasing in docs/runbook.md"
+            exit 1
+          fi
+
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed git openssh github-cli namcap
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Read access needs no key, so a dry run works before the account or package exists.
+      - name: Write the recipe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          git clone "https://$AUR_REPO" "$RUNNER_TEMP/aur"
+          x86_64=$(bash .github/scripts/asset-sha256.sh "$TAG" \
+            "allot-$VERSION-x86_64-unknown-linux-gnu.tar.gz")
+          aarch64=$(bash .github/scripts/asset-sha256.sh "$TAG" \
+            "allot-$VERSION-aarch64-unknown-linux-gnu.tar.gz")
+          bash .github/scripts/update-aur.sh "$RUNNER_TEMP/aur" "$VERSION" "$x86_64" "$aarch64"
+
+      # The recipe's own version: an AUR copy that is newer than the tag stays as it was.
+      - name: Build and check the package
+        run: |
+          version=$(sed -nE 's/^pkgver=([0-9.]+)$/\1/p' "$RUNNER_TEMP/aur/PKGBUILD")
+          bash .github/scripts/aur-build.sh "$RUNNER_TEMP/aur" "$version"
+
+      - name: Push the change, if there is one
+        working-directory: ${{ runner.temp }}/aur
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+          DRY_RUN: ${{ inputs.aur_dry_run || false }}
+        run: |
+          git config --global --add safe.directory "$PWD"
+          git add PKGBUILD .SRCINFO allot-bin.install LICENSE
+          if git diff --cached --quiet; then
+            echo "::notice::The AUR needs no change"
+            exit 0
+          fi
+          git --no-pager diff --cached
+          if [ "$DRY_RUN" = true ]; then
+            echo "::notice::Dry run: the change above was not pushed"
+            exit 0
+          fi
+          ssh_dir=$RUNNER_TEMP/ssh
+          mkdir -m 700 "$ssh_dir"
+          printf '%s\n' "$AUR_SSH_KEY" > "$ssh_dir/key"
+          chmod 600 "$ssh_dir/key"
+          ssh-keyscan -t ed25519 aur.archlinux.org > "$ssh_dir/known_hosts"
+          found=$(ssh-keygen -lf "$ssh_dir/known_hosts" | awk '{ print $2 }')
+          if [ "$found" != "$AUR_HOST_KEY" ]; then
+            echo "::error::aur.archlinux.org offered host key $found, not $AUR_HOST_KEY"
+            exit 1
+          fi
+          export GIT_SSH_COMMAND="ssh -i $ssh_dir/key -o IdentitiesOnly=yes \
+            -o UserKnownHostsFile=$ssh_dir/known_hosts -o StrictHostKeyChecking=yes"
+          release=$(sed -nE 's/^\tpkgver = (.*)$/\1/p' .SRCINFO)-$(sed -nE \
+            's/^\tpkgrel = (.*)$/\1/p' .SRCINFO)
+          # Mehran is the package's only author, as he is the tap's.
+          git config user.name Mehran
+          git config user.email hi@mehran.tech
+          git commit --message "Update to $release"
+          # The AUR takes only master, whatever a fresh clone's branch is called.
+          git push "ssh://aur@$AUR_REPO" HEAD:master
 
   checklist:
     needs: resolve

@@ -753,6 +753,7 @@ Publishing the draft release is the one gate: nothing reaches a package manager 
 | winget (`Mehran.Allot`) | `winget` | `WINGET_TOKEN`: classic token of `meh7an` with `public_repo` and `workflow` |
 | npm (`@meh7an/allot` and its four platform packages) | `npm` | None; trusted publishing (OIDC), set on each package |
 | crates.io (`allot-cli`, `allotd`, `allot-mcp` and five library crates) | `crates` | None; trusted publishing (OIDC), set on each crate |
+| AUR (`allot-bin`) | `aur` | `AUR_SSH_KEY`: private half of an SSH key on Mehran's AUR account |
 | Manual stores issue | `checklist` | None; the job's own token |
 
 ### A pre-release
@@ -773,7 +774,8 @@ Each channel fails alone, so Re-run failed jobs on the run's page finishes a rel
 channel again is safe: the tap is only pushed when it differs and never moves to an older version,
 winget gets no pull request for a version it already has or one with a pull request open, npm
 skips each package whose version is already published, crates.io skips each crate whose version
-it already has, and the issue is opened once per tag. A prerelease goes to no channel.
+it already has, the AUR is only pushed when the recipe differs and never moves to an older
+version, and the issue is opened once per tag. A prerelease goes to no channel.
 
 A re-run uses the workflow at the tag. To get a later fix to `distribute.yml`, or for a tag that
 predates the file (v0.3.0 and older, which publishing could not start), run `main`'s copy by hand:
@@ -901,3 +903,33 @@ cargo publish --locked -p allot-shared -p allot-updater
 
 A crate's name and version are final once published, so do this from the commit the 0.7.0 tag
 will point at, after CI is green on it.
+
+### The AUR package
+
+The `aur` job writes `packaging/aur` (the `PKGBUILD`, its `allot-bin.install` messages and the
+0BSD `LICENSE` for the recipe) into a clone of the AUR's `allot-bin`, with the tag's version and
+the two Linux tarballs' checksums from their `.sha256` files. In an Arch container it writes
+`.SRCINFO`, builds the package with makepkg, runs namcap, installs it with pacman and runs each
+binary, then pushes to the AUR's `master` as Mehran, over SSH, after checking the AUR's Ed25519
+host key against the fingerprint on its home page. A change to `packaging/aur` reaches the AUR
+with the next release, or with a hand run for the current tag, which gives it the next `pkgrel`.
+
+The AUR's plain `allot` is another project's, and both install `/usr/bin/allot`, so `allot-bin`
+conflicts with it and does not claim to provide it.
+
+Before the first push, on the AUR account (aur.archlinux.org, My Account), add the public half of
+a key made for this job alone:
+
+```bash
+ssh-keygen -t ed25519 -N "" -C "allot distribute" -f aur-key
+gh secret set AUR_SSH_KEY --repo meh7an/allot < aur-key
+rm aur-key
+```
+
+Paste `aur-key.pub` into the account's SSH Public Key field, then delete it. The key can write to
+every package of the account. The first push creates the package. To build it and print what
+would be pushed, with no key:
+
+```bash
+gh workflow run distribute.yml -f tag=v0.9.0 -f channel=aur -f aur_dry_run=true
+```

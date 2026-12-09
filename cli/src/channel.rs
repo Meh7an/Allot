@@ -16,6 +16,10 @@ use crate::guard::{self, Installed};
 /// Set by the npm package's launcher (`npm/bin/allot.js`) on the allot it runs.
 pub(crate) const NPM_LAUNCHER_ENV: &str = "ALLOT_NPM_LAUNCHER";
 const CARGO_HOME_VAR: &str = "CARGO_HOME";
+/// pacman's local database, one `<name>-<version>-<release>` folder per installed package.
+const PACMAN_DB: &str = "/var/lib/pacman/local";
+/// The AUR package (`packaging/aur`). The AUR's `allot` is another project's.
+const AUR_PACKAGE: &str = "allot-bin";
 
 /// A package manager that puts its own `allot` on `PATH`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +27,7 @@ pub(crate) enum Channel {
     Homebrew,
     Npm,
     Cargo,
+    Aur,
 }
 
 impl Channel {
@@ -31,15 +36,18 @@ impl Channel {
             Self::Homebrew => "Homebrew",
             Self::Npm => "npm",
             Self::Cargo => "cargo",
+            Self::Aur => "AUR",
         }
     }
 
-    /// The command that upgrades this channel's copy, as `docs/install.md` names it.
+    /// The command that upgrades this channel's copy, as `docs/install.md` names it. AUR
+    /// helpers differ; yay is the one named, and the others take the same package name.
     pub(crate) fn upgrade(self) -> &'static str {
         match self {
             Self::Homebrew => "brew upgrade allot",
             Self::Npm => "npm install -g @meh7an/allot@latest",
             Self::Cargo => "cargo install --locked allot-cli allotd allot-mcp",
+            Self::Aur => "yay -S allot-bin",
         }
     }
 }
@@ -121,7 +129,11 @@ pub(crate) fn older_copy_of(
     installed: &Version,
     read_version: impl FnOnce(&Path) -> Option<Version>,
 ) -> Option<OlderCopy> {
-    let channel = classify(&fs::canonicalize(found).ok()?, &cargo_bin())?;
+    let channel = classify(
+        &fs::canonicalize(found).ok()?,
+        &cargo_bin(),
+        Path::new(PACMAN_DB),
+    )?;
     let version = read_version(found).filter(|version| version < installed)?;
     Some(OlderCopy {
         channel,
@@ -145,15 +157,42 @@ fn cargo_bin() -> PathBuf {
 }
 
 /// The channel of an `allot` whose real path is `resolved`: Homebrew keeps every formula in a
-/// `Cellar` folder and links it into `bin`, and cargo writes to its own `bin` folder.
-fn classify(resolved: &Path, cargo_bin: &Path) -> Option<Channel> {
+/// `Cellar` folder and links it into `bin`, pacman lists the AUR package's files in `pacman_db`,
+/// and cargo writes to its own `bin` folder.
+fn classify(resolved: &Path, cargo_bin: &Path, pacman_db: &Path) -> Option<Channel> {
     if resolved
         .components()
         .any(|part| part.as_os_str() == "Cellar")
     {
         return Some(Channel::Homebrew);
     }
+    if owned_by_aur_package(resolved, pacman_db) {
+        return Some(Channel::Aur);
+    }
     (resolved.parent() == Some(cargo_bin)).then_some(Channel::Cargo)
+}
+
+/// Whether the installed AUR package lists `resolved` among its files. Its database folder is
+/// `allot-bin-<version>-<release>`, and neither part has a hyphen, which keeps out a package such
+/// as `allot-bin-debug`. Its `files` holds each path without the leading `/`.
+fn owned_by_aur_package(resolved: &Path, pacman_db: &Path) -> bool {
+    let Some(relative) = resolved.to_str().and_then(|path| path.strip_prefix('/')) else {
+        return false;
+    };
+    let Ok(entries) = fs::read_dir(pacman_db) else {
+        return false;
+    };
+    let prefix = format!("{AUR_PACKAGE}-");
+    entries.flatten().any(|entry| {
+        let name = entry.file_name();
+        let is_package = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(&prefix))
+            .is_some_and(|release| release.matches('-').count() == 1);
+        is_package
+            && fs::read_to_string(entry.path().join("files"))
+                .is_ok_and(|files| files.lines().any(|line| line == relative))
+    })
 }
 
 /// The first `name` in `dirs`, as a shell would find it.
@@ -178,6 +217,22 @@ mod tests {
         Version::parse(text).unwrap()
     }
 
+    /// A pacman database folder that does not exist, as on every system without pacman.
+    fn no_pacman() -> PathBuf {
+        PathBuf::from("/nonexistent/pacman/local")
+    }
+
+    /// A pacman database with one package folder `name` whose `files` lists `files`.
+    fn pacman_db(name: &str, files: &[&str]) -> TempDir {
+        let db = TempDir::new();
+        let package = db.path().join(name);
+        fs::create_dir_all(&package).unwrap();
+        let listed: String = files.iter().map(|file| format!("{file}\n")).collect();
+        let text = format!("%FILES%\nusr/\nusr/bin/\n{listed}");
+        fs::write(package.join("files"), text).unwrap();
+        db
+    }
+
     #[test]
     fn test_classify_finds_homebrew_by_its_cellar_folder() {
         let cargo = Path::new("/home/me/.cargo/bin");
@@ -187,7 +242,7 @@ mod tests {
             "/home/linuxbrew/.linuxbrew/Cellar/allot/0.6.1/bin/allot",
         ] {
             assert_eq!(
-                classify(Path::new(path), cargo),
+                classify(Path::new(path), cargo, &no_pacman()),
                 Some(Channel::Homebrew),
                 "{path}"
             );
@@ -198,18 +253,60 @@ mod tests {
     fn test_classify_finds_cargo_by_its_bin_folder_only() {
         let cargo = Path::new("/home/me/.cargo/bin");
         assert_eq!(
-            classify(Path::new("/home/me/.cargo/bin/allot"), cargo),
+            classify(Path::new("/home/me/.cargo/bin/allot"), cargo, &no_pacman()),
             Some(Channel::Cargo)
         );
-        assert_eq!(classify(Path::new("/usr/bin/allot"), cargo), None);
         assert_eq!(
-            classify(Path::new("/home/me/.cargo/bin/sub/allot"), cargo),
+            classify(Path::new("/usr/bin/allot"), cargo, &no_pacman()),
             None
         );
         assert_eq!(
-            classify(Path::new("/home/me/.allot/bin/allot"), cargo),
+            classify(
+                Path::new("/home/me/.cargo/bin/sub/allot"),
+                cargo,
+                &no_pacman()
+            ),
             None
         );
+        assert_eq!(
+            classify(Path::new("/home/me/.allot/bin/allot"), cargo, &no_pacman()),
+            None
+        );
+    }
+
+    #[test]
+    fn test_classify_finds_the_aur_package_by_pacman_s_file_list() {
+        let cargo = Path::new("/home/me/.cargo/bin");
+        let db = pacman_db("allot-bin-0.9.0-1", &["usr/bin/allot"]);
+        assert_eq!(
+            classify(Path::new("/usr/bin/allot"), cargo, db.path()),
+            Some(Channel::Aur)
+        );
+        assert_eq!(
+            classify(Path::new("/usr/local/bin/allot"), cargo, db.path()),
+            None
+        );
+        assert_eq!(
+            classify(Path::new("/usr/bin/allot"), cargo, &no_pacman()),
+            None
+        );
+    }
+
+    #[test]
+    fn test_classify_ignores_other_packages_that_ship_allot() {
+        let cargo = Path::new("/home/me/.cargo/bin");
+        for name in [
+            "allot-0.15.3-1",
+            "allot-bin-debug-0.9.0-1",
+            "allot-binary-1.0-1",
+        ] {
+            let db = pacman_db(name, &["usr/bin/allot"]);
+            assert_eq!(
+                classify(Path::new("/usr/bin/allot"), cargo, db.path()),
+                None,
+                "{name}"
+            );
+        }
     }
 
     #[test]
@@ -223,6 +320,7 @@ mod tests {
             Channel::Cargo.upgrade(),
             "cargo install --locked allot-cli allotd allot-mcp"
         );
+        assert_eq!(Channel::Aur.upgrade(), "yay -S allot-bin");
     }
 
     #[test]

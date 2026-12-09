@@ -268,7 +268,8 @@ jobs:
             .github/scripts/check-completions.sh .github/scripts/npm-packages.sh \
             .github/scripts/test-npm.sh .github/scripts/publish-crates.sh \
             .github/scripts/test-cargo-install.sh .github/scripts/test-binstall.sh \
-            .github/scripts/test-update.sh .github/scripts/build-next-version.sh
+            .github/scripts/test-update.sh .github/scripts/build-next-version.sh \
+            .github/scripts/update-aur.sh .github/scripts/aur-build.sh .github/scripts/test-aur.sh
 
       - name: install.sh
         if: matrix.shell == 'sh'
@@ -416,3 +417,35 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/test-binstall.sh
+
+  # The AUR package from the latest release, through the scripts the distribute job runs, in the
+  # Arch container: makepkg, namcap, pacman, then `allot install` from /usr/bin as a user.
+  aur:
+    runs-on: ubuntu-24.04
+    container: archlinux/archlinux:base-devel
+    timeout-minutes: 15
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed git github-cli namcap jq man-db
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build and check the package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          version=${tag#v}
+          x86_64=$(bash .github/scripts/asset-sha256.sh "$tag" \
+            "allot-$version-x86_64-unknown-linux-gnu.tar.gz")
+          aarch64=$(bash .github/scripts/asset-sha256.sh "$tag" \
+            "allot-$version-aarch64-unknown-linux-gnu.tar.gz")
+          mkdir "$RUNNER_TEMP/aur"
+          bash .github/scripts/update-aur.sh "$RUNNER_TEMP/aur" "$version" "$x86_64" "$aarch64"
+          bash .github/scripts/aur-build.sh "$RUNNER_TEMP/aur" "$version"
+          cat "$RUNNER_TEMP/aur/.SRCINFO"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Install from /usr/bin as a user
+        run: |
+          runuser -u builder -- bash .github/scripts/test-aur.sh "$VERSION"

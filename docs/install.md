@@ -416,16 +416,17 @@ it does on Linux, without the panels.
 ### Homebrew, npm and cargo
 
 `~/.allot/bin` is what Claude Code, allotd and the panels run, and it updates itself whichever
-way you installed Allot. The `allot` that Homebrew, npm or cargo put on your `PATH` is another
-copy, and it changes only when its package manager upgrades it. When it is the `allot` your shell
-runs and it is older than `~/.allot/bin`, `allot update` ends with a note and `allot doctor`
-warns, each naming the command:
+way you installed Allot. The `allot` that Homebrew, npm, cargo or the AUR put on your `PATH` is
+another copy, and it changes only when its package manager upgrades it. When it is the `allot`
+your shell runs and it is older than `~/.allot/bin`, `allot update` ends with a note and
+`allot doctor` warns, each naming the command:
 
 | Installed with | Upgrade command |
 |----------------|-----------------|
 | Homebrew | `brew upgrade allot` |
 | npm | `npm install -g @meh7an/allot@latest` |
 | cargo | `cargo install --locked allot-cli allotd allot-mcp` |
+| AUR (`allot-bin`) | `yay -S allot-bin`, or the same package with another AUR helper |
 
 The cask `allot-app` says `auto_updates true` from 0.7.0, so a plain `brew upgrade` leaves
 Allot.app to update itself.

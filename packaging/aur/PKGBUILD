@@ -1,0 +1,33 @@
+# Maintainer: Mehran <hi at mehran dot tech>
+#
+# Kept in github.com/meh7an/allot as packaging/aur/PKGBUILD. Its distribute.yml sets pkgver and
+# the checksums from each release's .sha256 files, checks the build with makepkg and namcap, and
+# pushes the result here. Not the KazW/allot project that the AUR package `allot` builds.
+pkgname=allot-bin
+pkgver=0.9.0
+pkgrel=1
+pkgdesc='Coordinates heavy jobs between the Claude Code sessions on one machine'
+arch=('x86_64' 'aarch64')
+url='https://github.com/meh7an/allot'
+license=('MIT OR Apache-2.0')
+depends=('glibc' 'gcc-libs')
+# Both install /usr/bin/allot. No provides: that package is different software.
+conflicts=('allot')
+# The release's binaries, byte for byte, so they match its checksums and `allot install`'s copies.
+options=('!strip' '!debug')
+install=allot-bin.install
+source_x86_64=("$url/releases/download/v$pkgver/allot-$pkgver-x86_64-unknown-linux-gnu.tar.gz")
+source_aarch64=("$url/releases/download/v$pkgver/allot-$pkgver-aarch64-unknown-linux-gnu.tar.gz")
+sha256sums_x86_64=('641eb61b6b683736b0e50f3a57e7648f6f93a2eb0cf8ebc7faf59bbcf9eab575')
+sha256sums_aarch64=('fb3c22c3b596e2b9104ecb36ce0cc6071170246ee9d5eccae2a738093f8c8f49')
+
+package() {
+  cd "allot-$pkgver-$CARCH-unknown-linux-gnu"
+  install -Dm755 -t "$pkgdir/usr/bin" allot allotd allot-mcp
+  install -Dm644 completions/allot.bash "$pkgdir/usr/share/bash-completion/completions/allot"
+  install -Dm644 completions/_allot "$pkgdir/usr/share/zsh/site-functions/_allot"
+  install -Dm644 completions/allot.fish "$pkgdir/usr/share/fish/vendor_completions.d/allot.fish"
+  install -Dm644 allot.1 "$pkgdir/usr/share/man/man1/allot.1"
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE-MIT LICENSE-APACHE
+  install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md CHANGELOG.md
+}
