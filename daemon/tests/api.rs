@@ -543,10 +543,11 @@ async fn test_settled_long_run_is_lowered_and_the_queued_build_starts() {
         resize.cause,
         allot_shared::types::ResizeCause::MeasuredBelow
     );
+    // The window's first 10 s averages may still be ramping up to the 2 cores.
     assert!(
         resize
             .measured_cores
-            .is_some_and(|cores| (cores - 2.0).abs() < 0.01),
+            .is_some_and(|cores| (cores - 2.0).abs() < 0.1),
         "{resize:?}"
     );
 
