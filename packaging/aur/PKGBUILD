@@ -10,7 +10,7 @@ pkgdesc='Coordinates heavy jobs between the Claude Code sessions on one machine'
 arch=('x86_64' 'aarch64')
 url='https://github.com/meh7an/allot'
 license=('MIT OR Apache-2.0')
-depends=('glibc' 'gcc-libs')
+depends=('glibc' 'libgcc')
 # Both install /usr/bin/allot. No provides: that package is different software.
 conflicts=('allot')
 # The release's binaries, byte for byte, so they match its checksums and `allot install`'s copies.

@@ -27,8 +27,10 @@ fi
 page=$(man -w allot 2>/dev/null || true)
 if [ -n "$page" ]; then
   check "man finds $page"
+elif [ -f /usr/share/man/man1/allot.1.gz ]; then
+  problem 'man finds no allot page, though /usr/share/man/man1/allot.1.gz is there'
 else
-  problem 'man finds no allot page'
+  problem 'man finds no allot page, and pacman did not write /usr/share/man/man1/allot.1.gz'
 fi
 
 if allot install --no-autostart >"$work/install.log" 2>&1; then

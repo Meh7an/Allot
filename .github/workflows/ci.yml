@@ -425,8 +425,12 @@ jobs:
     container: archlinux/archlinux:base-devel
     timeout-minutes: 15
     steps:
+      # The image may keep man pages out of what pacman installs; test-aur.sh looks for ours.
       - name: Install tools
-        run: pacman -Syu --noconfirm --needed git github-cli namcap jq man-db
+        run: |
+          grep -n '^NoExtract' /etc/pacman.conf || echo "pacman.conf has no NoExtract line"
+          sed -i '/^NoExtract/d' /etc/pacman.conf
+          pacman -Syu --noconfirm --needed git github-cli namcap jq man-db
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
