@@ -231,6 +231,47 @@
                 "key": "resize.enabled",
                 "note": "Used only while resizing is on."
               }
+            },
+            {
+              "key": "resize.pins",
+              "label": "Pinned jobs",
+              "help": "Every run of a pinned job reserves its cores and is never lowered. A job is pinned by answering a resize with Pin, or with allot pins set.",
+              "control": {
+                "kind": "pin_list",
+                "fields": [
+                  {
+                    "key": "job",
+                    "label": "Job",
+                    "help": "The command and the folder it runs in, as allot history prints them.",
+                    "control": {
+                      "kind": "text"
+                    },
+                    "advanced": false,
+                    "needs_restart": false,
+                    "platforms": []
+                  },
+                  {
+                    "key": "cores",
+                    "label": "Cores",
+                    "help": "The cores every run of the job reserves.",
+                    "control": {
+                      "kind": "number",
+                      "quantity": "cores",
+                      "integer": false,
+                      "min": {
+                        "value": 0.0,
+                        "exclusive": true
+                      }
+                    },
+                    "advanced": false,
+                    "needs_restart": false,
+                    "platforms": []
+                  }
+                ]
+              },
+              "advanced": false,
+              "needs_restart": false,
+              "platforms": []
             }
           ]
         }

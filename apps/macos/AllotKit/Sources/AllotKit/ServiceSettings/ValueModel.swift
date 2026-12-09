@@ -472,8 +472,9 @@ public final class StringListModel: ValueModel {
 /// The view model of a setting, by its control and quantity.
 ///
 /// - Parameter value: The saved value, in the shape the control edits.
-/// - Returns: `nil` for a text or choice, which live only in a rule's dialog, and for a value
-///   of another shape than the control edits.
+/// - Returns: `nil` for a text or choice, which live only in a rule's dialog, for a control
+///   of a kind this build does not know, and for a value of another shape than the control
+///   edits.
 @MainActor
 public func makeValueModel(
     _ spec: SettingSpec,
@@ -498,6 +499,8 @@ public func makeValueModel(
         return SizeTableModel(spec: spec, host: host, value: rows)
     case (.ruleList, .rules(let rules)):
         return RuleListModel(spec: spec, host: host, value: rules)
+    case (.pinList, .pins(let pins)):
+        return PinListModel(spec: spec, host: host, value: pins)
     default:
         return nil
     }

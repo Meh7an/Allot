@@ -1184,7 +1184,8 @@
  */
 
 /**
- * How a setting is edited.
+ * How a setting is edited. Generated clients read a kind they do not know as `unknown`, so a
+ * later allotd can add kinds that older panels skip.
  *
  * @typedef {(
  *   | SettingControlSwitch
@@ -1194,6 +1195,8 @@
  *   | SettingControlStringList
  *   | SettingControlSizeTable
  *   | SettingControlRuleList
+ *   | SettingControlPinList
+ *   | SettingControlUnknown
  * )} SettingControl
  */
 
@@ -1290,6 +1293,24 @@
  */
 
 /**
+ * The jobs whose size is pinned, `resize.pins`, always written whole; empty while the
+ * key is not in the file. Pins are added by answering a resize, so panels edit and remove
+ * them only.
+ *
+ * @typedef {object} SettingControlPinList
+ * @property {"pin_list"} kind
+ * @property {SettingSpec[]} fields
+ *   The fields of every pin.
+ */
+
+/**
+ * A kind this build does not know, from a newer allotd.
+ *
+ * @typedef {object} SettingControlUnknown
+ * @property {"unknown"} kind
+ */
+
+/**
  * One setting: a key of `config.toml`, or a field of a table row or rule.
  *
  * @typedef {object} SettingSpec
@@ -1317,6 +1338,8 @@
  *
  * The tags end in `_value`, so the panels' generated types never share a name with
  * `SettingControl`'s: System.Text.Json's source generator warns on a repeated type name.
+ * Generated clients read a kind they do not know as `unknown`, so a later allotd can add
+ * kinds that older panels skip.
  *
  * @typedef {(
  *   | SettingValueSwitchValue
@@ -1324,6 +1347,8 @@
  *   | SettingValueListValue
  *   | SettingValueRulesValue
  *   | SettingValueRowsValue
+ *   | SettingValuePinsValue
+ *   | SettingValueUnknown
  * )} SettingValue
  */
 
@@ -1380,6 +1405,24 @@
  *   The table's key, `classes` or `presets`.
  * @property {SizeRow[]} value
  *   The rows: classes in class order, presets by name.
+ */
+
+/**
+ * The pinned jobs.
+ *
+ * @typedef {object} SettingValuePinsValue
+ * @property {"pins_value"} kind
+ * @property {string} key
+ *   The setting's key, `resize.pins`.
+ * @property {ResizePin[]} value
+ *   The pins, in file order.
+ */
+
+/**
+ * A kind this build does not know, from a newer allotd.
+ *
+ * @typedef {object} SettingValueUnknown
+ * @property {"unknown"} kind
  */
 
 /**
@@ -1599,7 +1642,7 @@
  * @typedef {(
  *   | RecordSpec
  *   | { values: readonly string[], open?: boolean }
- *   | { tag: string, variants: Readonly<Record<string, RecordSpec>> }
+ *   | { tag: string, variants: Readonly<Record<string, RecordSpec>>, open?: boolean }
  * )} DefinitionSpec
  */
 
@@ -2191,7 +2234,13 @@ const TYPES = {
           fields: { array: { type: "SettingSpec" } },
         },
       },
+      pin_list: {
+        fields: {
+          fields: { array: { type: "SettingSpec" } },
+        },
+      },
     },
+    open: true,
   },
   SettingSpec: {
     fields: {
@@ -2238,7 +2287,14 @@ const TYPES = {
           value: { array: { type: "SizeRow" } },
         },
       },
+      pins_value: {
+        fields: {
+          key: { type: "string" },
+          value: { array: { type: "ResizePin" } },
+        },
+      },
     },
+    open: true,
   },
   SettingsGroupSpec: {
     fields: {
@@ -2452,6 +2508,13 @@ function decodeDefinition(value, definition, path) {
   if ("tag" in definition) {
     const tag = object[definition.tag];
     const variant = typeof tag === "string" ? own(definition.variants, tag) : undefined;
+    // An open union reads a kind from a newer allotd as "unknown", with no fields.
+    if (variant === undefined && typeof tag === "string" && definition.open === true) {
+      /** @type {Record<string, unknown>} */
+      const unknown = {};
+      unknown[definition.tag] = "unknown";
+      return unknown;
+    }
     if (variant === undefined) {
       throw new ContractError(
         `${path}.${definition.tag}`,

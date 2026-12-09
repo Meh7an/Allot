@@ -24,6 +24,10 @@ public enum Contract {
         build(Change.self, SetRulesWire(rules: rules))
     }
 
+    public static func setPins(_ pins: [ResizePin]) -> Change {
+        build(Change.self, SetPinsWire(pins: pins))
+    }
+
     public static func setRow(table: String, row: SizeRow) -> Change {
         build(
             Change.self,
@@ -49,6 +53,13 @@ public enum Contract {
         build(
             HeavyRule.self,
             RuleWire(program: program, args: args, ruleClass: ruleClass.rawValue))
+    }
+
+    /// A pinned job: its fingerprint and the cores every run of it reserves.
+    ///
+    /// - Precondition: `cores` is finite; the models check it before they build a pin.
+    public static func pin(job: String, cores: Double) -> ResizePin {
+        build(ResizePin.self, PinWire(job: job, cores: Float(cores)))
     }
 
     /// A job profile from the numbers of a row's fields; negative and fractional values are
@@ -119,6 +130,11 @@ private struct SetRulesWire: Encodable {
     let rules: [HeavyRule]
 }
 
+private struct SetPinsWire: Encodable {
+    let kind = "set_pins"
+    let pins: [ResizePin]
+}
+
 private struct SetRowWire: Encodable {
     let kind = "set_row"
     let table: String
@@ -156,6 +172,11 @@ private struct RuleWire: Encodable {
         case args
         case ruleClass = "class"
     }
+}
+
+private struct PinWire: Encodable {
+    let job: String
+    let cores: Float
 }
 
 private struct ProfileWire: Encodable {

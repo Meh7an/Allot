@@ -92,8 +92,13 @@ public enum Format {
 
     /// `1 core`, `8 cores`, `2.5 cores`.
     public static func cores(_ cores: Float) -> String {
-        let number = upToOneDecimal(Double(cores))
+        let number = coreCount(cores)
         return number == "1" ? "1 core" : "\(number) cores"
+    }
+
+    /// A core count without its unit: `8`, `3.5`.
+    public static func coreCount(_ cores: Float) -> String {
+        upToOneDecimal(Double(cores))
     }
 
     /// A duration as `3:06`, or `1:02:03` from one hour.

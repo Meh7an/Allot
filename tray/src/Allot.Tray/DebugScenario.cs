@@ -2,6 +2,7 @@
 using System.Security;
 using System.Security.Principal;
 
+using Allot.Tray.Core.Contract;
 using Allot.Tray.Core.Daemon;
 using Allot.Tray.Core.Samples;
 using Allot.Tray.Core.ViewModels;
@@ -98,6 +99,15 @@ internal static class DebugScenario
         {
             await Task.Delay(Delay, cancellationToken).ConfigureAwait(true);
             return End(lease);
+        }
+
+        public async Task<AnswerResult> AnswerAsync(
+            long lease,
+            ResizeAnswer answer,
+            CancellationToken cancellationToken)
+        {
+            await Task.Delay(Delay, cancellationToken).ConfigureAwait(true);
+            return AnswerResult.Refused("no allotd answers in a scenario");
         }
 
         private StopResult End(long lease)

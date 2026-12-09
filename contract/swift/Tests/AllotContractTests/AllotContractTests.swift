@@ -202,6 +202,24 @@ func fixtureDecodesWithoutDroppingMembers(name: String) throws {
     #expect(progress.gpuAvgPct == 0.5)
 }
 
+@Test func unknownSettingControlAndValueKindsReadAsUnknown() throws {
+    let spec = try #require(String(data: fixtureData("settings-spec"), encoding: .utf8))
+    let state = try #require(String(data: fixtureData("settings-state"), encoding: .utf8))
+    let slider = spec.replacingOccurrences(of: "\"kind\": \"switch\"", with: "\"kind\": \"slider\"")
+    let dial = state.replacingOccurrences(
+        of: "\"kind\": \"switch_value\"",
+        with: "\"kind\": \"dial_value\""
+    )
+
+    #expect(slider != spec)
+    #expect(dial != state)
+    let decodedSpec = try JSONDecoder().decode(SettingsSpec.self, from: Data(slider.utf8))
+    let controls = decodedSpec.pages.flatMap(\.groups).flatMap(\.settings).map(\.control)
+    #expect(controls.contains(.unknown))
+    let decodedState = try JSONDecoder().decode(SettingsState.self, from: Data(dial.utf8))
+    #expect(decodedState.values.contains(.unknown))
+}
+
 @Test func unknownEnumValuesAndPhasesAreRejected() throws {
     let state = try #require(String(data: fixtureData("remove-response"), encoding: .utf8))
     let benchmark = try #require(String(data: fixtureData("ui-state-benchmark"), encoding: .utf8))

@@ -110,6 +110,12 @@ public sealed class FlyoutModel : Observable
         return false;
     }
 
+    /// <summary>
+    /// Tells Narrator something that happened outside any card's text, such as an answer that went
+    /// through.
+    /// </summary>
+    public void Announce(string text) => Announced?.Invoke(text);
+
     public void ApplyBanner(ServiceBanner? banner) => Banner = banner ?? ServiceBanner.Hidden;
 
     public void ApplyUpdate(UpdateView view) =>

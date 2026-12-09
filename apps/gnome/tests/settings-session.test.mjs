@@ -58,6 +58,30 @@ test("the fixture loads every setting with its view model", async () => {
   assert.deepEqual(session.saveStatus, { kind: "saved" });
 });
 
+test("the pin list and kinds from a newer allotd are left off the page", async () => {
+  const state = fixtureState((json) => {
+    const resize = json.spec.pages[0].groups.find(
+      (/** @type {{ id: string }} */ group) => group.id === "resize",
+    );
+    resize.settings.push({
+      key: "resize.future",
+      label: "Future",
+      help: "A kind this panel does not know.",
+      control: { kind: "dial", stops: 3 },
+      advanced: false,
+      needs_restart: false,
+      platforms: [],
+    });
+    json.values.push({ kind: "dial_value", key: "resize.future", value: 2 });
+  });
+  const { session } = await loaded({ state });
+
+  assert.equal(session.status, "ready");
+  assert.equal(session.setting("resize.pins"), undefined);
+  assert.equal(session.setting("resize.future"), undefined);
+  as(session.setting("resize.margin_pct"), NumberModel);
+});
+
 test("the Linux and Windows groups show only on their platform", async () => {
   const linux = await loaded({ platform: "linux" });
   const windows = await loaded({ platform: "windows" });

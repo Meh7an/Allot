@@ -2,6 +2,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Numerics;
 
+using Allot.Tray.Core.Contract;
 using Allot.Tray.Core.ViewModels;
 
 using Microsoft.UI.Composition;
@@ -127,6 +128,11 @@ public sealed partial class FlyoutShell : UserControl, IFlyoutContent
     /// A press of a card's Remove, with its lease.
     /// </summary>
     public event Action<long>? RemovePressed;
+
+    /// <summary>
+    /// A press of a card's More, Keep or Pin, with its lease and the answer.
+    /// </summary>
+    public event Action<long, ResizeAnswer>? AnswerPressed;
 
     /// <summary>
     /// Esc on a card's Kill?, or focus leaving it, with its lease.
@@ -722,6 +728,23 @@ public sealed partial class FlyoutShell : UserControl, IFlyoutContent
     {
         FirstRunDonePressed?.Invoke();
         _ = DispatcherQueue.TryEnqueue(FocusFirst);
+    }
+
+    // The strip leaves with the press, so focus goes back to the header.
+    private void OnAnswerClick(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is { } row && sender is Button { Tag: string tag })
+        {
+            AnswerPressed?.Invoke(
+                row.LeaseId,
+                tag switch
+                {
+                    "more" => ResizeAnswer.More,
+                    "keep" => ResizeAnswer.Keep,
+                    _ => ResizeAnswer.Pin,
+                });
+            _ = DispatcherQueue.TryEnqueue(FocusFirst);
+        }
     }
 
     private void OnRemoveClick(object sender, RoutedEventArgs e)

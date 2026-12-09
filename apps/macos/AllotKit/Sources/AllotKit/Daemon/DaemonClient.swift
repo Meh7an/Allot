@@ -11,7 +11,7 @@ public protocol UpdateChecker: Sendable {
 
 /// HTTP client for the daemon routes the app uses. It never starts allotd by itself; that is
 /// the user's Start service.
-public actor DaemonClient: JobStopper, SettingsClient, UpdateChecker {
+public actor DaemonClient: JobStopper, JobAnswerer, SettingsClient, UpdateChecker {
     private static let log = Logger(subsystem: "tech.mehran.allot", category: "daemon")
 
     private static let requestTimeout: TimeInterval = 3
@@ -215,6 +215,42 @@ public actor DaemonClient: JobStopper, SettingsClient, UpdateChecker {
     public func remove(_ lease: Int64) async throws -> StopResult {
         try await stop(
             "leases/\(lease)/remove", as: RemoveResponse.self, ended: StopResult.removed)
+    }
+
+    /// `POST /leases/{id}/answer`: the user's answer to a resize, sent as the user and never
+    /// with `cores`, so allotd takes the cores the lease asked for.
+    public func answer(_ lease: Int64, _ answer: ResizeAnswer) async throws -> AnswerResult {
+        do {
+            guard let (data, response) = try await sendWithToken(
+                "POST", "leases/\(lease)/answer", timeout: Self.updateTimeout,
+                body: Self.encode(AnswerBody(answer: answer)))
+            else {
+                return .refused("the service's token file is missing")
+            }
+            switch response.statusCode {
+            case 200:
+                guard let value = try? JSONDecoder().decode(AnswerResponse.self, from: data) else {
+                    return .refused("the service's answer could not be read")
+                }
+                return .taken(value)
+            case 403, 404, 409, 422:
+                // allotd words these itself, for example "lease 42 already holds 8 cores".
+                let body = String(decoding: data, as: UTF8.self)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                return .refused(body.isEmpty ? "the service refused" : body)
+            case 401:
+                return .refused("the service refused the token")
+            case 503:
+                return .refused("the service has just started; try again")
+            default:
+                return .refused("the service answered \(response.statusCode)")
+            }
+        } catch let error as URLError {
+            try Self.rethrowCancellation(error)
+            return .refused(error.code == .timedOut
+                ? "the service did not answer within \(Int(Self.updateTimeout)) s"
+                : "the service is not running")
+        }
     }
 
     /// The reason in an error body of the kill or remove route, for a card that already names
@@ -435,6 +471,10 @@ public actor DaemonClient: JobStopper, SettingsClient, UpdateChecker {
 
 private struct ShutdownBody: Encodable {
     let by: StoppedBy
+}
+
+private struct AnswerBody: Encodable {
+    let answer: ResizeAnswer
 }
 
 private struct AnnounceBody: Encodable {

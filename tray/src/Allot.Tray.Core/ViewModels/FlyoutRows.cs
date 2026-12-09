@@ -151,6 +151,24 @@ public sealed class JobCardRow : FlyoutRow
 
     public DetailIcon Icon => _card.Icon;
 
+    public bool HasAnswers => _card.Answers is not null;
+
+    public bool HasMore => _card.Answers?.More is not null;
+
+    public string MoreName => _card.Answers?.More?.Name ?? "";
+
+    public string MoreTooltip => _card.Answers?.More?.Tooltip ?? "";
+
+    public string KeepName => _card.Answers?.Keep.Name ?? "";
+
+    public string KeepTooltip => _card.Answers?.Keep.Tooltip ?? "";
+
+    public string PinLabel => _card.Answers?.Pin.Label ?? "";
+
+    public string PinName => _card.Answers?.Pin.Name ?? "";
+
+    public string PinTooltip => _card.Answers?.Pin.Tooltip ?? "";
+
     public bool HasSteps => _card.Steps is not null;
 
     public BenchmarkStep Step => _card.Steps?.Current ?? BenchmarkStep.Drain;
@@ -201,6 +219,15 @@ public sealed class JobCardRow : FlyoutRow
         Changed(old.IsEnded != fresh.IsEnded, nameof(IsEnded));
         Changed(old.IsStruck != fresh.IsStruck, nameof(IsStruck));
         Changed(old.Icon != fresh.Icon, nameof(Icon));
+        Changed(old.Answers != fresh.Answers, nameof(HasAnswers));
+        Changed(old.Answers?.More != fresh.Answers?.More, nameof(HasMore));
+        Changed(old.Answers?.More != fresh.Answers?.More, nameof(MoreName));
+        Changed(old.Answers?.More != fresh.Answers?.More, nameof(MoreTooltip));
+        Changed(old.Answers?.Keep != fresh.Answers?.Keep, nameof(KeepName));
+        Changed(old.Answers?.Keep != fresh.Answers?.Keep, nameof(KeepTooltip));
+        Changed(old.Answers?.Pin != fresh.Answers?.Pin, nameof(PinLabel));
+        Changed(old.Answers?.Pin != fresh.Answers?.Pin, nameof(PinName));
+        Changed(old.Answers?.Pin != fresh.Answers?.Pin, nameof(PinTooltip));
         Changed((old.Steps is null) != (fresh.Steps is null), nameof(HasSteps));
         Changed(old.Steps?.Current != fresh.Steps?.Current, nameof(Step));
         Changed(old.Steps?.QuietTicks != fresh.Steps?.QuietTicks, nameof(QuietTicks));

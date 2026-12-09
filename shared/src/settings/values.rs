@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::{SettingControl, SettingsSpec};
 use crate::{
-    config::{Config, HeavyRule, Sizing},
+    config::{Config, HeavyRule, ResizePin, Sizing},
     types::{JobClass, JobProfile},
 };
 
@@ -13,7 +13,10 @@ use crate::{
 ///
 /// The tags end in `_value`, so the panels' generated types never share a name with
 /// [`SettingControl`]'s: System.Text.Json's source generator warns on a repeated type name.
+/// Generated clients read a kind they do not know as `unknown`, so a later allotd can add
+/// kinds that older panels skip.
 #[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
+#[cfg_attr(any(feature = "schema", test), schemars(extend("x-open-enum" = true)))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 #[non_exhaustive]
@@ -57,6 +60,14 @@ pub enum SettingValue {
         key: String,
         /// The rows: classes in class order, presets by name.
         value: Vec<SizeRow>,
+    },
+    /// The pinned jobs.
+    #[serde(rename = "pins_value")]
+    Pins {
+        /// The setting's key, `resize.pins`.
+        key: String,
+        /// The pins, in file order.
+        value: Vec<ResizePin>,
     },
 }
 
@@ -113,6 +124,10 @@ impl SettingValue {
                     SettingControl::SizeTable { .. } => {
                         size_rows(config, &key).map(|value| Self::Rows { key, value })
                     }
+                    SettingControl::PinList { .. } => Some(Self::Pins {
+                        key,
+                        value: config.resize.pins.clone(),
+                    }),
                     // Text and choices are only fields of rules, never settings on a page.
                     SettingControl::Text { .. } | SettingControl::Choice { .. } => None,
                 }
@@ -127,7 +142,8 @@ impl SettingValue {
             | Self::Number { key, .. }
             | Self::List { key, .. }
             | Self::Rules { key, .. }
-            | Self::Rows { key, .. } => key,
+            | Self::Rows { key, .. }
+            | Self::Pins { key, .. } => key,
         }
     }
 }
@@ -194,6 +210,7 @@ mod tests {
                     | (SettingControl::StringList { .. }, SettingValue::List { .. })
                     | (SettingControl::RuleList { .. }, SettingValue::Rules { .. })
                     | (SettingControl::SizeTable { .. }, SettingValue::Rows { .. })
+                    | (SettingControl::PinList { .. }, SettingValue::Pins { .. })
             );
             assert!(matches, "{} has a value of the wrong kind", setting.key);
         }

@@ -115,7 +115,7 @@ public final class RuleListModel: ValueModel {
     }
 
     /// `[<index>]` or `[<index>].<field>`.
-    private static func parse(_ text: String) -> (index: Int, field: String?)? {
+    static func parse(_ text: String) -> (index: Int, field: String?)? {
         guard text.hasPrefix("["), let close = text.firstIndex(of: "]") else {
             return nil
         }

@@ -1076,6 +1076,22 @@ export class RuleDraft {
     }
 }
 /**
+ * The control kinds this panel edits on a page. Any other, such as the pin list or a kind from a
+ * newer allotd, which decodes as "unknown", is left off the page.
+ *
+ * @type {ReadonlySet<string>}
+ */
+const EDITED_KINDS = new Set(["switch", "number", "string_list", "size_table", "rule_list"]);
+/**
+ * Whether this panel draws `spec` on a page.
+ *
+ * @param {SettingSpec} spec
+ * @returns {boolean}
+ */
+export function isEdited(spec) {
+    return EDITED_KINDS.has(spec.control.kind);
+}
+/**
  * The view model of a setting, by its control and quantity.
  *
  * @param {SettingSpec} spec
@@ -1108,6 +1124,9 @@ export function valueModel(spec, host, value) {
         case "text":
         case "choice":
             throw new Error(`${spec.key}: ${control.kind} values live only in a rule's dialog`);
+        case "pin_list":
+        case "unknown":
+            throw new Error(`${spec.key}: this panel does not edit ${control.kind}`);
     }
 }
 /**

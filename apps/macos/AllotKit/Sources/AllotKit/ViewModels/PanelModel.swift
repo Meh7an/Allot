@@ -22,8 +22,8 @@ public enum PanelMode: Sendable, Equatable {
 }
 
 /// The state the panel and the menu bar item render: the latest snapshot, the Resources card,
-/// the service-down banner, the newer app release, the panel's mode, the Kill and Remove of
-/// each card, and the settings and login item behind the menus and the first-run card.
+/// the service-down banner, the newer app release, the panel's mode, the Kill, Remove and
+/// resize answers of each card, and the settings and login item behind the menus and the first-run card.
 @MainActor
 @Observable
 public final class PanelModel {
@@ -62,6 +62,9 @@ public final class PanelModel {
     /// Sends Kill and Remove; without one, presses only change the cards.
     @ObservationIgnored public var stopper: (any JobStopper)?
 
+    /// Sends the answers to a resize; without one, answers do nothing.
+    @ObservationIgnored public var answerer: (any JobAnswerer)?
+
     /// The app's login item; without one, Launch at login stays off.
     @ObservationIgnored public var loginItem: (any LoginItem)? {
         didSet {
@@ -97,6 +100,9 @@ public final class PanelModel {
     /// Called when allotd has answered a Kill or Remove, so the caller can poll at once.
     @ObservationIgnored public var onStopAnswered: ((Int64, StopKind, StopResult) -> Void)?
 
+    /// Called when allotd has answered an answer to a resize, so the caller can poll at once.
+    @ObservationIgnored public var onAnswerDone: ((Int64, ResizeAnswer, AnswerResult) -> Void)?
+
     /// Says something to VoiceOver; called only while the panel is open.
     @ObservationIgnored public var onAnnounce: ((String) -> Void)?
 
@@ -104,6 +110,7 @@ public final class PanelModel {
     @ObservationIgnored public var frozenStops: [Int64: StopView] = [:]
 
     private let stops: JobStops
+    private let answers = JobAnswers()
     private let clock: StateClock
     @ObservationIgnored private var status = ServiceStatus.starting
     @ObservationIgnored private var shown: UiState?
@@ -155,6 +162,7 @@ public final class PanelModel {
         clock.received(result.state)
         if let live = result.state {
             stops.observe(live)
+            answers.observe(live)
         } else {
             stops.cancelConfirms()
         }
@@ -216,6 +224,7 @@ public final class PanelModel {
             state: shown,
             jobs: jobs,
             stops: frozenStops.isEmpty ? stops.views : frozenStops,
+            answers: answers.views,
             nowMs: clock.nowMs,
             firstRun: FirstRunState(
                 isDone: settings.firstRunDone, login: login,
@@ -317,6 +326,10 @@ public final class PanelModel {
     @discardableResult
     public func pressKill(_ lease: Int64) -> Task<Void, Never>? {
         frozenStops = [:]
+        // A card answering a resize has no Kill.
+        guard !answers.isSending(lease) else {
+            return nil
+        }
         let press = stops.pressKill(lease)
         refresh()
         guard press == .send else {
@@ -335,6 +348,41 @@ public final class PanelModel {
         let sends = stops.pressRemove(lease)
         refresh()
         return sends ? send(lease, .remove) : nil
+    }
+
+    /// A press of More, Keep or Pin under a running job's resize line.
+    ///
+    /// - Returns: The request to allotd when the press sends one, for the tests to await.
+    @discardableResult
+    public func pressAnswer(_ lease: Int64, _ answer: ResizeAnswer) -> Task<Void, Never>? {
+        frozenStops = [:]
+        // Kill and an answer never run together on one card.
+        guard let answerer, stops.views[lease] == nil,
+            let job = shown?.active.first(where: { $0.lease.id == lease }),
+            answers.press(lease)
+        else {
+            return nil
+        }
+        let name = job.process?.name ?? job.lease.label
+        refresh()
+        return Task { [weak self] in
+            let result: AnswerResult
+            do {
+                result = try await answerer.answer(lease, answer)
+            } catch {
+                // Only an app quitting cancels an answer.
+                return
+            }
+            guard let self else {
+                return
+            }
+            answers.finished(lease, result)
+            refresh()
+            if result.answered && isPanelOpen {
+                onAnnounce?(result.announcement(answer, name: name))
+            }
+            onAnswerDone?(lease, answer, result)
+        }
     }
 
     /// Whether a Kill? confirm is up, which Esc cancels before it closes the panel.

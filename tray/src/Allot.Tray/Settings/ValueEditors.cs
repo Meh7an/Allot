@@ -1,6 +1,7 @@
 using Allot.Tray.Core.Contract;
 using Allot.Tray.Core.ServiceSettings;
 
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
 namespace Allot.Tray.Settings;
@@ -29,15 +30,17 @@ internal sealed record PageContext(
 internal static class ValueEditors
 {
     /// <summary>
-    /// The rows of <paramref name="model"/>: one, or two for a duration with an off switch.
+    /// The rows of <paramref name="model"/>: one, or two for a duration with an off switch; the
+    /// pinned jobs are one list card. A model this window has no editor for gets none.
     /// </summary>
-    public static IReadOnlyList<SettingRow> For(ValueModel model, PageContext context) =>
+    public static IReadOnlyList<UIElement> For(ValueModel model, PageContext context) =>
         model switch
         {
             SwitchModel switchModel => [SwitchRow(switchModel, context)],
             DurationModel { Off: { } off } duration => OffDurationRows(duration, off, context),
             NumberModel number => [NumberRow(number, context, model.Key)],
             StringListModel list => [ChipsRow(list, context)],
+            PinListModel pins => [new PinListCard(context, pins).Root],
             _ => [],
         };
 

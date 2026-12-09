@@ -34,7 +34,7 @@ public sealed record StopResult(bool Ended, string Text, long? EndedAtMs = null)
 }
 
 /// <summary>
-/// Ends leases on the user's behalf: <see cref="DaemonClient"/>, or a fake for the Debug
+/// Ends leases and answers their resizes on the user's behalf: <see cref="DaemonClient"/>, or a fake for the Debug
 /// scenarios. Only cancellation throws.
 /// </summary>
 public interface IJobStopper
@@ -48,4 +48,12 @@ public interface IJobStopper
     /// <c>POST /leases/{id}/remove</c>.
     /// </summary>
     Task<StopResult> RemoveAsync(long lease, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// <c>POST /leases/{id}/answer</c>: answers allotd's resize of a running lease.
+    /// </summary>
+    Task<AnswerResult> AnswerAsync(
+        long lease,
+        ResizeAnswer answer,
+        CancellationToken cancellationToken);
 }

@@ -11,7 +11,8 @@ public static class ValueModels
     /// The view model of <paramref name="spec"/> holding <paramref name="value"/>.
     /// </summary>
     /// <returns><c>null</c> when the value is not of the kind the control edits, or the control
-    /// is a text or a choice, which live only in a rule's dialog.</returns>
+    /// is a text or a choice, which live only in a rule's dialog, or is of a kind this panel
+    /// does not know (a newer allotd's).</returns>
     public static ValueModel? Create(SettingSpec spec, IValueHost host, SettingValue value) =>
         (spec.Control, value) switch
         {
@@ -25,6 +26,9 @@ public static class ValueModels
                 new SizeTableModel(spec, host, rowsValue.Value),
             (SettingControl.RuleList, SettingValue.RulesValue rulesValue) =>
                 new RuleListModel(spec, host, rulesValue.Value),
+            (SettingControl.PinList pins, SettingValue.PinsValue pinsValue)
+                when PinListModel.CoresFieldOf(pins) is not null =>
+                new PinListModel(spec, host, pinsValue.Value),
             _ => null,
         };
 
@@ -59,6 +63,7 @@ public static class ValueModels
         SettingValue.ListValue listValue => listValue.Key,
         SettingValue.RulesValue rulesValue => rulesValue.Key,
         SettingValue.RowsValue rowsValue => rowsValue.Key,
+        SettingValue.PinsValue pinsValue => pinsValue.Key,
         _ => null,
     };
 }

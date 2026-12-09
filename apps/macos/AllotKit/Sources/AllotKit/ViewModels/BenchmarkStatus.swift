@@ -20,6 +20,9 @@ public enum DetailIcon: Sendable, Equatable {
 
     /// The green check of a finished benchmark; the line wraps.
     case check
+
+    /// The up-and-down arrows of a resized running job; the line wraps.
+    case resize
 }
 
 /// The stepper under a benchmark's status line.

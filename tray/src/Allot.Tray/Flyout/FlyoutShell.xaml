@@ -396,6 +396,14 @@
                     Foreground="{ThemeResource AllotRunningBrush}"
                     Text="{StaticResource AllotGlyphCheckmarkCircleFilled}"
                     Visibility="{x:Bind local:FlyoutShell.ShowsIcon(Icon, 'Check'), Mode=OneWay}" />
+                  <TextBlock
+                    Margin="0,1,0,0"
+                    VerticalAlignment="Top"
+                    Style="{StaticResource AllotInlineIconStyle}"
+                    FontFamily="{StaticResource AllotSystemIconFontFamily}"
+                    Foreground="{ThemeResource AllotTextSecondaryBrush}"
+                    Text="{StaticResource AllotResizeGlyph}"
+                    Visibility="{x:Bind local:FlyoutShell.ShowsIcon(Icon, 'Resize'), Mode=OneWay}" />
                   <!-- Stopped and Removed lead with a semibold word in full ink. -->
                   <TextBlock
                     Grid.Column="1"
@@ -425,6 +433,66 @@
                     Text="{x:Bind Time, Mode=OneWay}"
                     Visibility="{x:Bind TimeIsWarning, Mode=OneWay}" />
                 </Grid>
+
+                <!-- The answer strip: More, Keep and Pin, until the run is held. -->
+                <StackPanel
+                  Margin="20,4,8,0"
+                  Orientation="Horizontal"
+                  Spacing="4"
+                  Visibility="{x:Bind HasAnswers, Mode=OneWay}">
+                    <Button
+                      Padding="8,0,8,0"
+                      MinHeight="24"
+                      CornerRadius="{StaticResource AllotControlCornerRadius}"
+                      Tag="more"
+                      AutomationProperties.Name="{x:Bind MoreName, Mode=OneWay}"
+                      ToolTipService.ToolTip="{x:Bind MoreTooltip, Mode=OneWay}"
+                      Click="OnAnswerClick"
+                      Visibility="{x:Bind HasMore, Mode=OneWay}">
+                      <Button.Resources>
+                        <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="AllotMenuHoverBrush" />
+                        <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="AllotMenuHoverBrush" />
+                      </Button.Resources>
+                      <TextBlock
+                        Style="{StaticResource AllotBodyTextStyle}"
+                        Foreground="{ThemeResource AllotTextSecondaryBrush}"
+                        Text="More" />
+                    </Button>
+                    <Button
+                      Padding="8,0,8,0"
+                      MinHeight="24"
+                      CornerRadius="{StaticResource AllotControlCornerRadius}"
+                      Tag="keep"
+                      AutomationProperties.Name="{x:Bind KeepName, Mode=OneWay}"
+                      ToolTipService.ToolTip="{x:Bind KeepTooltip, Mode=OneWay}"
+                      Click="OnAnswerClick">
+                      <Button.Resources>
+                        <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="AllotMenuHoverBrush" />
+                        <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="AllotMenuHoverBrush" />
+                      </Button.Resources>
+                      <TextBlock
+                        Style="{StaticResource AllotBodyTextStyle}"
+                        Foreground="{ThemeResource AllotTextSecondaryBrush}"
+                        Text="Keep" />
+                    </Button>
+                    <Button
+                      Padding="8,0,8,0"
+                      MinHeight="24"
+                      CornerRadius="{StaticResource AllotControlCornerRadius}"
+                      Tag="pin"
+                      AutomationProperties.Name="{x:Bind PinName, Mode=OneWay}"
+                      ToolTipService.ToolTip="{x:Bind PinTooltip, Mode=OneWay}"
+                      Click="OnAnswerClick">
+                      <Button.Resources>
+                        <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="AllotMenuHoverBrush" />
+                        <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="AllotMenuHoverBrush" />
+                      </Button.Resources>
+                      <TextBlock
+                        Style="{StaticResource AllotBodyTextStyle}"
+                        Foreground="{ThemeResource AllotTextSecondaryBrush}"
+                        Text="{x:Bind PinLabel, Mode=OneWay}" />
+                    </Button>
+                </StackPanel>
 
                 <!-- A benchmark's Drain / Quiet / Run stepper. -->
                 <local:BenchmarkStepper

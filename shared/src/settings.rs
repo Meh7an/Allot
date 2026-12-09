@@ -80,8 +80,10 @@ pub struct SettingSpec {
     pub requires: Option<Requirement>,
 }
 
-/// How a setting is edited.
+/// How a setting is edited. Generated clients read a kind they do not know as `unknown`, so a
+/// later allotd can add kinds that older panels skip.
 #[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
+#[cfg_attr(any(feature = "schema", test), schemars(extend("x-open-enum" = true)))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -158,6 +160,13 @@ pub enum SettingControl {
         /// The list while the key is not in the file.
         default: Vec<HeavyRule>,
         /// The fields of every rule.
+        fields: Vec<SettingSpec>,
+    },
+    /// The jobs whose size is pinned, `resize.pins`, always written whole; empty while the
+    /// key is not in the file. Pins are added by answering a resize, so panels edit and remove
+    /// them only.
+    PinList {
+        /// The fields of every pin.
         fields: Vec<SettingSpec>,
     },
 }
@@ -465,8 +474,34 @@ fn resize_group(resize: &ResizeConfig) -> SettingsGroupSpec {
                 ),
             )
             .requires(RESIZE_KEY, RESIZE_NOTE),
+            setting(
+                "resize.pins",
+                "Pinned jobs",
+                "Every run of a pinned job reserves its cores and is never lowered. A job is \
+                 pinned by answering a resize with Pin, or with allot pins set.",
+                SettingControl::PinList {
+                    fields: pin_fields(),
+                },
+            ),
         ],
     )
+}
+
+fn pin_fields() -> Vec<SettingSpec> {
+    vec![
+        setting(
+            "job",
+            "Job",
+            "The command and the folder it runs in, as allot history prints them.",
+            SettingControl::Text { pattern: None },
+        ),
+        setting(
+            "cores",
+            "Cores",
+            "The cores every run of the job reserves.",
+            field_number(Quantity::Cores, None, Limits::default().above(0.0)),
+        ),
+    ]
 }
 
 fn sizes(config: &Config) -> SettingsPageSpec {
@@ -1153,7 +1188,7 @@ mod tests {
     use std::{collections::BTreeSet, fs, path::PathBuf};
 
     use super::*;
-    use crate::Error;
+    use crate::{Error, config::ResizePin};
 
     fn spec() -> SettingsSpec {
         SettingsSpec::new()
@@ -1199,6 +1234,11 @@ mod tests {
         for sizing in sizings {
             sizing.min_cores = Some(sizing.minimum());
         }
+        // The file leaves the pin list out while it is empty.
+        config.resize.pins = vec![ResizePin {
+            job: "cargo build|".into(),
+            cores: 2.0,
+        }];
         let mut keys = BTreeSet::new();
         leaf_keys("", &toml::Value::try_from(&config).unwrap(), &mut keys);
         keys
@@ -1217,7 +1257,7 @@ mod tests {
                         }
                     }
                 }
-                SettingControl::RuleList { fields, .. } => {
+                SettingControl::RuleList { fields, .. } | SettingControl::PinList { fields } => {
                     for field in fields {
                         keys.insert(format!("{key}[].{}", field.key));
                     }
@@ -1293,7 +1333,8 @@ mod tests {
             }
             let fields = match &setting.control {
                 SettingControl::SizeTable { fields, .. }
-                | SettingControl::RuleList { fields, .. } => fields.as_slice(),
+                | SettingControl::RuleList { fields, .. }
+                | SettingControl::PinList { fields } => fields.as_slice(),
                 _ => &[],
             };
             for field in fields {
@@ -1377,6 +1418,8 @@ mod tests {
                 SettingControl::RuleList { default, .. } => {
                     insert(&mut document, key, toml::Value::try_from(default).unwrap());
                 }
+                // No job is pinned by default, and the file leaves the empty list out.
+                SettingControl::PinList { .. } => {}
                 other => panic!("{key}: no TOML spelling for {other:?}"),
             }
         }
@@ -1571,9 +1614,11 @@ mod tests {
             assert_eq!(documented, expected, "docs/runbook.md default of {key}");
             checked += 1;
         }
+        // The pin list has no default to compare: no job is pinned until one is.
         let resize_keys = spec
             .settings()
             .filter(|setting| setting.key.starts_with("resize."))
+            .filter(|setting| !matches!(setting.control, SettingControl::PinList { .. }))
             .count();
         assert_eq!(checked, resize_keys, "one runbook row per resize key");
     }

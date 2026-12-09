@@ -1,3 +1,5 @@
+using System.Globalization;
+
 using Allot.Tray.Core.Contract;
 
 namespace Allot.Tray.Core.ViewModels;
@@ -85,12 +87,14 @@ public enum CardAction
 /// <c>Kill cargo.exe</c>.</param>
 /// <param name="IsEnded">The job has ended (stopped, removed, finished, ended by allotd): the tile,
 /// command and chip show at 50%.</param>
-/// <param name="IsStruck">The command is struck through: stopped or removed, not finished.</param>
 /// <param name="Icon">The detail line's leading icon; with one, the line wraps instead of
 /// truncating.</param>
 /// <param name="Steps">A benchmark's Drain / Quiet / Run stepper, or <c>null</c> for none.</param>
-/// <param name="Announcement">What Narrator says when a stop ends or is refused, for example
-/// <c>Stopped cargo.exe · Claude was notified</c>; empty otherwise.</param>
+/// <param name="Announcement">What Narrator says when a stop ends or is refused, or an answer is
+/// refused, for example <c>Stopped cargo.exe · Claude was notified</c>; empty otherwise.</param>
+/// <param name="IsStruck">The command is struck through: stopped or removed, not finished.</param>
+/// <param name="Answers">The More, Keep and Pin buttons under the detail line, or <c>null</c> for
+/// none.</param>
 public sealed record JobCard(
     string Tile,
     bool IsQueued,
@@ -112,7 +116,8 @@ public sealed record JobCard(
     DetailIcon Icon = DetailIcon.None,
     BenchmarkSteps? Steps = null,
     string Announcement = "",
-    bool IsStruck = false)
+    bool IsStruck = false,
+    AnswerStrip? Answers = null)
 {
     // A queued job this close to its start reads "starts next".
     private const ulong StartsNextSecs = 60;
@@ -123,13 +128,16 @@ public sealed record JobCard(
     /// away.</param>
     /// <param name="stop">A Kill under way or done in this flyout, or <c>null</c>; ignored for
     /// last known state.</param>
+    /// <param name="answer">An answer to a resize under way or refused in this flyout, or
+    /// <c>null</c>; ignored for last known state.</param>
     public static JobCard ForActive(
         ActiveJob job,
         long nowMs,
         bool lastKnown,
-        StopView? stop = null)
+        StopView? stop = null,
+        AnswerView? answer = null)
     {
-        var card = ActiveCard(job, nowMs, lastKnown, stop);
+        var card = ActiveCard(job, nowMs, lastKnown, stop, answer);
         if (!card.IsBenchmark)
         {
             return card;
@@ -176,7 +184,8 @@ public sealed record JobCard(
         ActiveJob job,
         long nowMs,
         bool lastKnown,
-        StopView? stop)
+        StopView? stop,
+        AnswerView? answer)
     {
         var lease = job.Lease;
         var process = job.Process;
@@ -241,7 +250,7 @@ public sealed record JobCard(
 
         if (stop is not { Kind: StopKind.Kill })
         {
-            return card;
+            return stop is null && !benchmark ? Resized(card, job, name, nowMs, answer) : card;
         }
 
         switch (stop.Phase)
@@ -294,6 +303,132 @@ public sealed record JobCard(
                     Announcement = $"Stopped {name}{Notified(stop.Message)}",
                 };
         }
+    }
+
+    // A running card with a resize, or a hold left by an answer: the detail line becomes the
+    // resize line, with the usual text in its tooltip, and allotd's measured resize gets the
+    // answer strip until the run is held.
+    private static JobCard Resized(
+        JobCard card,
+        ActiveJob job,
+        string name,
+        long nowMs,
+        AnswerView? answer)
+    {
+        if (answer is { Phase: AnswerPhase.Sending })
+        {
+            return card with
+            {
+                Detail = "Answering…",
+                DetailTooltip = "",
+                Icon = DetailIcon.Resize,
+                Action = CardAction.None,
+                ActionName = "",
+            };
+        }
+
+        var lease = job.Lease;
+        var hold = lease.ResizeHold;
+        var last = lease.Resizes.Count > 0 ? lease.Resizes[^1] : null;
+        var now = lease.Profile.Cores;
+        var text = ResizeText(hold, last, now);
+        if (text.Length == 0 && answer is null)
+        {
+            return card;
+        }
+
+        var tooltip = card.DetailTooltip;
+        if (hold is null && last is not null)
+        {
+            var ago = Format.Minutes((ulong)Seconds(nowMs - last.AtMs));
+            tooltip += $"\n{ResizeVerb(last.Cause)} by allotd {ago} ago";
+        }
+        else if (hold == ResizeHold.Held)
+        {
+            tooltip += "\nallotd no longer resizes this run";
+        }
+        else if (hold == ResizeHold.Pinned)
+        {
+            tooltip += $"\nEvery run of this job reserves {Format.Cores(now)}";
+        }
+
+        card = card with { Detail = text, DetailTooltip = tooltip, Icon = DetailIcon.Resize };
+        if (hold is null && last is { Cause: ResizeCause.MeasuredBelow or ResizeCause.MeasuredAbove }
+            && lease is { Kind: LeaseKind.Normal, MinCores: not null })
+        {
+            card = card with { Answers = Strip(lease, last, name) };
+        }
+
+        return answer is not { Phase: AnswerPhase.Failed }
+            ? card
+            : card with
+            {
+                Detail = $"Not answered: {answer.Message}",
+                DetailTooltip = $"Not answered: {answer.Message}",
+                DetailIsDanger = true,
+                Announcement = $"{name} not answered: {answer.Message}",
+            };
+    }
+
+    private static string ResizeText(ResizeHold? hold, LeaseResize? last, float now)
+    {
+        switch (hold)
+        {
+            case ResizeHold.Pinned:
+                return $"Pinned at {Format.Cores(now)}";
+            case ResizeHold.Held:
+                return $"Kept at {Format.Cores(now)}";
+            default:
+                break;
+        }
+
+        if (last is null)
+        {
+            return "";
+        }
+
+        var change = $"{Format.CoreCount(last.FromCores)} → {Format.Cores(last.ToCores)}";
+        var used = last.MeasuredCores is { } measured
+            ? $" · used ~{measured.ToString("0.0", CultureInfo.InvariantCulture)}"
+            : "";
+        return hold is null
+            ? last.Cause switch
+            {
+                ResizeCause.MeasuredBelow => $"Lowered {change}{used}",
+                ResizeCause.MeasuredAbove => $"Raised {change}{used}",
+                _ => $"Resized {change}",
+            }
+            : $"Resized {change}";
+    }
+
+    private static string ResizeVerb(ResizeCause cause) => cause switch
+    {
+        ResizeCause.MeasuredBelow => "Lowered",
+        ResizeCause.MeasuredAbove => "Raised",
+        _ => "Resized",
+    };
+
+    private static AnswerStrip Strip(Lease lease, LeaseResize last, string name)
+    {
+        var asked = lease.AskedCores ?? lease.Profile.Cores;
+        var more = asked > lease.Profile.Cores
+            ? new AnswerButton(
+                ResizeAnswer.More,
+                "More",
+                $"More cores for {name}",
+                $"Grow to {Format.Cores(asked)} as room allows, and stop resizing this run")
+            : null;
+        var keep = new AnswerButton(
+            ResizeAnswer.Keep,
+            "Keep",
+            $"Keep {name} at {Format.Cores(last.FromCores)}",
+            $"Go back to {Format.Cores(last.FromCores)} as room allows, and stop resizing this run");
+        var pin = new AnswerButton(
+            ResizeAnswer.Pin,
+            $"Pin {Format.Cores(asked)}",
+            $"Pin {name} to {Format.Cores(asked)}",
+            $"Every run of this job reserves {Format.Cores(asked)} and is never lowered");
+        return new AnswerStrip(more, keep, pin);
     }
 
     /// <param name="job">The waiting request.</param>

@@ -102,22 +102,27 @@ public struct JobCard: Sendable, Equatable {
     /// A benchmark's Drain / Quiet / Run stepper, or `nil` for none.
     public internal(set) var steps: BenchmarkSteps?
 
-    /// What VoiceOver announces when a stop ends or is refused, for example
-    /// `Stopped cargo · Claude was notified`; empty otherwise.
+    /// What VoiceOver announces when a stop ends or is refused, or an answer is refused, for
+    /// example `Stopped cargo · Claude was notified`; empty otherwise.
     public internal(set) var announcement = ""
+
+    /// The More, Keep and Pin buttons under the detail line, or `nil` for none.
+    public internal(set) var answers: AnswerStrip?
 
     /// - Parameters:
     ///   - job: The running job.
     ///   - nowMs: The moment to show, in the daemon's clock.
     ///   - lastKnown: The job comes from the last state allotd served before it went away.
     ///   - stop: A Kill under way or done in this panel, or `nil`; ignored for last known state.
+    ///   - answer: An answer to a resize under way or refused in this panel, or `nil`.
     public static func forActive(
         _ job: ActiveJob,
         nowMs: Int64,
         lastKnown: Bool,
-        stop: StopView? = nil
+        stop: StopView? = nil,
+        answer: AnswerView? = nil
     ) -> JobCard {
-        let card = activeCard(job, nowMs: nowMs, lastKnown: lastKnown, stop: stop)
+        let card = activeCard(job, nowMs: nowMs, lastKnown: lastKnown, stop: stop, answer: answer)
         guard card.isBenchmark else {
             return card
         }
@@ -180,7 +185,8 @@ public struct JobCard: Sendable, Equatable {
         _ job: ActiveJob,
         nowMs: Int64,
         lastKnown: Bool,
-        stop: StopView?
+        stop: StopView?,
+        answer: AnswerView?
     ) -> JobCard {
         let lease = job.lease
         let process = job.process
@@ -234,7 +240,8 @@ public struct JobCard: Sendable, Equatable {
             return outside
         }
         guard let stop, stop.kind == .kill else {
-            return card
+            return stop == nil && !card.isBenchmark
+                ? resized(card, job, name: name, nowMs: nowMs, answer: answer) : card
         }
 
         switch stop.phase {
@@ -276,6 +283,120 @@ public struct JobCard: Sendable, Equatable {
             card.announcement = "Stopped \(name)\(notified(stop.message))"
         }
         return card
+    }
+
+    // A running card with a resize, or a hold left by an answer: the detail line becomes the
+    // resize line, with the usual text in its tooltip, and allotd's measured resize gets the
+    // answer strip until the run is held.
+    private static func resized(
+        _ card: JobCard,
+        _ job: ActiveJob,
+        name: String,
+        nowMs: Int64,
+        answer: AnswerView?
+    ) -> JobCard {
+        var card = card
+        if answer?.phase == .sending {
+            card.detail = "Answering…"
+            card.detailTooltip = ""
+            card.icon = .resize
+            card.action = .none
+            card.actionName = ""
+            return card
+        }
+
+        let lease = job.lease
+        let hold = lease.resizeHold
+        let last = lease.resizes.last
+        let now = lease.profile.cores
+        let text = resizeText(hold, last, now)
+        if text.isEmpty && answer == nil {
+            return card
+        }
+
+        var tooltip = card.detailTooltip
+        if hold == nil, let last {
+            let ago = Format.minutes(UInt64(seconds(nowMs - last.atMs)))
+            tooltip += "\n\(resizeVerb(last.cause)) by allotd \(ago) ago"
+        } else if hold == .held {
+            tooltip += "\nallotd no longer resizes this run"
+        } else if hold == .pinned {
+            tooltip += "\nEvery run of this job reserves \(Format.cores(now))"
+        }
+        card.detail = text
+        card.detailTooltip = tooltip
+        card.icon = .resize
+        if hold == nil, let last, last.cause == .measuredBelow || last.cause == .measuredAbove,
+            lease.kind == .normal, lease.minCores != nil
+        {
+            card.answers = strip(lease, last, name)
+        }
+
+        if let answer, answer.phase == .failed {
+            card.detail = "Not answered: \(answer.message)"
+            card.detailTooltip = card.detail
+            card.detailIsDanger = true
+            card.announcement = "\(name) not answered: \(answer.message)"
+        }
+        return card
+    }
+
+    private static func resizeText(_ hold: ResizeHold?, _ last: LeaseResize?, _ now: Float)
+        -> String
+    {
+        switch hold {
+        case .pinned?:
+            return "Pinned at \(Format.cores(now))"
+        case .held?:
+            return "Kept at \(Format.cores(now))"
+        case .unknown?, nil:
+            break
+        }
+        guard let last else {
+            return ""
+        }
+        let change = "\(Format.coreCount(last.fromCores)) → \(Format.cores(last.toCores))"
+        let used = last.measuredCores.map { " · used ~\(Format.oneDecimal(Double($0)))" } ?? ""
+        guard hold == nil else {
+            return "Resized \(change)"
+        }
+        return switch last.cause {
+        case .measuredBelow: "Lowered \(change)\(used)"
+        case .measuredAbove: "Raised \(change)\(used)"
+        default: "Resized \(change)"
+        }
+    }
+
+    private static func resizeVerb(_ cause: ResizeCause) -> String {
+        switch cause {
+        case .measuredBelow: "Lowered"
+        case .measuredAbove: "Raised"
+        default: "Resized"
+        }
+    }
+
+    private static func strip(_ lease: Lease, _ last: LeaseResize, _ name: String) -> AnswerStrip {
+        let now = lease.profile.cores
+        let asked = lease.askedCores ?? now
+        let more = asked > now
+            ? AnswerButton(
+                answer: .more,
+                label: "More",
+                name: "More cores for \(name)",
+                tooltip: "Grow to \(Format.cores(asked)) as room allows, and stop resizing this run")
+            : nil
+        let back = Format.cores(last.fromCores)
+        let keep = AnswerButton(
+            answer: .keep,
+            label: "Keep",
+            name: "Keep \(name) at \(back)",
+            tooltip: "Go back to \(back) as room allows, and stop resizing this run")
+        let pin = AnswerButton(
+            answer: .pin,
+            label: "Pin \(Format.cores(asked))",
+            name: "Pin \(name) to \(Format.cores(asked))",
+            tooltip: "Every run of this job reserves \(Format.cores(asked)) and is never lowered")
+        return AnswerStrip(more: more, keep: keep, pin: pin)
     }
 
     private static func queuedCard(

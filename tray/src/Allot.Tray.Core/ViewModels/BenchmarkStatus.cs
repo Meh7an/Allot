@@ -38,6 +38,11 @@ public enum DetailIcon
     /// The green check of a finished benchmark; the line wraps.
     /// </summary>
     Check,
+
+    /// <summary>
+    /// The up-and-down arrows of a resized running job; the line wraps.
+    /// </summary>
+    Resize,
 }
 
 /// <summary>

@@ -100,6 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.show(result)
         }
         model.stopper = client
+        model.answerer = client
         model.updateChecker = client
         model.onCheckAnswered = { [weak poller] in
             poller?.pollNow()
@@ -109,6 +110,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         model.onStopAnswered = { [weak poller] lease, kind, result in
             Self.logStop(lease, kind, result)
+            poller?.pollNow()
+        }
+        // The next state carries the hold an answer left, so the card reads it at once.
+        model.onAnswerDone = { [weak poller] _, _, _ in
             poller?.pollNow()
         }
         let controls = ServiceControls(

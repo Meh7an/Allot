@@ -1,3 +1,4 @@
+import AllotContract
 import AllotKit
 import AppKit
 import SwiftUI
@@ -198,6 +199,52 @@ struct CardActionView: View {
             }
         }
         .accessibilityLabel(card.actionName)
+    }
+}
+
+/// The More, Keep and Pin buttons under a resize line: small text buttons in the style of
+/// Remove, each named for the job and explained by its tooltip.
+struct AnswerStripView: View {
+    let id: Int64
+    let strip: AnswerStrip
+    let actions: CardActions
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(strip.buttons, id: \.answer) { button in
+                AnswerButtonView(button: button) {
+                    actions.answer(id, button.answer)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+private struct AnswerButtonView: View {
+    let button: AnswerButton
+    let send: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: send) {
+            Text(button.label)
+                .font(Tokens.Font.body)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(isHovered ? Tokens.buttonHover : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(button.tooltip)
+        .accessibilityLabel(button.name)
+        .accessibilityHint(button.tooltip)
     }
 }
 

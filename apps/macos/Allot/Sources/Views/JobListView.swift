@@ -1,3 +1,4 @@
+import AllotContract
 import AllotKit
 import SwiftUI
 
@@ -6,6 +7,7 @@ import SwiftUI
 struct CardActions {
     let kill: (Int64) -> Void
     let remove: (Int64) -> Void
+    let answer: (Int64, ResizeAnswer) -> Void
     let cancelConfirm: (Int64) -> Void
     let startService: () -> Void
     let updateService: () -> Void
@@ -397,6 +399,10 @@ private struct JobCardView: View {
                     value: card.isSending || card.isEnded)
                 DetailLine(card: card)
                     .padding(EdgeInsets(top: 0, leading: 28, bottom: 0, trailing: 8))
+                if let strip = card.answers {
+                    AnswerStripView(id: job.id, strip: strip, actions: actions)
+                        .padding(EdgeInsets(top: 2, leading: 20, bottom: 0, trailing: 8))
+                }
                 if let steps = card.steps {
                     BenchmarkStepper(steps: steps)
                         .padding(EdgeInsets(top: 8, leading: 28, bottom: 0, trailing: 8))
@@ -435,8 +441,8 @@ private struct ClassChip: View {
     }
 }
 
-/// The detail line: the semibold start, the detail and the time; a benchmark's line has a
-/// leading icon and wraps.
+/// The detail line: the semibold start, the detail and the time; a benchmark's or a resized
+/// job's line has a leading icon and wraps.
 private struct DetailLine: View {
     let card: JobCard
 
@@ -452,6 +458,11 @@ private struct DetailLine: View {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 12))
                     .foregroundStyle(Tokens.running)
+                    .accessibilityHidden(true)
+            case .resize:
+                Image(systemName: "arrow.up.and.down")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.secondary)
                     .accessibilityHidden(true)
             case .none:
                 EmptyView()

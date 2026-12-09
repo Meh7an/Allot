@@ -292,6 +292,26 @@
         "note"
       ]
     },
+    "ResizePin": {
+      "description": "A job whose size is pinned, so its leases are never lowered.",
+      "type": "object",
+      "properties": {
+        "cores": {
+          "description": "The cores every lease of the job reserves.",
+          "type": "number",
+          "format": "float"
+        },
+        "job": {
+          "description": "The job's fingerprint, as `allot history` prints it: its command, `|`, and its working\ndirectory.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "job",
+        "cores"
+      ]
+    },
     "Revision": {
       "description": "A version of `config.toml`'s bytes, as 16 hex digits.",
       "type": "string"
@@ -320,7 +340,7 @@
       ]
     },
     "SettingControl": {
-      "description": "How a setting is edited.",
+      "description": "How a setting is edited. Generated clients read a kind they do not know as `unknown`, so a\nlater allotd can add kinds that older panels skip.",
       "oneOf": [
         {
           "description": "On or off.",
@@ -566,8 +586,30 @@
             "default",
             "fields"
           ]
+        },
+        {
+          "description": "The jobs whose size is pinned, `resize.pins`, always written whole; empty while the\nkey is not in the file. Pins are added by answering a resize, so panels edit and remove\nthem only.",
+          "type": "object",
+          "properties": {
+            "fields": {
+              "description": "The fields of every pin.",
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/SettingSpec"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "pin_list"
+            }
+          },
+          "required": [
+            "kind",
+            "fields"
+          ]
         }
-      ]
+      ],
+      "x-open-enum": true
     },
     "SettingSpec": {
       "description": "One setting: a key of `config.toml`, or a field of a table row or rule.",
@@ -631,7 +673,7 @@
       ]
     },
     "SettingValue": {
-      "description": "The value of one setting on a page, keyed like the spec, in the kind its control edits.\n\nThe tags end in `_value`, so the panels' generated types never share a name with\n[`SettingControl`]'s: System.Text.Json's source generator warns on a repeated type name.",
+      "description": "The value of one setting on a page, keyed like the spec, in the kind its control edits.\n\nThe tags end in `_value`, so the panels' generated types never share a name with\n[`SettingControl`]'s: System.Text.Json's source generator warns on a repeated type name.\nGenerated clients read a kind they do not know as `unknown`, so a later allotd can add\nkinds that older panels skip.",
       "oneOf": [
         {
           "description": "The state of a switch.",
@@ -757,8 +799,35 @@
             "key",
             "value"
           ]
+        },
+        {
+          "description": "The pinned jobs.",
+          "type": "object",
+          "properties": {
+            "key": {
+              "description": "The setting's key, `resize.pins`.",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "pins_value"
+            },
+            "value": {
+              "description": "The pins, in file order.",
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/ResizePin"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "key",
+            "value"
+          ]
         }
-      ]
+      ],
+      "x-open-enum": true
     },
     "SettingsGroupSpec": {
       "description": "A titled group of settings on a page.",

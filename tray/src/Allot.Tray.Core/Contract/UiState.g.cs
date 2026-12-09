@@ -2335,9 +2335,16 @@ public sealed record SessionNotice
 }
 
 /// <summary>
-/// How a setting is edited.
+/// How a setting is edited. Generated clients read a kind they do not know as <c>unknown</c>, so a
+/// later allotd can add kinds that older panels skip.
 /// </summary>
-[JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
+/// <remarks>
+/// A kind this build does not know, from a newer allotd, reads as the base record, which is
+/// none of the variants.
+/// </remarks>
+[JsonPolymorphic(
+    TypeDiscriminatorPropertyName = "kind",
+    IgnoreUnrecognizedTypeDiscriminators = true)]
 [JsonDerivedType(typeof(SettingControl.Switch), "switch")]
 [JsonDerivedType(typeof(SettingControl.Number), "number")]
 [JsonDerivedType(typeof(SettingControl.Text), "text")]
@@ -2345,7 +2352,8 @@ public sealed record SessionNotice
 [JsonDerivedType(typeof(SettingControl.StringList), "string_list")]
 [JsonDerivedType(typeof(SettingControl.SizeTable), "size_table")]
 [JsonDerivedType(typeof(SettingControl.RuleList), "rule_list")]
-public abstract record SettingControl
+[JsonDerivedType(typeof(SettingControl.PinList), "pin_list")]
+public record SettingControl
 {
     /// <summary>
     /// On or off.
@@ -2488,6 +2496,19 @@ public abstract record SettingControl
         /// </summary>
         public required IReadOnlyList<SettingSpec> Fields { get; init; }
     }
+
+    /// <summary>
+    /// The jobs whose size is pinned, <c>resize.pins</c>, always written whole; empty while the
+    /// key is not in the file. Pins are added by answering a resize, so panels edit and remove
+    /// them only.
+    /// </summary>
+    public sealed record PinList : SettingControl
+    {
+        /// <summary>
+        /// The fields of every pin.
+        /// </summary>
+        public required IReadOnlyList<SettingSpec> Fields { get; init; }
+    }
 }
 
 /// <summary>
@@ -2542,14 +2563,23 @@ public sealed record SettingSpec
 ///
 /// The tags end in <c>_value</c>, so the panels' generated types never share a name with
 /// <c>SettingControl</c>'s: System.Text.Json's source generator warns on a repeated type name.
+/// Generated clients read a kind they do not know as <c>unknown</c>, so a later allotd can add
+/// kinds that older panels skip.
 /// </summary>
-[JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
+/// <remarks>
+/// A kind this build does not know, from a newer allotd, reads as the base record, which is
+/// none of the variants.
+/// </remarks>
+[JsonPolymorphic(
+    TypeDiscriminatorPropertyName = "kind",
+    IgnoreUnrecognizedTypeDiscriminators = true)]
 [JsonDerivedType(typeof(SettingValue.SwitchValue), "switch_value")]
 [JsonDerivedType(typeof(SettingValue.NumberValue), "number_value")]
 [JsonDerivedType(typeof(SettingValue.ListValue), "list_value")]
 [JsonDerivedType(typeof(SettingValue.RulesValue), "rules_value")]
 [JsonDerivedType(typeof(SettingValue.RowsValue), "rows_value")]
-public abstract record SettingValue
+[JsonDerivedType(typeof(SettingValue.PinsValue), "pins_value")]
+public record SettingValue
 {
     /// <summary>
     /// The state of a switch.
@@ -2629,6 +2659,22 @@ public abstract record SettingValue
         /// The rows: classes in class order, presets by name.
         /// </summary>
         public required IReadOnlyList<SizeRow> Value { get; init; }
+    }
+
+    /// <summary>
+    /// The pinned jobs.
+    /// </summary>
+    public sealed record PinsValue : SettingValue
+    {
+        /// <summary>
+        /// The setting's key, <c>resize.pins</c>.
+        /// </summary>
+        public required string Key { get; init; }
+
+        /// <summary>
+        /// The pins, in file order.
+        /// </summary>
+        public required IReadOnlyList<ResizePin> Value { get; init; }
     }
 }
 

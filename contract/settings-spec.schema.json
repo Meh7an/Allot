@@ -276,7 +276,7 @@
       ]
     },
     "SettingControl": {
-      "description": "How a setting is edited.",
+      "description": "How a setting is edited. Generated clients read a kind they do not know as `unknown`, so a\nlater allotd can add kinds that older panels skip.",
       "oneOf": [
         {
           "description": "On or off.",
@@ -522,8 +522,30 @@
             "default",
             "fields"
           ]
+        },
+        {
+          "description": "The jobs whose size is pinned, `resize.pins`, always written whole; empty while the\nkey is not in the file. Pins are added by answering a resize, so panels edit and remove\nthem only.",
+          "type": "object",
+          "properties": {
+            "fields": {
+              "description": "The fields of every pin.",
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/SettingSpec"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "pin_list"
+            }
+          },
+          "required": [
+            "kind",
+            "fields"
+          ]
         }
-      ]
+      ],
+      "x-open-enum": true
     },
     "SettingSpec": {
       "description": "One setting: a key of `config.toml`, or a field of a table row or rule.",

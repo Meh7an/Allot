@@ -225,6 +225,74 @@ public sealed class DaemonClient(HttpClient http, string tokenFile)
             cancellationToken);
 
     /// <inheritdoc/>
+    public async Task<AnswerResult> AnswerAsync(
+        long lease,
+        ResizeAnswer answer,
+        CancellationToken cancellationToken)
+    {
+        // No cores: allotd uses the lease's asked cores, and no session: the user answers.
+        var name = answer switch
+        {
+            ResizeAnswer.More => "more",
+            ResizeAnswer.Keep => "keep",
+            _ => "pin",
+        };
+        try
+        {
+            using var response = await SendWithTokenAsync(
+                    HttpMethod.Post,
+                    $"leases/{lease}/answer",
+                    StopTimeout,
+                    $$"""{"answer":"{{name}}"}""",
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (response is null)
+            {
+                return AnswerResult.Refused("the service's token file is missing");
+            }
+
+            if (response.StatusCode == HttpStatusCode.OK)
+            {
+                var stream = await response.Content.ReadAsStreamAsync(cancellationToken)
+                    .ConfigureAwait(false);
+                await using (stream.ConfigureAwait(false))
+                {
+                    var value = await JsonSerializer.DeserializeAsync(
+                            stream,
+                            ContractJsonContext.Default.AnswerResponse,
+                            cancellationToken)
+                        .ConfigureAwait(false);
+                    return value is null
+                        ? AnswerResult.Refused("the service sent an empty answer")
+                        : AnswerResult.Taken(value);
+                }
+            }
+
+            var body = (await response.Content.ReadAsStringAsync(cancellationToken)
+                .ConfigureAwait(false)).Trim();
+            return AnswerResult.Refused(response.StatusCode switch
+            {
+                HttpStatusCode.Forbidden or HttpStatusCode.NotFound or HttpStatusCode.Conflict
+                    or HttpStatusCode.UnprocessableEntity when body.Length > 0 => body,
+                HttpStatusCode.NotFound => "the job no longer exists",
+                HttpStatusCode.ServiceUnavailable => "the service has just started; try again",
+                HttpStatusCode.Unauthorized => "the service refused the token",
+                _ => $"the service answered {(int)response.StatusCode}",
+            });
+        }
+        catch (JsonException)
+        {
+            return AnswerResult.Refused("the service's answer could not be read");
+        }
+        catch (Exception error) when (IsUnreachable(error, cancellationToken))
+        {
+            return AnswerResult.Refused(error is HttpRequestException
+                ? "the service is not running"
+                : $"the service did not answer within {StopTimeout.TotalSeconds:0} s");
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<string?> CheckForUpdateAsync(CancellationToken cancellationToken) =>
         UpdateRouteAsync("update/check", null, HttpStatusCode.Accepted, cancellationToken);
 

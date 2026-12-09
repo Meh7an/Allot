@@ -216,6 +216,7 @@ public struct PanelSnapshot: Sendable, Equatable {
     ///     (``JobStops/merge(_:)``); the state's own when `nil`.
     ///   - stops: Kills and removals of this panel by lease; ended ones show Stopped or Removed
     ///     and no longer count. Ignored for last known state.
+    ///   - answers: Answers to resizes of this panel by lease. Ignored for last known state.
     ///   - nowMs: The moment times are shown for, in the daemon's clock; the state's own time
     ///     when `nil`. Last known state always shows its own time.
     ///   - firstRun: Done and the login item, for the first-run card; no card when `nil`.
@@ -224,11 +225,13 @@ public struct PanelSnapshot: Sendable, Equatable {
         state: UiState?,
         jobs: ShownJobs? = nil,
         stops: [Int64: StopView] = [:],
+        answers: [Int64: AnswerView] = [:],
         nowMs: Int64? = nil,
         firstRun: FirstRunState? = nil
     ) -> PanelSnapshot {
         let lastKnown = status != .running
         let stops = lastKnown ? [:] : stops
+        let answers = lastKnown ? [:] : answers
         let now = lastKnown
             ? state?.generatedAtMs ?? 0
             : nowMs ?? state?.generatedAtMs ?? 0
@@ -257,7 +260,9 @@ public struct PanelSnapshot: Sendable, Equatable {
                 command: lease.label,
                 session: strip(lease.holder.session, lease.cwd, sessions, alsoRunning: false),
                 isQueued: false,
-                card: .forActive(job, nowMs: now, lastKnown: lastKnown, stop: stops[lease.id]),
+                card: .forActive(
+                    job, nowMs: now, lastKnown: lastKnown, stop: stops[lease.id],
+                    answer: answers[lease.id]),
                 isEnding: isEnding(lease))
             if isBenchmark(lease) {
                 benchmark.append(row)

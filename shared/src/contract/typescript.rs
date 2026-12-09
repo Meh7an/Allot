@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 
 use super::schema::{
     Absent, Contract, Primitive, Property, PropertyType, Shape, Type, UNKNOWN_VALUE, enum_value,
-    is_open, markdown_doc, pascal_case, properties, shape, tag_property, tag_value,
+    is_open, is_open_union, markdown_doc, pascal_case, properties, shape, tag_property, tag_value,
 };
 
 const HEADER: &str = "\
@@ -45,7 +45,7 @@ const SPEC_TYPES: &str = "
  * @typedef {(
  *   | RecordSpec
  *   | { values: readonly string[], open?: boolean }
- *   | { tag: string, variants: Readonly<Record<string, RecordSpec>> }
+ *   | { tag: string, variants: Readonly<Record<string, RecordSpec>>, open?: boolean }
  * )} DefinitionSpec
  */
 ";
@@ -177,6 +177,13 @@ function decodeDefinition(value, definition, path) {
   if ("tag" in definition) {
     const tag = object[definition.tag];
     const variant = typeof tag === "string" ? own(definition.variants, tag) : undefined;
+    // An open union reads a kind from a newer allotd as "unknown", with no fields.
+    if (variant === undefined && typeof tag === "string" && definition.open === true) {
+      /** @type {Record<string, unknown>} */
+      const unknown = {};
+      unknown[definition.tag] = "unknown";
+      return unknown;
+    }
     if (variant === undefined) {
       throw new ContractError(
         `${path}.${definition.tag}`,
@@ -275,7 +282,11 @@ pub(super) fn emit(roots: &[&Value]) -> String {
                     let fields = properties(definitions, name, variant, Some(tag));
                     write_record_spec(&mut out, tag_value(variant, tag), &fields, "      ");
                 }
-                out.push_str("    },\n  },\n");
+                out.push_str("    },\n");
+                if is_open_union(schema, variants, tag) {
+                    out.push_str("    open: true,\n");
+                }
+                out.push_str("  },\n");
             }
             Shape::Record => {
                 let fields = properties(definitions, name, schema, None);
@@ -344,14 +355,28 @@ fn emit_union_type(
     variants: &[Value],
 ) {
     let tag = tag_property(name, variants);
-    let variant_names: Vec<String> = variants
+    let mut variant_names: Vec<String> = variants
         .iter()
         .map(|variant| format!("{name}{}", pascal_case(tag_value(variant, tag))))
         .collect();
+    let open = is_open_union(schema, variants, tag);
+    let unknown_name = format!("{name}{}", pascal_case(UNKNOWN_VALUE));
+    if open {
+        variant_names.push(unknown_name.clone());
+    }
     let doc = markdown_doc(schema, "null").unwrap_or_default();
     write_typedef(out, &doc, &union_of(&variant_names, name), name, &[]);
     for (variant, variant_name) in variants.iter().zip(&variant_names) {
         emit_record_type(out, definitions, variant_name, variant, Some(tag), name);
+    }
+    if open {
+        write_typedef(
+            out,
+            "A kind this build does not know, from a newer allotd.",
+            "object",
+            &unknown_name,
+            &[format!("@property {{\"{UNKNOWN_VALUE}\"}} {tag}")],
+        );
     }
 }
 

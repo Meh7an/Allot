@@ -208,6 +208,9 @@
   <FontFamily x:Key="AllotSystemIconFontFamily">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
   <x:String x:Key="AllotWarningGlyph">&#xE7BA;</x:String>
 
+  <!-- The resize line's icon, Sort (U+E8CB), also from Windows' own icon font and so no AllotGlyph key. -->
+  <x:String x:Key="AllotResizeGlyph">&#xE8CB;</x:String>
+
   <!--
     Glyphs, by Fluent System Icons name. *Regular ones are in AllotIconRegularFontFamily, *Filled in
     AllotIconFilledFontFamily. Codepoints from the fonts' JSON maps at commit 463d58b.

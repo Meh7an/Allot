@@ -215,6 +215,7 @@ struct PanelView: View {
         CardActions(
             kill: { _ = model.pressKill($0) },
             remove: { _ = model.pressRemove($0) },
+            answer: { _ = model.pressAnswer($0, $1) },
             cancelConfirm: { model.cancelConfirm($0) },
             startService: actions.startService,
             updateService: actions.updateService,

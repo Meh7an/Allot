@@ -159,11 +159,24 @@ test("the stop record decodes and rejects an unknown source", () => {
   assert.throws(() => decodeStopRecord(json), ContractError);
 });
 
-test("an unknown setting control kind is rejected", () => {
-  const json = readFixture("settings-spec");
-  json.pages[0].groups[0].settings[0].control.kind = "slider";
+test("an unknown setting control or value kind reads as unknown, without its fields", () => {
+  const spec = readFixture("settings-spec");
+  spec.pages[0].groups[0].settings[0].control.kind = "slider";
+  const state = readFixture("settings-state");
+  state.values[0].kind = "dial_value";
 
-  assert.throws(() => decodeSettingsSpec(json), ContractError);
+  const decodedSpec = decodeSettingsSpec(spec);
+  const decodedState = decodeSettingsState(state);
+
+  assert.deepEqual(decodedSpec.pages[0].groups[0].settings[0].control, { kind: "unknown" });
+  assert.deepEqual(decodedState.values[0], { kind: "unknown" });
+});
+
+test("a union that is not open still rejects an unknown kind", () => {
+  const json = readFixture("settings-patch");
+  json.changes[0].kind = "set_dial";
+
+  assert.throws(() => decodeSettingsPatch(json), ContractError);
 });
 
 test("an unknown enum value is rejected with its path", () => {

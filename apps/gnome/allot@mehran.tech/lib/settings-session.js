@@ -1,6 +1,6 @@
 import { decodeStopRecord } from "../contract.g.mjs";
 import { CancelledError } from "./results.js";
-import { valueModel } from "./setting-values.js";
+import { isEdited, valueModel } from "./setting-values.js";
 
 /**
  * @import {
@@ -438,7 +438,9 @@ export class SettingsSession {
     /** @type {Map<string, unknown>} */
     const values = new Map();
     for (const entry of state.values) {
-      values.set(entry.key, entry.value);
+      if (entry.kind !== "unknown") {
+        values.set(entry.key, entry.value);
+      }
     }
     if (this.#models.size === 0) {
       this.pages = this.#build(state, values);
@@ -465,7 +467,7 @@ export class SettingsSession {
       for (const group of page.groups) {
         const settings = group.settings
           .filter((spec) => spec.platforms.length === 0 || spec.platforms.includes(this.#platform))
-          .filter((spec) => values.has(spec.key))
+          .filter((spec) => values.has(spec.key) && isEdited(spec))
           .map((spec) => valueModel(spec, this, values.get(spec.key)));
         for (const model of settings) {
           this.#models.set(model.key, model);

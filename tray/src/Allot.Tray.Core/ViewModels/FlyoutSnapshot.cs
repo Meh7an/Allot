@@ -187,6 +187,7 @@ public sealed record FlyoutSnapshot(
     private const long FinishedHoldMs = 60_000;
 
     private static readonly Dictionary<long, StopView> NoStops = [];
+    private static readonly Dictionary<long, AnswerView> NoAnswers = [];
 
     /// <param name="status">The service status of the latest poll.</param>
     /// <param name="state">The latest state, or the last known one while allotd is not
@@ -197,15 +198,19 @@ public sealed record FlyoutSnapshot(
     /// own time when <c>null</c>. Last known state always shows its own time.</param>
     /// <param name="firstRun">Done and the autostart entry, for the first-run card; no card when
     /// <c>null</c>.</param>
+    /// <param name="answers">Answers to resizes of this flyout by lease. Ignored for last known
+    /// state.</param>
     public static FlyoutSnapshot From(
         ServiceStatus status,
         UiState? state,
         IReadOnlyDictionary<long, StopView>? stops = null,
         long? nowMs = null,
-        FirstRunState? firstRun = null)
+        FirstRunState? firstRun = null,
+        IReadOnlyDictionary<long, AnswerView>? answers = null)
     {
         var lastKnown = status != ServiceStatus.Running;
         stops = lastKnown || stops is null ? NoStops : stops;
+        answers = lastKnown || answers is null ? NoAnswers : answers;
         var now = lastKnown ? state?.GeneratedAtMs ?? 0 : nowMs ?? state?.GeneratedAtMs ?? 0;
         var sessions = new Dictionary<string, UiSession>(StringComparer.Ordinal);
         foreach (var session in state?.Sessions ?? [])
@@ -227,7 +232,12 @@ public sealed record FlyoutSnapshot(
         {
             var lease = job.Lease;
             var strip = Strip(lease.Holder.Session, lease.Cwd, sessions, alsoRunning: false);
-            var card = JobCard.ForActive(job, now, lastKnown, StopOf(lease));
+            var card = JobCard.ForActive(
+                job,
+                now,
+                lastKnown,
+                StopOf(lease),
+                answers.GetValueOrDefault(lease.Id));
             var ending = Ending(lease);
             var item = new JobItem(lease.Id, lease.Label, strip, job, null, null, card, ending);
             (IsBenchmark(lease) ? benchmark : running).Add(item);

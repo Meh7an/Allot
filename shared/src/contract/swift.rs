@@ -11,7 +11,8 @@ use serde_json::{Map, Value};
 
 use super::schema::{
     Absent, Contract, Primitive, Property, PropertyType, Shape, Type, UNKNOWN_VALUE, camel_case,
-    enum_value, is_open, markdown_doc, pascal_case, properties, shape, tag_property, tag_value,
+    enum_value, is_open, is_open_union, markdown_doc, pascal_case, properties, shape, tag_property,
+    tag_value,
 };
 
 const HEADER: &str = "\
@@ -87,6 +88,7 @@ fn emit_union(
         .iter()
         .map(|variant| tag_value(variant, tag))
         .collect();
+    let open = is_open_union(schema, variants, tag);
 
     out.push('\n');
     write_doc(out, "", schema);
@@ -98,6 +100,13 @@ fn emit_union(
             "    case {}({})",
             identifier(&camel_case(value)),
             pascal_case(value)
+        )
+        .unwrap();
+    }
+    if open {
+        writeln!(
+            out,
+            "    /// A kind this build does not know, from a newer allotd.\n    case {UNKNOWN_VALUE}"
         )
         .unwrap();
     }
@@ -136,15 +145,23 @@ fn emit_union(
         )
         .unwrap();
     }
-    writeln!(
-        out,
-        "        default:
+    if open {
+        writeln!(out, "        default: self = .{UNKNOWN_VALUE}").unwrap();
+    } else {
+        writeln!(
+            out,
+            "        default:
             throw DecodingError.dataCorruptedError(
                 forKey: .{tag_case},
                 in: container,
                 debugDescription: \"unknown {name} {tag} \\(tag)\"
-            )
-        }}
+            )"
+        )
+        .unwrap();
+    }
+    writeln!(
+        out,
+        "        }}
     }}
 
     public func encode(to encoder: any Encoder) throws {{
@@ -152,6 +169,14 @@ fn emit_union(
         switch self {{"
     )
     .unwrap();
+    if open {
+        writeln!(
+            out,
+            "        case .{UNKNOWN_VALUE}:
+            try container.encode(\"{UNKNOWN_VALUE}\", forKey: .{tag_case})"
+        )
+        .unwrap();
+    }
     for value in &tag_values {
         writeln!(
             out,

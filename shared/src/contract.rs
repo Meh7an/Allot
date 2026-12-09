@@ -1334,6 +1334,10 @@ fn settings_state_scenario() -> SettingsState {
     config.daemon.port = 47_999;
     config.admission.headroom_pct = 15.0;
     config.classes.mixed.min_cores = Some(3.0);
+    config.resize.pins = vec![ResizePin {
+        job: r"cargo test --workspace|e:\work\app".into(),
+        cores: 6.0,
+    }];
     SettingsState {
         values: SettingValue::all(&spec, &config),
         spec,

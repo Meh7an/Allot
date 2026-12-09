@@ -56,7 +56,7 @@ lists all have exactly one home:
 |-----|------|-------|
 | `admission.headroom_pct` | Admission | Keep free for your desktop |
 | `estimates.lower`, `min_runs`, `margin_pct` | Admission | Learn from past runs |
-| `resize.enabled`, `delay_secs`, `interval_secs`, `window_secs`, `gap_pct`, `margin_pct` | Admission | Resize running jobs |
+| `resize.enabled`, `delay_secs`, `interval_secs`, `window_secs`, `gap_pct`, `margin_pct`, `pins` | Admission | Resize running jobs |
 | `[classes.*]` (with `min_cores`) | Sizes | Classes |
 | `[presets.*]` (with `min_cores`) | Sizes | Presets |
 | `classifier.rules` | Commands | Heavy-command rules |
@@ -170,6 +170,7 @@ Configuration table is held to it by a test.
 | `resize.window_secs` | Measured over | The stretch of recent use each check looks at, in 10-second averages. | Duration, at least 10 s |
 | `resize.gap_pct` | Lower when use stays below by | How far below its reservation a run's use must stay for the whole stretch, as a share of the reservation, before it is lowered. | Percent, above 0, below 100 |
 | `resize.margin_pct` | Safety margin | Added on top of what the run uses when it is resized, so a slightly heavier stretch still fits. | Percent, 0 to 100 |
+| `resize.pins` | Pinned jobs | Every run of a pinned job reserves its cores and is never lowered. A job is pinned by answering a resize with Pin, or with allot pins set. | Pin list: each job with editable cores and Remove; no Add |
 
 While `enabled` is off, the other five are disabled with the line "Used only while resizing is
 on."

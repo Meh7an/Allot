@@ -4,7 +4,7 @@ import SwiftUI
 /// A page of allotd's settings, built from the spec once `GET /settings` has answered: its
 /// groups, each ending in its live sentence, then an Advanced section with the rarely changed
 /// keys (DESIGN.md D11), then Reset. A size table or the rule list is a group's section of its
-/// own. The Service page adds its status row above the groups and Files after them.
+/// own, and the pinned jobs are a card after the settings of the Resize group. The Service page adds its status row above the groups and Files after them.
 struct AllotdPage: View {
     let model: SettingsWindowModel
     let pageId: String
@@ -23,13 +23,23 @@ struct AllotdPage: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(page.groups, id: \.spec.id) { group in
-                    let normal = group.settings.filter { !$0.spec.advanced }
+                    let normal = group.settings.filter {
+                        !$0.spec.advanced && !($0 is PinListModel)
+                    }
                     if let table = group.settings.first as? SizeTableModel {
                         SizeTableSection(window: model, table: table, title: group.spec.label)
                     } else if let rules = group.settings.first as? RuleListModel {
                         RuleListSections(window: model, rules: rules, title: group.spec.label)
-                    } else if !normal.isEmpty {
-                        section(group.spec.label, normal, live: live(group.spec.id))
+                    } else {
+                        if !normal.isEmpty {
+                            section(group.spec.label, normal, live: live(group.spec.id))
+                        }
+                        // The pinned jobs are a card of their own, last in the Resize group.
+                        if let pins = group.settings.first(where: { $0 is PinListModel })
+                            as? PinListModel
+                        {
+                            PinListSection(window: model, pins: pins)
+                        }
                     }
                     if pageId == "admission" && group.spec.id == "learn" {
                         WhatFitsSection(model: model)

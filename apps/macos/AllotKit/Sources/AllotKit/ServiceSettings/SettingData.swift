@@ -18,28 +18,36 @@ public enum SettingData: Sendable, Equatable {
 
     /// The heavy-command rules.
     case rules([HeavyRule])
+
+    /// The pinned jobs.
+    case pins([ResizePin])
 }
 
 extension SettingValue {
-    /// The setting's key.
-    public var key: String {
+    /// The setting's key, or `nil` for a kind of value this build does not know.
+    public var key: String? {
         switch self {
         case .switchValue(let value): value.key
         case .numberValue(let value): value.key
         case .listValue(let value): value.key
         case .rulesValue(let value): value.key
         case .rowsValue(let value): value.key
+        case .pinsValue(let value): value.key
+        case .unknown: nil
         }
     }
 
-    /// The value in the shape the models hold.
-    public var data: SettingData {
+    /// The value in the shape the models hold, or `nil` for a kind of value this build does
+    /// not know.
+    public var data: SettingData? {
         switch self {
         case .switchValue(let value): .on(value.value)
         case .numberValue(let value): .number(value.value)
         case .listValue(let value): .list(value.value)
         case .rulesValue(let value): .rules(value.value)
         case .rowsValue(let value): .rows(value.value)
+        case .pinsValue(let value): .pins(value.value)
+        case .unknown: nil
         }
     }
 }

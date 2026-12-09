@@ -335,6 +335,7 @@ fn wrong_kind(key: &str, control: &SettingControl) -> FieldError {
         SettingControl::StringList { .. } => "takes a list of text",
         SettingControl::SizeTable { .. } => "is a table, changed one row at a time",
         SettingControl::RuleList { .. } => "is the rule list, written whole",
+        SettingControl::PinList { .. } => "is the pin list, written whole",
         _ => "cannot be changed this way",
     };
     FieldError::new(key, takes)

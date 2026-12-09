@@ -196,7 +196,10 @@ public static class Format
         return number == "1" ? "1 core" : $"{number} cores";
     }
 
-    private static string CoreCount(float cores) =>
+    /// <summary>
+    /// A core count without its unit: <c>8</c>, <c>3.5</c>.
+    /// </summary>
+    public static string CoreCount(float cores) =>
         cores.ToString("0.#", CultureInfo.InvariantCulture);
 
     /// <summary>

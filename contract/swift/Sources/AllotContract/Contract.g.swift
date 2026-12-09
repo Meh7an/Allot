@@ -1874,7 +1874,8 @@ public struct SessionNotice: Codable, Sendable, Equatable {
     }
 }
 
-/// How a setting is edited.
+/// How a setting is edited. Generated clients read a kind they do not know as `unknown`, so a
+/// later allotd can add kinds that older panels skip.
 public enum SettingControl: Codable, Sendable, Equatable {
     /// On or off.
     case `switch`(Switch)
@@ -1892,6 +1893,12 @@ public enum SettingControl: Codable, Sendable, Equatable {
     /// An ordered list of heavy-command rules, always written whole. A list in the file, even
     /// an empty one, replaces the default list; removing the key brings the default back.
     case ruleList(RuleList)
+    /// The jobs whose size is pinned, `resize.pins`, always written whole; empty while the
+    /// key is not in the file. Pins are added by answering a resize, so panels edit and remove
+    /// them only.
+    case pinList(PinList)
+    /// A kind this build does not know, from a newer allotd.
+    case unknown
 
     /// On or off.
     public struct Switch: Codable, Sendable, Equatable {
@@ -2016,6 +2023,18 @@ public enum SettingControl: Codable, Sendable, Equatable {
         }
     }
 
+    /// The jobs whose size is pinned, `resize.pins`, always written whole; empty while the
+    /// key is not in the file. Pins are added by answering a resize, so panels edit and remove
+    /// them only.
+    public struct PinList: Codable, Sendable, Equatable {
+        /// The fields of every pin.
+        public let fields: [SettingSpec]
+
+        private enum CodingKeys: String, CodingKey {
+            case fields
+        }
+    }
+
     private enum TagCodingKeys: String, CodingKey {
         case kind
     }
@@ -2031,18 +2050,16 @@ public enum SettingControl: Codable, Sendable, Equatable {
         case "string_list": self = try .stringList(StringList(from: decoder))
         case "size_table": self = try .sizeTable(SizeTable(from: decoder))
         case "rule_list": self = try .ruleList(RuleList(from: decoder))
-        default:
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "unknown SettingControl kind \(tag)"
-            )
+        case "pin_list": self = try .pinList(PinList(from: decoder))
+        default: self = .unknown
         }
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: TagCodingKeys.self)
         switch self {
+        case .unknown:
+            try container.encode("unknown", forKey: .kind)
         case .`switch`(let variant):
             try container.encode("switch", forKey: .kind)
             try variant.encode(to: encoder)
@@ -2063,6 +2080,9 @@ public enum SettingControl: Codable, Sendable, Equatable {
             try variant.encode(to: encoder)
         case .ruleList(let variant):
             try container.encode("rule_list", forKey: .kind)
+            try variant.encode(to: encoder)
+        case .pinList(let variant):
+            try container.encode("pin_list", forKey: .kind)
             try variant.encode(to: encoder)
         }
     }
@@ -2111,6 +2131,8 @@ public struct SettingSpec: Codable, Sendable, Equatable {
 ///
 /// The tags end in `_value`, so the panels' generated types never share a name with
 /// `SettingControl`'s: System.Text.Json's source generator warns on a repeated type name.
+/// Generated clients read a kind they do not know as `unknown`, so a later allotd can add
+/// kinds that older panels skip.
 public enum SettingValue: Codable, Sendable, Equatable {
     /// The state of a switch.
     case switchValue(SwitchValue)
@@ -2122,6 +2144,10 @@ public enum SettingValue: Codable, Sendable, Equatable {
     case rulesValue(RulesValue)
     /// Every row of a size table, built-in rows included.
     case rowsValue(RowsValue)
+    /// The pinned jobs.
+    case pinsValue(PinsValue)
+    /// A kind this build does not know, from a newer allotd.
+    case unknown
 
     /// The state of a switch.
     public struct SwitchValue: Codable, Sendable, Equatable {
@@ -2193,6 +2219,20 @@ public enum SettingValue: Codable, Sendable, Equatable {
         }
     }
 
+    /// The pinned jobs.
+    public struct PinsValue: Codable, Sendable, Equatable {
+        /// The setting's key, `resize.pins`.
+        public let key: String
+
+        /// The pins, in file order.
+        public let value: [ResizePin]
+
+        private enum CodingKeys: String, CodingKey {
+            case key
+            case value
+        }
+    }
+
     private enum TagCodingKeys: String, CodingKey {
         case kind
     }
@@ -2206,18 +2246,16 @@ public enum SettingValue: Codable, Sendable, Equatable {
         case "list_value": self = try .listValue(ListValue(from: decoder))
         case "rules_value": self = try .rulesValue(RulesValue(from: decoder))
         case "rows_value": self = try .rowsValue(RowsValue(from: decoder))
-        default:
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "unknown SettingValue kind \(tag)"
-            )
+        case "pins_value": self = try .pinsValue(PinsValue(from: decoder))
+        default: self = .unknown
         }
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: TagCodingKeys.self)
         switch self {
+        case .unknown:
+            try container.encode("unknown", forKey: .kind)
         case .switchValue(let variant):
             try container.encode("switch_value", forKey: .kind)
             try variant.encode(to: encoder)
@@ -2232,6 +2270,9 @@ public enum SettingValue: Codable, Sendable, Equatable {
             try variant.encode(to: encoder)
         case .rowsValue(let variant):
             try container.encode("rows_value", forKey: .kind)
+            try variant.encode(to: encoder)
+        case .pinsValue(let variant):
+            try container.encode("pins_value", forKey: .kind)
             try variant.encode(to: encoder)
         }
     }

@@ -429,7 +429,10 @@ public final class SettingsSession: ValueHost {
         listeningPort = state.listeningPort
         var values: [String: SettingData] = [:]
         for entry in state.values {
-            values[entry.key] = entry.data
+            // A value of a kind this build does not know has no model either.
+            if let key = entry.key, let data = entry.data {
+                values[key] = data
+            }
         }
         if models.isEmpty {
             pages = build(state, values)

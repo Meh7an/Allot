@@ -39,6 +39,7 @@ public sealed partial class App : Application
     private readonly FlyoutModel _model = new();
     private readonly StateClock _clock = new(TimeProvider.System);
     private readonly JobStops _stops = new(TimeProvider.System);
+    private readonly JobAnswers _answers = new();
     private readonly ToastRules _toastRules = new(TimeProvider.System);
     private DispatcherQueue? _dispatcher;
     private DispatcherQueueTimer? _ticker;
@@ -175,6 +176,7 @@ public sealed partial class App : Application
         shell.ServiceItemPressed += RunServiceItem;
         shell.KillPressed += OnKillPressed;
         shell.RemovePressed += OnRemovePressed;
+        shell.AnswerPressed += OnAnswerPressed;
         shell.ConfirmCancelled += lease =>
         {
             if (_stops.Cancel(lease))
@@ -368,6 +370,7 @@ public sealed partial class App : Application
         else
         {
             _stops.Observe(live);
+            _answers.Observe(live);
         }
 
         var snapshot = Show();
@@ -397,7 +400,13 @@ public sealed partial class App : Application
         }
 #endif
         var firstRun = new FirstRunState(_settings.FirstRunDone, _launchAtLogon, _notificationsOff);
-        var snapshot = FlyoutSnapshot.From(_status, state, stops, _clock.NowMs, firstRun);
+        var snapshot = FlyoutSnapshot.From(
+            _status,
+            state,
+            stops,
+            _clock.NowMs,
+            firstRun,
+            _answers.Views);
 
         // Closed, the snapshot only drives the tray icon and the first-run open, and values
         // catch up as the flyout opens, so a closed flyout's polls touch no binding. Rows that
@@ -557,6 +566,11 @@ public sealed partial class App : Application
 #if DEBUG
         ClearScenarioStops();
 #endif
+        if (_answers.IsSending(lease))
+        {
+            return;
+        }
+
         if (_stops.PressKill(lease) == StopPress.Send)
         {
             _toastRules.NoteLocalKill(lease);
@@ -577,6 +591,50 @@ public sealed partial class App : Application
         }
 
         _ = Show();
+    }
+
+    private void OnAnswerPressed(long lease, ResizeAnswer answer)
+    {
+        // Kill and an answer never run together on one card.
+        if (!_stops.Views.ContainsKey(lease) && _answers.Press(lease, answer))
+        {
+            _ = AnswerAsync(lease, answer);
+        }
+
+        _ = Show();
+    }
+
+    // Runs on the UI thread: the continuation comes back to the dispatcher. An answer that goes
+    // through leaves the card to the next poll, which carries the hold.
+    private async Task AnswerAsync(long lease, ResizeAnswer answer)
+    {
+        if (_stopper is null)
+        {
+            return;
+        }
+
+        AnswerResult result;
+        try
+        {
+            result = await _stopper.AnswerAsync(lease, answer, _stopping.Token)
+                .ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            // Quit.
+            return;
+        }
+
+        AppLog.Write(result.Answered
+            ? $"answer {answer} of lease {lease}: taken"
+            : $"answer {answer} of lease {lease} refused: {result.Text}");
+        var announcement = _answers.Finished(lease, result);
+        _ = Show();
+        if (announcement is not null)
+        {
+            _model.Announce(announcement);
+            _poller?.PollNow();
+        }
     }
 
     // Runs on the UI thread: the continuation comes back to the dispatcher.

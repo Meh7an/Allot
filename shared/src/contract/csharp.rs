@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use super::schema::{
     Absent, Contract, Primitive, PropertyType, Shape, Type, UNKNOWN_VALUE, enum_value, is_open,
-    pascal_case, properties, shape, tag_property, tag_value,
+    is_open_union, pascal_case, properties, shape, tag_property, tag_value,
 };
 
 const NAMESPACE: &str = "Allot.Tray.Core.Contract";
@@ -218,13 +218,30 @@ fn emit_tagged_union(
         .map(|variant| tag_value(variant, tag))
         .collect();
 
+    // An open union reads a kind this build does not know as the base record itself, which
+    // matches none of the variants, so the base cannot be abstract.
+    let open = is_open_union(schema, variants, tag);
     out.push('\n');
     write_doc(out, "", schema);
-    writeln!(
-        out,
-        "[JsonPolymorphic(TypeDiscriminatorPropertyName = \"{tag}\")]"
-    )
-    .unwrap();
+    if open {
+        writeln!(
+            out,
+            "/// <remarks>
+/// A kind this build does not know, from a newer allotd, reads as the base record, which is
+/// none of the variants.
+/// </remarks>
+[JsonPolymorphic(
+    TypeDiscriminatorPropertyName = \"{tag}\",
+    IgnoreUnrecognizedTypeDiscriminators = true)]"
+        )
+        .unwrap();
+    } else {
+        writeln!(
+            out,
+            "[JsonPolymorphic(TypeDiscriminatorPropertyName = \"{tag}\")]"
+        )
+        .unwrap();
+    }
     for value in &tag_values {
         let variant = pascal_case(value);
         writeln!(
@@ -233,7 +250,8 @@ fn emit_tagged_union(
         )
         .unwrap();
     }
-    writeln!(out, "public abstract record {name}\n{{").unwrap();
+    let modifier = if open { "" } else { "abstract " };
+    writeln!(out, "public {modifier}record {name}\n{{").unwrap();
     for (index, (variant, value)) in variants.iter().zip(&tag_values).enumerate() {
         let variant_name = pascal_case(value);
         if index > 0 {
