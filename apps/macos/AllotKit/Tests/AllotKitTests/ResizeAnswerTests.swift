@@ -62,7 +62,7 @@ private func resizedState(
 }
 
 @Suite struct ResizeCardTests {
-    private static let base = "cargo 30412 · 3.5 of 8 cores · 4 GB"
+    private static let base = "cargo 18244 · 3.5 of 8 cores · 4 GB"
 
     @Test func aLoweredRunShowsTheChangeAndWhatItUsed() throws {
         let card = try resized()
@@ -128,14 +128,14 @@ private func resizedState(
     @Test func anUnknownHoldWithoutAResizeShowsNothing() throws {
         let card = try resized(cause: nil, hold: "something_new")
 
-        #expect(card.detail == "cargo 30412 · 3.5 of 8 cores · 4 GB")
+        #expect(card.detail == "cargo 18244 · 3.5 of 8 cores · 4 GB")
         #expect(card.icon == .none)
     }
 
     @Test func aRunNeverResizedKeepsItsUsualLine() throws {
         let card = try resized(cause: nil, asked: nil)
 
-        #expect(card.detail == "cargo 30412 · 3.5 cores · 4 GB")
+        #expect(card.detail == "cargo 18244 · 3.5 cores · 4 GB")
         #expect(card.detailTooltip == card.detail)
         #expect(card.icon == .none)
         #expect(card.answers == nil)
