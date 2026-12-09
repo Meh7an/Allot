@@ -8,8 +8,9 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
         step((generator = generator.apply(thisArg, _arguments || [])).next());
     });
 };
-import { decodeCommandTest, decodeFitPreview, decodeKillResponse, decodeRemoveResponse, decodeSettingsRefusal, decodeSettingsState, } from "./contract.g.mjs";
+import { decodeAnswerResponse, decodeCommandTest, decodeFitPreview, decodeKillResponse, decodeRemoveResponse, decodeSettingsRefusal, decodeSettingsState, } from "./contract.g.mjs";
 import { TimeoutError, conflictReason, pollResult, rethrowCancelled, runningState, settingsFailure, stoppedOrRethrow, } from "./shared/results.js";
+import * as answerResult from "./shared/answer-result.js";
 import * as stopResult from "./shared/stop-result.js";
 /**
  * @import {
@@ -30,6 +31,8 @@ import * as stopResult from "./shared/stop-result.js";
  *   SettingsReply,
  * } from "./shared/results.js"
  */
+/** @import { ResizeAnswer } from "./contract.g.mjs" */
+/** @import { AnswerResult } from "./shared/answer-result.js" */
 /** @import { StopResult } from "./shared/stop-result.js" */
 /** @typedef {"GET" | "POST" | "PATCH"} HttpMethod */
 /**
@@ -276,6 +279,41 @@ export class DaemonClient {
         return this._stop(`leases/${lease}/remove`, (body) => stopResult.removed(decodeRemoveResponse(body)));
     }
     /**
+     * `POST /leases/{id}/answer`: the user's answer to a resize. The body carries the answer only,
+     * so allotd uses the lease's asked cores, and there is no session in the query, so allotd tells
+     * the lease's own.
+     *
+     * @param {number} lease
+     * @param {ResizeAnswer} answer
+     * @returns {Promise<AnswerResult>} Rejects only with `CancelledError`.
+     */
+    answer(lease, answer) {
+        return __awaiter(this, void 0, void 0, function* () {
+            let response;
+            try {
+                response = yield this._sendWithToken(`leases/${lease}/answer`, "POST", STOP_TIMEOUT_SECS, { answer });
+            }
+            catch (error) {
+                rethrowCancelled(error);
+                return answerResult.refused(error instanceof TimeoutError
+                    ? `the service did not answer within ${STOP_TIMEOUT_SECS} s`
+                    : "the service is not running");
+            }
+            if (response === null) {
+                return answerResult.refused("the service's token file is missing");
+            }
+            if (response.status !== 200) {
+                return answerResult.refused(answerRefusal(response.status, response.body.trim()));
+            }
+            try {
+                return answerResult.taken(decodeAnswerResponse(JSON.parse(response.body)));
+            }
+            catch (_a) {
+                return answerResult.refused("the service's answer could not be read");
+            }
+        });
+    }
+    /**
      * @param {string} path
      * @param {(body: unknown) => StopResult} ended Reads allotd's answer; throws when it cannot.
      * @returns {Promise<StopResult>}
@@ -449,6 +487,27 @@ function stopRefusal(status, body) {
             return "the service refused the token";
         default:
             return `the service answered ${status}`;
+    }
+}
+/**
+ * allotd's refusals of an answer say why in plain text, which shows as it is.
+ *
+ * @param {number} status
+ * @param {string} body
+ * @returns {string}
+ */
+function answerRefusal(status, body) {
+    switch (status) {
+        case 403:
+        case 404:
+        case 409:
+        case 422:
+            if (body !== "") {
+                return body;
+            }
+            return status === 404 ? "the job no longer exists" : `the service answered ${status}`;
+        default:
+            return stopRefusal(status, body);
     }
 }
 /**

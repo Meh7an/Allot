@@ -29,6 +29,9 @@ export const KILL_ICON = "dialog-close";
 export const TIMER_ICON = "chronometer";
 export const CHECK_ICON = "dialog-ok-apply";
 
+/** The resize line's up-and-down arrows, under the package's `icons` folder. */
+export const RESIZE_ICON_FILE = "allot-resize-symbolic.svg";
+
 /** The handoff's motion, in milliseconds at Plasma's default animation speed. */
 export const ROW_MS = 240;
 export const BAR_MS = 900;
@@ -192,7 +195,7 @@ export function detailMarkup(card) {
 }
 
 /**
- * A line with an icon is a benchmark status, which wraps instead of truncating.
+ * A line with an icon is a benchmark status or a resize line, which wraps instead of truncating.
  *
  * @param {JobCard} card
  * @returns {boolean}

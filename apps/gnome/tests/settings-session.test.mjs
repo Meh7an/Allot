@@ -58,7 +58,7 @@ test("the fixture loads every setting with its view model", async () => {
   assert.deepEqual(session.saveStatus, { kind: "saved" });
 });
 
-test("the pin list and kinds from a newer allotd are left off the page", async () => {
+test("a kind from a newer allotd is left off the page, and the pin list is on it", async () => {
   const state = fixtureState((json) => {
     const resize = json.spec.pages[0].groups.find(
       (/** @type {{ id: string }} */ group) => group.id === "resize",
@@ -77,7 +77,7 @@ test("the pin list and kinds from a newer allotd are left off the page", async (
   const { session } = await loaded({ state });
 
   assert.equal(session.status, "ready");
-  assert.equal(session.setting("resize.pins"), undefined);
+  assert.equal(session.setting("resize.pins")?.key, "resize.pins");
   assert.equal(session.setting("resize.future"), undefined);
   as(session.setting("resize.margin_pct"), NumberModel);
 });

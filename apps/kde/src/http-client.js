@@ -1,4 +1,5 @@
 import {
+  decodeAnswerResponse,
   decodeCommandTest,
   decodeFitPreview,
   decodeKillResponse,
@@ -15,6 +16,7 @@ import {
   settingsFailure,
   stoppedOrRethrow,
 } from "../../gnome/allot@mehran.tech/lib/results.js";
+import * as answerResult from "../../gnome/allot@mehran.tech/lib/answer-result.js";
 import * as stopResult from "../../gnome/allot@mehran.tech/lib/stop-result.js";
 
 /**
@@ -36,6 +38,8 @@ import * as stopResult from "../../gnome/allot@mehran.tech/lib/stop-result.js";
  *   SettingsReply,
  * } from "../../gnome/allot@mehran.tech/lib/results.js"
  */
+/** @import { ResizeAnswer } from "../../gnome/allot@mehran.tech/contract.g.mjs" */
+/** @import { AnswerResult } from "../../gnome/allot@mehran.tech/lib/answer-result.js" */
 /** @import { StopResult } from "../../gnome/allot@mehran.tech/lib/stop-result.js" */
 
 /** @typedef {"GET" | "POST" | "PATCH"} HttpMethod */
@@ -306,6 +310,45 @@ export class DaemonClient {
   }
 
   /**
+   * `POST /leases/{id}/answer`: the user's answer to a resize. The body carries the answer only,
+   * so allotd uses the lease's asked cores, and there is no session in the query, so allotd tells
+   * the lease's own.
+   *
+   * @param {number} lease
+   * @param {ResizeAnswer} answer
+   * @returns {Promise<AnswerResult>} Rejects only with `CancelledError`.
+   */
+  async answer(lease, answer) {
+    let response;
+    try {
+      response = await this.#sendWithToken(
+        `leases/${lease}/answer`,
+        "POST",
+        STOP_TIMEOUT_SECS,
+        { answer },
+      );
+    } catch (error) {
+      rethrowCancelled(error);
+      return answerResult.refused(
+        error instanceof TimeoutError
+          ? `the service did not answer within ${STOP_TIMEOUT_SECS} s`
+          : "the service is not running",
+      );
+    }
+    if (response === null) {
+      return answerResult.refused("the service's token file is missing");
+    }
+    if (response.status !== 200) {
+      return answerResult.refused(answerRefusal(response.status, response.body.trim()));
+    }
+    try {
+      return answerResult.taken(decodeAnswerResponse(JSON.parse(response.body)));
+    } catch {
+      return answerResult.refused("the service's answer could not be read");
+    }
+  }
+
+  /**
    * @param {string} path
    * @param {(body: unknown) => StopResult} ended Reads allotd's answer; throws when it cannot.
    * @returns {Promise<StopResult>}
@@ -470,6 +513,28 @@ function stopRefusal(status, body) {
       return "the service refused the token";
     default:
       return `the service answered ${status}`;
+  }
+}
+
+/**
+ * allotd's refusals of an answer say why in plain text, which shows as it is.
+ *
+ * @param {number} status
+ * @param {string} body
+ * @returns {string}
+ */
+function answerRefusal(status, body) {
+  switch (status) {
+    case 403:
+    case 404:
+    case 409:
+    case 422:
+      if (body !== "") {
+        return body;
+      }
+      return status === 404 ? "the job no longer exists" : `the service answered ${status}`;
+    default:
+      return stopRefusal(status, body);
   }
 }
 

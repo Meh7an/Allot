@@ -15,12 +15,12 @@ use std::{
 
 use allot_shared::{
     api::{
-        AcquireRequest, AcquireResponse, ProfileSpec, RemoveResponse, SettingsPatch,
-        SettingsRefusal, SettingsState,
+        AcquireRequest, AcquireResponse, AnswerResponse, ProfileSpec, RemoveResponse,
+        SettingsPatch, SettingsRefusal, SettingsState,
     },
     config_write::{Change, Revision},
     stop::{StopRecord, StoppedBy},
-    types::{EndCause, Holder, JobClass, LeaseKind, LeaseState},
+    types::{EndCause, Holder, JobClass, LeaseKind, LeaseState, ResizeHold},
     ui::UiState,
     update::{UpdateState, UpdateStatus},
 };
@@ -210,6 +210,44 @@ async fn test_bus_jobs_changed_follows_a_queued_lease_and_remove_takes_it_out() 
     assert_eq!(removed.lease.end_cause, Some(EndCause::Removed));
     let (name, _) = refusal(ask_lease(&client, "Remove", queued.id.0).await);
     assert_eq!(name, "Conflict");
+    daemon.stop().await;
+}
+
+/// Calls `Answer` with a lease id and a request.
+async fn ask_answer(bus: &Connection, lease: i64, request: &str) -> zbus::Result<String> {
+    let reply = bus
+        .call_method(
+            Some(NAME),
+            PATH,
+            Some(INTERFACE),
+            "Answer",
+            &(lease, request),
+        )
+        .await?;
+    reply.body().deserialize()
+}
+
+#[tokio::test]
+async fn test_bus_answer_keep_holds_the_run_and_a_request_that_is_not_json_is_invalid() {
+    let bus = PrivateBus::start();
+    let daemon = Daemon::start_on_bus(&bus.address).await;
+    let client = bus.connect().await;
+    let running = acquire_build(&daemon, alice()).await.lease;
+    assert_eq!(running.state, LeaseState::Active);
+
+    let (name, _) = refusal(ask_answer(&client, running.id.0, "not json").await);
+    assert_eq!(name, "Invalid");
+    let (name, message) = refusal(ask_answer(&client, 999, r#"{"answer":"keep"}"#).await);
+    assert_eq!(name, "NotFound");
+    assert!(message.contains("999"), "{message}");
+
+    let json = ask_answer(&client, running.id.0, r#"{"answer":"keep"}"#)
+        .await
+        .unwrap();
+    let kept: AnswerResponse = serde_json::from_str(&json).unwrap();
+    assert_eq!(kept.lease.id, running.id);
+    assert_eq!(kept.lease.resize_hold, Some(ResizeHold::Held));
+    assert!(kept.pin.is_none());
     daemon.stop().await;
 }
 

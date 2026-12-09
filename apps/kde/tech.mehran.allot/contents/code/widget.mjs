@@ -28,6 +28,7 @@ import { CommandRunner, XhrTransport, copyFile, detachedCommand, fileExists, fil
 import { INHIBITED_COMMAND, NOTIFY_COMPONENT, NOTIFY_EVENT, NOTIFY_RC_FILE, SETTINGS_ARGV, isOffInSettings, parseInhibited, } from "./notification-state.js";
 import { Notifier } from "./notifier.js";
 import { RowKeeper, listRows } from "./rows.js";
+/** @import { ResizeAnswer } from "./contract.g.mjs" */
 /** @import { PollResult, ServiceStatus } from "./shared/results.js" */
 /** @import { PanelToggle } from "./shared/panel-toggles.js" */
 /** @import { WindowHost } from "./shared/settings-window.js" */
@@ -136,6 +137,8 @@ export class AllotWidget {
         this.model = new PopupModel(host.now);
         this.model.onChange = (change) => this._showChange(change);
         this.model.onStopAnswered = () => { var _a; return (_a = this._poller) === null || _a === void 0 ? void 0 : _a.pollNow(); };
+        this.model.onAnswerDone = () => { var _a; return (_a = this._poller) === null || _a === void 0 ? void 0 : _a.pollNow(); };
+        this.model.onAnnounce = (text) => this._announceAnswer(text);
         this.model.onKillSent = (lease) => this._rules.noteLocalKill(lease);
         this.model.onSettingsChanged = () => this._saveSettings();
         if (host.timeOfDay !== undefined) {
@@ -189,6 +192,7 @@ export class AllotWidget {
                 readToken: () => readTextFile(this._runner, tokenPath(this.paths.root)),
             });
             this.model.stopper = client;
+            this.model.answerer = client;
             const launcher = new SystemdServiceLauncher({
                 home: localPath(this._host.homeUrl),
                 configHome: this._configFolder,
@@ -336,6 +340,16 @@ export class AllotWidget {
         this._showPress();
     }
     /**
+     * A press of More, Keep or Pin under a running job's resize line.
+     *
+     * @param {number} lease
+     * @param {ResizeAnswer} answer
+     */
+    pressAnswer(lease, answer) {
+        this.model.pressAnswer(lease, answer);
+        this._showPress();
+    }
+    /**
      * Focus left a Kill? confirm.
      *
      * @param {number} lease
@@ -469,6 +483,16 @@ export class AllotWidget {
     /** @returns {ServiceMenuItem} */
     get serviceItem() {
         return serviceMenuItem(this.model.status);
+    }
+    /**
+     * What an answer that went through says to a screen reader, while the popup is open.
+     *
+     * @param {string} text
+     */
+    _announceAnswer(text) {
+        if (this._expanded) {
+            this._host.announce(text);
+        }
     }
     /** @param {PollResult} result */
     _show(result) {

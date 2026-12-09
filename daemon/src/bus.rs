@@ -13,14 +13,16 @@ use std::{
 };
 
 use allot_shared::{
-    api::{ClassifyRequest, PreviewRequest, SettingsPatch, ShutdownRequest},
+    api::{
+        AnswerOwner, AnswerRequest, ClassifyRequest, PreviewRequest, SettingsPatch, ShutdownRequest,
+    },
     stop::StoppedBy,
     update::AnnounceRequest,
 };
 use axum::{
     Json,
     body::to_bytes,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
 };
@@ -37,7 +39,7 @@ use zbus::{
     object_server::SignalEmitter,
 };
 
-use crate::{routes, settings, state::AppState, ui, updates};
+use crate::{answers, routes, settings, state::AppState, ui, updates};
 
 /// The well-known name allotd owns on the session bus.
 pub const NAME: &str = "tech.mehran.Allot";
@@ -270,6 +272,22 @@ impl Panel {
     ) -> Result<String, BusError> {
         let _call = self.admit(&header, connection).await?;
         answer(routes::remove(State(self.state.clone()), Path(lease)).await).await
+    }
+
+    /// Answers a resize of an active lease as the user, so its session is told; the request is
+    /// an `AnswerRequest` as JSON. `AnswerResponse` as JSON.
+    async fn answer(
+        &self,
+        lease: i64,
+        request: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> Result<String, BusError> {
+        let _call = self.admit(&header, connection).await?;
+        let request = Json::<AnswerRequest>::from_bytes(request.as_bytes())
+            .map_err(|rejection| BusError::Invalid(rejection.body_text()))?;
+        let owner = Query(AnswerOwner { session: None });
+        answer(answers::answer(State(self.state.clone()), Path(lease), owner, request).await).await
     }
 
     /// Stops allotd. With `record`, the stop record says the panel stopped it, so no session

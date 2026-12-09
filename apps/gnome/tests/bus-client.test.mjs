@@ -115,6 +115,68 @@ test("a remove decodes the remove-response fixture", async () => {
   assert.equal(fake.calls[0]?.method, "Remove");
 });
 
+test("an answer sends the lease and the answer only and decodes the fixture", async () => {
+  const { daemon, fake } = client(() => fixtureText("answer-response-more.json"));
+
+  const result = await daemon.answer(42, "keep");
+
+  assert.deepEqual(result, { answered: true, cores: 10, text: "" });
+  assert.deepEqual(fake.calls, [
+    { method: "Answer", signature: "(xs)", args: [42, '{"answer":"keep"}'], timeoutMs: 10_000 },
+  ]);
+});
+
+test("a refused answer reads as the reason the card shows", async () => {
+  const conflict = client(() => {
+    throw new BusRefusal("Conflict", "lease 42 already holds 8 cores; ask for more than that");
+  });
+  assert.deepEqual(await conflict.daemon.answer(42, "more"), {
+    answered: false,
+    cores: null,
+    text: "lease 42 already holds 8 cores; ask for more than that",
+  });
+
+  const missing = client(() => {
+    throw new BusRefusal("NotFound", "no lease 42");
+  });
+  assert.equal((await missing.daemon.answer(42, "keep")).text, "the job no longer exists");
+
+  const slow = client(() => {
+    throw new TimeoutError();
+  });
+  assert.equal(
+    (await slow.daemon.answer(42, "keep")).text,
+    "the service did not answer within 10 s",
+  );
+
+  const cancelled = client(() => {
+    throw new CancelledError();
+  });
+  await assert.rejects(cancelled.daemon.answer(42, "keep"), CancelledError);
+});
+
+test("an answer to an allotd without the method or off the bus says so", async () => {
+  const old = client(() => {
+    throw new Error("GDBus.Error:org.freedesktop.DBus.Error.UnknownMethod: no Answer");
+  });
+  assert.equal(
+    (await old.daemon.answer(42, "keep")).text,
+    "the service is too old to take answers",
+  );
+
+  const gone = client(() => {
+    throw new Error("The name is not activatable");
+  });
+  gone.fake.owner = false;
+  assert.equal((await gone.daemon.answer(42, "keep")).text, "the service is not running");
+
+  const garbled = client(() => "{}");
+  assert.equal(
+    (await garbled.daemon.answer(42, "keep")).text,
+    "the service's answer could not be read",
+  );
+});
+
 test("Stop service asks for the stop record, and a restart does not", async () => {
   const { daemon, fake } = client(() => null);
 

@@ -21,8 +21,9 @@ import * as format from "./format.js";
  * - `none`: no icon; the line truncates with an ellipsis.
  * - `timer`: the purple timer of a benchmark in progress; the line wraps.
  * - `check`: the green check of a finished benchmark; the line wraps.
+ * - `resize`: the up-and-down arrows of a resized running job; the line wraps.
  *
- * @typedef {"none" | "timer" | "check"} DetailIcon
+ * @typedef {"none" | "timer" | "check" | "resize"} DetailIcon
  */
 /**
  * The stepper under a benchmark's status line.

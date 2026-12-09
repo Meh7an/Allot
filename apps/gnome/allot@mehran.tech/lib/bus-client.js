@@ -1,4 +1,5 @@
 import {
+  decodeAnswerResponse,
   decodeCommandTest,
   decodeFitPreview,
   decodeKillResponse,
@@ -15,6 +16,7 @@ import {
   runningState,
   settingsFailure,
 } from "./results.js";
+import * as answerResult from "./answer-result.js";
 import * as stopResult from "./stop-result.js";
 
 /**
@@ -27,6 +29,8 @@ import * as stopResult from "./stop-result.js";
  *   SettingsState,
  * } from "../contract.g.mjs"
  */
+/** @import { ResizeAnswer } from "../contract.g.mjs" */
+/** @import { AnswerResult } from "./answer-result.js" */
 /** @import { PollResult, SettingsFailureKind, SettingsReply } from "./results.js" */
 /** @import { StopResult } from "./stop-result.js" */
 
@@ -88,6 +92,7 @@ const REFUSAL_KINDS = {
 };
 
 const NOT_ON_BUS = "the service is not on the session bus";
+const NOT_RUNNING = "the service is not running";
 
 // GDBus error text names bus internals, so it never reaches the user; this stands in for it.
 const RETRY_LATER = "the service could not answer; see logs/allotd.log";
@@ -244,6 +249,37 @@ export class BusClient {
   }
 
   /**
+   * `Answer`: the user's answer to a resize. The request carries the answer only, so allotd uses
+   * the lease's asked cores, and no session, so allotd tells the lease's own.
+   *
+   * @param {number} lease
+   * @param {ResizeAnswer} answer
+   * @returns {Promise<AnswerResult>} Rejects only with `CancelledError`.
+   */
+  async answer(lease, answer) {
+    const request = JSON.stringify({ answer });
+    let json;
+    try {
+      json = await this.#call("Answer", "(xs)", [lease, request], STOP_TIMEOUT_MS);
+    } catch (error) {
+      rethrowCancelled(error);
+      // An allotd from before answers is on the bus but has no such method, and Gio's error
+      // names the bus's internals.
+      if (!(error instanceof BusRefusal) && !(error instanceof TimeoutError)) {
+        return answerResult.refused(
+          this.#bus.hasOwner() === false ? NOT_RUNNING : "the service is too old to take answers",
+        );
+      }
+      return answerResult.refused(stopRefusal(error));
+    }
+    try {
+      return answerResult.taken(decodeAnswerResponse(JSON.parse(json ?? "")));
+    } catch {
+      return answerResult.refused("the service's answer could not be read");
+    }
+  }
+
+  /**
    * `CheckUpdate`: asks allotd to look for a newer release now; the result shows in the next
    * poll.
    *
@@ -376,7 +412,7 @@ function unreachableText(error, timeoutMs) {
  * @param {string} [gone] The text for an error that is not allotd's answer.
  * @returns {string}
  */
-function stopRefusal(error, timeoutMs = STOP_TIMEOUT_MS, gone = "the service is not running") {
+function stopRefusal(error, timeoutMs = STOP_TIMEOUT_MS, gone = NOT_RUNNING) {
   if (error instanceof TimeoutError) {
     return unreachableText(error, timeoutMs);
   }

@@ -1,7 +1,20 @@
 import * as benchmarkStatus from "./benchmark-status.js";
 import * as format from "./format.js";
 
-/** @import { ActiveJob, Lease, NoiseReport, QueuedJob, RecentRun } from "../contract.g.mjs" */
+/**
+ * @import {
+ *   ActiveJob,
+ *   Lease,
+ *   LeaseResize,
+ *   NoiseReport,
+ *   QueuedJob,
+ *   RecentRun,
+ *   ResizeAnswer,
+ *   ResizeCause,
+ *   ResizeHold,
+ * } from "../contract.g.mjs"
+ */
+/** @import { AnswerView } from "./job-answers.js" */
 /** @import { BenchmarkStatus, BenchmarkSteps, DetailIcon } from "./benchmark-status.js" */
 /** @import { StopView } from "./job-stops.js" */
 
@@ -27,6 +40,30 @@ import * as format from "./format.js";
  * - `remove`: the Remove text button of a queued request.
  *
  * @typedef {"none" | "kill" | "confirm" | "remove"} CardAction
+ */
+
+/**
+ * One button of a card's answer strip.
+ *
+ * @typedef {object} AnswerButton
+ * @property {ResizeAnswer} answer
+ *   What a press sends.
+ * @property {string} label
+ * @property {string} name
+ *   The accessible name.
+ * @property {string} tooltip
+ *   What the answer does.
+ */
+
+/**
+ * The buttons under a card's resize line: More, Keep and Pin, left to right.
+ *
+ * @typedef {object} AnswerStrip
+ * @property {AnswerButton | null} more
+ *   Grow to the asked cores; `null` when the job already holds them.
+ * @property {AnswerButton} keep
+ *   Go back to the size before allotd's resize.
+ * @property {AnswerButton} pin
  */
 
 /**
@@ -73,9 +110,11 @@ import * as format from "./format.js";
  *   The detail line's leading icon; with one, the line wraps instead of truncating.
  * @property {BenchmarkSteps | null} steps
  *   A benchmark's Drain / Quiet / Run stepper, or `null` for none.
+ * @property {AnswerStrip | null} answers
+ *   The More, Keep and Pin buttons under the detail line, or `null` for none.
  * @property {string} announcement
- *   What a screen reader announces when a stop ends or is refused, for example
- *   `Stopped cargo · Claude was notified`; empty otherwise.
+ *   What a screen reader announces when a stop ends or is refused, or an answer is refused, for
+ *   example `Stopped cargo · Claude was notified`; empty otherwise.
  */
 
 /**
@@ -95,10 +134,12 @@ const STARTS_NEXT_SECS = 60;
  *   away.
  * @param {StopView | null} stop A Kill under way or done in this popup, or `null`; ignored for
  *   last known state.
+ * @param {AnswerView | null} [answer] An answer to the job's resize under way or refused in this
+ *   popup; ignored for last known state and while a Kill shows.
  * @returns {JobCard}
  */
-export function forActive(job, nowMs, lastKnown, stop) {
-  const card = activeCard(job, nowMs, lastKnown, stop);
+export function forActive(job, nowMs, lastKnown, stop, answer = null) {
+  const card = activeCard(job, nowMs, lastKnown, stop, answer);
   if (!card.isBenchmark) {
     return card;
   }
@@ -186,6 +227,7 @@ function base(tile, isQueued, exePath, chip) {
     isStruck: false,
     icon: "none",
     steps: null,
+    answers: null,
     announcement: "",
   };
 }
@@ -195,9 +237,10 @@ function base(tile, isQueued, exePath, chip) {
  * @param {number} nowMs
  * @param {boolean} lastKnown
  * @param {StopView | null} stop
+ * @param {AnswerView | null} answer
  * @returns {JobCard}
  */
-function activeCard(job, nowMs, lastKnown, stop) {
+function activeCard(job, nowMs, lastKnown, stop, answer) {
   const { lease, process } = job;
   const started = lease.granted_at_ms ?? lease.requested_at_ms;
   const elapsed = seconds(nowMs - started);
@@ -232,7 +275,10 @@ function activeCard(job, nowMs, lastKnown, stop) {
   if (outside !== null) {
     return outside;
   }
-  if (stop === null || stop.kind !== "kill") {
+  if (stop === null) {
+    return card.isBenchmark ? card : resized(card, job, name, nowMs, answer);
+  }
+  if (stop.kind !== "kill") {
     return card;
   }
 
@@ -290,6 +336,157 @@ function activeCard(job, nowMs, lastKnown, stop) {
       };
     }
   }
+}
+
+/**
+ * A running card with a resize, or a hold left by an answer: the detail line becomes the resize
+ * line, with the usual text in its tooltip, and allotd's measured resize gets the answer strip
+ * until the run is held.
+ *
+ * @param {JobCard} card
+ * @param {ActiveJob} job
+ * @param {string} name
+ * @param {number} nowMs
+ * @param {AnswerView | null} answer
+ * @returns {JobCard}
+ */
+function resized(card, job, name, nowMs, answer) {
+  if (answer?.phase === "sending") {
+    return {
+      ...card,
+      detail: "Answering…",
+      detailTooltip: "",
+      icon: "resize",
+      action: "none",
+      actionName: "",
+    };
+  }
+
+  const { lease } = job;
+  const hold = lease.resize_hold;
+  const last = lease.resizes[lease.resizes.length - 1] ?? null;
+  const now = lease.profile.cores;
+  const text = resizeText(hold, last, now);
+  if (text === "" && answer === null) {
+    return card;
+  }
+
+  let tooltip = card.detailTooltip;
+  if (hold === null && last !== null) {
+    const ago = format.minutes(seconds(nowMs - last.at_ms));
+    tooltip += `\n${resizeVerb(last.cause)} by allotd ${ago} ago`;
+  } else if (hold === "held") {
+    tooltip += "\nallotd no longer resizes this run";
+  } else if (hold === "pinned") {
+    tooltip += `\nEvery run of this job reserves ${format.cores(now)}`;
+  }
+
+  /** @type {JobCard} */
+  const line = { ...card, detail: text, detailTooltip: tooltip, icon: "resize" };
+  if (
+    hold === null &&
+    last !== null &&
+    (last.cause === "measured_below" || last.cause === "measured_above") &&
+    lease.kind === "normal" &&
+    lease.min_cores !== null
+  ) {
+    line.answers = strip(lease, last, name);
+  }
+  if (answer?.phase !== "failed") {
+    return line;
+  }
+  const failed = `Not answered: ${answer.message}`;
+  return {
+    ...line,
+    detail: failed,
+    detailTooltip: failed,
+    detailIsDanger: true,
+    announcement: `${name} not answered: ${answer.message}`,
+  };
+}
+
+/**
+ * @param {ResizeHold | null} hold
+ * @param {LeaseResize | null} last
+ * @param {number} now The cores the lease holds.
+ * @returns {string} The resize line, or empty when there is nothing to say.
+ */
+function resizeText(hold, last, now) {
+  switch (hold) {
+    case "pinned":
+      return `Pinned at ${format.cores(now)}`;
+    case "held":
+      return `Kept at ${format.cores(now)}`;
+    default:
+      break;
+  }
+  if (last === null) {
+    return "";
+  }
+  const change = `${format.upToOneDecimal(last.from_cores)} → ${format.cores(last.to_cores)}`;
+  const used =
+    last.measured_cores === null ? "" : ` · used ~${format.oneDecimal(last.measured_cores)}`;
+  if (hold !== null) {
+    return `Resized ${change}`;
+  }
+  switch (last.cause) {
+    case "measured_below":
+      return `Lowered ${change}${used}`;
+    case "measured_above":
+      return `Raised ${change}${used}`;
+    default:
+      return `Resized ${change}`;
+  }
+}
+
+/**
+ * @param {ResizeCause} cause
+ * @returns {string}
+ */
+function resizeVerb(cause) {
+  switch (cause) {
+    case "measured_below":
+      return "Lowered";
+    case "measured_above":
+      return "Raised";
+    default:
+      return "Resized";
+  }
+}
+
+/**
+ * @param {Lease} lease
+ * @param {LeaseResize} last
+ * @param {string} name
+ * @returns {AnswerStrip}
+ */
+function strip(lease, last, name) {
+  const asked = lease.asked_cores ?? lease.profile.cores;
+  const back = format.cores(last.from_cores);
+  const wanted = format.cores(asked);
+  return {
+    more:
+      asked > lease.profile.cores
+        ? {
+            answer: "more",
+            label: "More",
+            name: `More cores for ${name}`,
+            tooltip: `Grow to ${wanted} as room allows, and stop resizing this run`,
+          }
+        : null,
+    keep: {
+      answer: "keep",
+      label: "Keep",
+      name: `Keep ${name} at ${back}`,
+      tooltip: `Go back to ${back} as room allows, and stop resizing this run`,
+    },
+    pin: {
+      answer: "pin",
+      label: `Pin ${wanted}`,
+      name: `Pin ${name} to ${wanted}`,
+      tooltip: `Every run of this job reserves ${wanted} and is never lowered`,
+    },
+  };
 }
 
 /**

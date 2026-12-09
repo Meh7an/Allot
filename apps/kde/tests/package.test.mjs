@@ -70,9 +70,13 @@ test("metadata names the plugin id and the Plasma 6.0 API", () => {
   assert.equal(metadata["X-Plasma-API-Minimum-Version"], "6.0");
 });
 
-test("every panel state and the header mark has a recolourable icon", () => {
+test("every panel state, the header mark and the resize arrows have a recolourable icon", () => {
   const icons = new URL("contents/icons/", PACKAGE_DIR);
-  const files = [...INDICATOR_ICONS.map(iconFile), "allot-mark-symbolic.svg"];
+  const files = [
+    ...INDICATOR_ICONS.map(iconFile),
+    "allot-mark-symbolic.svg",
+    "allot-resize-symbolic.svg",
+  ];
 
   assert.deepEqual(readdirSync(icons).sort(), [...files].sort());
   for (const file of files) {

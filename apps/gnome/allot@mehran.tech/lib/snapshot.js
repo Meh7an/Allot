@@ -5,6 +5,7 @@ import * as unleasedText from "./unleased-text.js";
 /** @import { Lease, UiSession, UiState } from "../contract.g.mjs" */
 /** @import { ServiceStatus } from "./results.js" */
 /** @import { JobCard } from "./job-card.js" */
+/** @import { AnswerView } from "./job-answers.js" */
 /** @import { ShownJobs, StopView } from "./job-stops.js" */
 
 /**
@@ -171,6 +172,8 @@ import * as unleasedText from "./unleased-text.js";
  * @property {Map<number, StopView>} [stops]
  *   Kills and removals of this popup by lease; ended ones show Stopped or Removed and no longer
  *   count. Ignored for last known state.
+ * @property {Map<number, AnswerView>} [answers]
+ *   Answers to resizes of this popup by lease. Ignored for last known state.
  * @property {number | null} [nowMs]
  *   The moment times are shown for, in the daemon's clock; the state's own time when absent.
  *   Last known state always shows its own time.
@@ -205,6 +208,8 @@ export function panelSnapshot(status, state, options = {}) {
   const lastKnown = status !== "running";
   /** @type {Map<number, StopView>} */
   const stops = lastKnown ? new Map() : (options.stops ?? new Map());
+  /** @type {Map<number, AnswerView>} */
+  const answers = lastKnown ? new Map() : (options.answers ?? new Map());
   const generated = state?.generated_at_ms ?? 0;
   const now = lastKnown ? generated : (options.nowMs ?? generated);
   /** @type {Map<string, UiSession>} */
@@ -236,7 +241,13 @@ export function panelSnapshot(status, state, options = {}) {
       command: lease.label,
       session: strip(lease.holder.session, lease.cwd, sessions, false),
       isQueued: false,
-      card: jobCard.forActive(job, now, lastKnown, stopOf(lease)),
+      card: jobCard.forActive(
+        job,
+        now,
+        lastKnown,
+        stopOf(lease),
+        answers.get(lease.id) ?? null,
+      ),
       isEnding: isEnding(lease),
     };
     (isBenchmark(lease) ? benchmark : running).push(row);

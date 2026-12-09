@@ -190,6 +190,7 @@ test("pages list their parts in the design's order, advanced keys last", async (
       "Learn from past runs (learn)",
       "what_fits",
       "Resize running jobs (resize)",
+      "pins: Pinned jobs",
       "reset",
     ],
     sizes: ["sizes: Classes", "sizes: Presets", "reset"],

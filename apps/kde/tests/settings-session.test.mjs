@@ -66,7 +66,25 @@ test("the lowered session loads the fixture and saves a burst as JSON", async ()
   });
 });
 
-test("the lowered session reads a 404 from the settings routes as an outdated service", async () => {
+test("the lowered session loads the pin and saves the whole list as JSON", async () => {
+  const { session, timers, requests } = await widgetSession();
+  const pins = session.setting("resize.pins");
+  /** @type {any} */
+  const list = pins;
+
+  assert.equal(list.rows.length, 1);
+  assert.equal(list.rows[0].command, "cargo test --workspace");
+  assert.equal(list.rows[0].project, "app");
+  list.rows[0].cores.commit(4);
+  await fireBurst(timers);
+
+  const patch = requests[1]?.sent;
+  assert.deepEqual(JSON.parse(patch?.body ?? "").changes, [
+    { kind: "set_pins", pins: [{ job: "cargo test --workspace|e:\\work\\app", cores: 4 }] },
+  ]);
+});
+
+test("the lowered session reads a 404 from the settings routes as outdated", async () => {
   const { session } = await widgetSession(true, 404);
 
   assert.equal(session.status, "outdated");

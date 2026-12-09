@@ -16,7 +16,7 @@ import { resourcesView } from "./resources-view.js";
 import { restartService } from "./service-launcher.js";
 import { STOP_CONFIRM_TITLE, stopConfirmation } from "./service-menu.js";
 import { serviceButtonText, serviceRow, sessionServiceStatus } from "./service-row.js";
-import { NumberModel, RuleListModel, SizeTableModel, SwitchModel, } from "./setting-values.js";
+import { NumberModel, PinListModel, RuleListModel, SizeTableModel, SwitchModel, } from "./setting-values.js";
 import { SERVICE_PAGE, restartNote, settingsBanners } from "./settings-banners.js";
 import { SettingsAnnouncer, announcerView } from "./settings-announcer.js";
 import { SettingsSession } from "./settings-session.js";
@@ -90,6 +90,7 @@ const RESTARTING_TEXT = "Updating… the service restarts for a few seconds.";
  *   | { kind: "settings", title: string, settings: ValueModel<unknown>[], live: string | null }
  *   | { kind: "sizes", title: string, table: SizeTableModel }
  *   | { kind: "rules", title: string, rules: RuleListModel }
+ *   | { kind: "pins", title: string, pins: PinListModel }
  *   | { kind: "reset", all: boolean }
  * )} PageSection
  */
@@ -110,7 +111,9 @@ export function pageSections(model) {
     /** @type {PageSection[]} */
     const advanced = [];
     for (const group of model.groups) {
-        const normal = group.settings.filter((setting) => !setting.spec.advanced);
+        // The pin list is a card of its own, after the group's other settings.
+        const pins = group.settings.filter((setting) => setting instanceof PinListModel);
+        const normal = group.settings.filter((setting) => !setting.spec.advanced && !(setting instanceof PinListModel));
         const rare = group.settings.filter((setting) => setting.spec.advanced);
         if (normal.length > 0) {
             const live = rare.length === 0 ? group.spec.id : null;
@@ -119,6 +122,9 @@ export function pageSections(model) {
         if (rare.length > 0) {
             // The live sentence goes with the group's last part.
             advanced.push(settingsSection(`Advanced: ${group.spec.label}`, rare, group.spec.id));
+        }
+        for (const list of pins) {
+            sections.push({ kind: "pins", title: list.label, pins: list });
         }
         if (pageId === "admission" && group.spec.id === "learn") {
             sections.push({ kind: "extra", id: "what_fits" });

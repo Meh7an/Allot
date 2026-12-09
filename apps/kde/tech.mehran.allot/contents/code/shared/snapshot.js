@@ -5,6 +5,7 @@ import * as unleasedText from "./unleased-text.js";
 /** @import { Lease, UiSession, UiState } from "../contract.g.mjs" */
 /** @import { ServiceStatus } from "./results.js" */
 /** @import { JobCard } from "./job-card.js" */
+/** @import { AnswerView } from "./job-answers.js" */
 /** @import { ShownJobs, StopView } from "./job-stops.js" */
 /**
  * - `idle`: the dimmed mark.
@@ -157,6 +158,8 @@ import * as unleasedText from "./unleased-text.js";
  * @property {Map<number, StopView>} [stops]
  *   Kills and removals of this popup by lease; ended ones show Stopped or Removed and no longer
  *   count. Ignored for last known state.
+ * @property {Map<number, AnswerView>} [answers]
+ *   Answers to resizes of this popup by lease. Ignored for last known state.
  * @property {number | null} [nowMs]
  *   The moment times are shown for, in the daemon's clock; the state's own time when absent.
  *   Last known state always shows its own time.
@@ -184,20 +187,22 @@ const FINISHED_HOLD_MS = 60000;
  */
 export function panelSnapshot(status, state, options = {}) {
     var _a, _b;
-    var _c, _d, _e, _f, _g, _h, _j, _k;
+    var _c, _d, _e, _f, _g, _h, _j, _k, _l, _m;
     const lastKnown = status !== "running";
     /** @type {Map<number, StopView>} */
     const stops = lastKnown ? new Map() : ((_c = options.stops) !== null && _c !== void 0 ? _c : new Map());
-    const generated = (_d = state === null || state === void 0 ? void 0 : state.generated_at_ms) !== null && _d !== void 0 ? _d : 0;
-    const now = lastKnown ? generated : ((_e = options.nowMs) !== null && _e !== void 0 ? _e : generated);
+    /** @type {Map<number, AnswerView>} */
+    const answers = lastKnown ? new Map() : ((_d = options.answers) !== null && _d !== void 0 ? _d : new Map());
+    const generated = (_e = state === null || state === void 0 ? void 0 : state.generated_at_ms) !== null && _e !== void 0 ? _e : 0;
+    const now = lastKnown ? generated : ((_f = options.nowMs) !== null && _f !== void 0 ? _f : generated);
     /** @type {Map<string, UiSession>} */
     const sessions = new Map();
-    for (const session of (_f = state === null || state === void 0 ? void 0 : state.sessions) !== null && _f !== void 0 ? _f : []) {
+    for (const session of (_g = state === null || state === void 0 ? void 0 : state.sessions) !== null && _g !== void 0 ? _g : []) {
         if (!sessions.has(session.session)) {
             sessions.set(session.session, session);
         }
     }
-    const shown = (_g = options.jobs) !== null && _g !== void 0 ? _g : { active: (_h = state === null || state === void 0 ? void 0 : state.active) !== null && _h !== void 0 ? _h : [], queue: (_j = state === null || state === void 0 ? void 0 : state.queue) !== null && _j !== void 0 ? _j : [] };
+    const shown = (_h = options.jobs) !== null && _h !== void 0 ? _h : { active: (_j = state === null || state === void 0 ? void 0 : state.active) !== null && _j !== void 0 ? _j : [], queue: (_k = state === null || state === void 0 ? void 0 : state.queue) !== null && _k !== void 0 ? _k : [] };
     /** @param {Lease} lease */
     const isEnding = (lease) => { var _a; return ((_a = stops.get(lease.id)) === null || _a === void 0 ? void 0 : _a.phase) === "ended"; };
     const stopOf = (/** @type {Lease} */ lease) => { var _a; return (_a = stops.get(lease.id)) !== null && _a !== void 0 ? _a : null; };
@@ -218,7 +223,7 @@ export function panelSnapshot(status, state, options = {}) {
             command: lease.label,
             session: strip(lease.holder.session, lease.cwd, sessions, false),
             isQueued: false,
-            card: jobCard.forActive(job, now, lastKnown, stopOf(lease)),
+            card: jobCard.forActive(job, now, lastKnown, stopOf(lease), (_l = answers.get(lease.id)) !== null && _l !== void 0 ? _l : null),
             isEnding: isEnding(lease),
         };
         (isBenchmark(lease) ? benchmark : running).push(row);
@@ -269,7 +274,7 @@ export function panelSnapshot(status, state, options = {}) {
         showNothing: !lastKnown && groups.length === 0,
         benchmark: phase,
         isLastKnown: lastKnown,
-        welcome: showsWelcome ? { doNotDisturb: (_k = (_b = options.firstRun) === null || _b === void 0 ? void 0 : _b.doNotDisturb) !== null && _k !== void 0 ? _k : false } : null,
+        welcome: showsWelcome ? { doNotDisturb: (_m = (_b = options.firstRun) === null || _b === void 0 ? void 0 : _b.doNotDisturb) !== null && _m !== void 0 ? _m : false } : null,
     };
 }
 /**

@@ -37,13 +37,18 @@ export function cardDescription(row) {
         .join(", ");
 }
 /**
- * The detail line in full, with its bold start.
+ * The detail line in full, with its bold start. A resize line has the usual text and the when and
+ * why in its tooltip, which a reader needs after the line itself.
  *
  * @param {JobRow} row
  * @returns {string}
  */
 export function detailText(row) {
-    return row.card.detailTooltip || row.card.strong + row.card.detail;
+    const { card } = row;
+    if (card.icon === "resize" && card.detailTooltip !== card.detail && card.detailTooltip !== "") {
+        return `${card.detail}, ${card.detailTooltip.split("\n").join(", ")}`;
+    }
+    return card.detailTooltip || card.strong + card.detail;
 }
 /**
  * @param {MeterRow} row

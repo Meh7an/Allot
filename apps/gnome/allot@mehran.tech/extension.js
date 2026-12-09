@@ -61,6 +61,8 @@ export default class AllotExtension extends Extension {
     this._model = new PopupModel(monotonicMs);
     this._model.onChange = (change) => this._showChange(change);
     this._model.onStopAnswered = () => this._poller?.pollNow();
+    this._model.onAnswerDone = () => this._poller?.pollNow();
+    this._model.onAnnounce = (text) => this._popup?.announce(text);
     this._model.timeOfDay = (ms) => formatTime(new Date(ms), { timeOnly: true });
     // A copy that is not a release package has no version, and then shows no notes.
     this._model.ownVersion = this.metadata["version-name"] ?? null;
@@ -178,6 +180,7 @@ export default class AllotExtension extends Extension {
     const offBus = createOffBusProbe(paths.root, files);
     const client = connection.client(offBus);
     this._model.stopper = client;
+    this._model.answerer = client;
     this._client = client;
     const updates = new UpdateActions(
       client,

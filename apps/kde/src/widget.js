@@ -47,6 +47,7 @@ import {
 import { Notifier } from "./notifier.js";
 import { RowKeeper, listRows } from "./rows.js";
 
+/** @import { ResizeAnswer } from "../../gnome/allot@mehran.tech/contract.g.mjs" */
 /** @import { PollResult, ServiceStatus } from "../../gnome/allot@mehran.tech/lib/results.js" */
 /** @import { PanelToggle } from "../../gnome/allot@mehran.tech/lib/panel-toggles.js" */
 /** @import { WindowHost } from "../../gnome/allot@mehran.tech/lib/settings-window.js" */
@@ -192,6 +193,8 @@ export class AllotWidget {
     this.model = new PopupModel(host.now);
     this.model.onChange = (change) => this.#showChange(change);
     this.model.onStopAnswered = () => this.#poller?.pollNow();
+    this.model.onAnswerDone = () => this.#poller?.pollNow();
+    this.model.onAnnounce = (text) => this.#announceAnswer(text);
     this.model.onKillSent = (lease) => this.#rules.noteLocalKill(lease);
     this.model.onSettingsChanged = () => this.#saveSettings();
     if (host.timeOfDay !== undefined) {
@@ -248,6 +251,7 @@ export class AllotWidget {
       readToken: () => readTextFile(this.#runner, tokenPath(this.paths.root)),
     });
     this.model.stopper = client;
+    this.model.answerer = client;
     const launcher = new SystemdServiceLauncher(
       {
         home: localPath(this.#host.homeUrl),
@@ -427,6 +431,17 @@ export class AllotWidget {
   }
 
   /**
+   * A press of More, Keep or Pin under a running job's resize line.
+   *
+   * @param {number} lease
+   * @param {ResizeAnswer} answer
+   */
+  pressAnswer(lease, answer) {
+    this.model.pressAnswer(lease, answer);
+    this.#showPress();
+  }
+
+  /**
    * Focus left a Kill? confirm.
    *
    * @param {number} lease
@@ -568,6 +583,17 @@ export class AllotWidget {
   /** @returns {ServiceMenuItem} */
   get serviceItem() {
     return serviceMenuItem(this.model.status);
+  }
+
+  /**
+   * What an answer that went through says to a screen reader, while the popup is open.
+   *
+   * @param {string} text
+   */
+  #announceAnswer(text) {
+    if (this.#expanded) {
+      this.#host.announce(text);
+    }
   }
 
   /** @param {PollResult} result */

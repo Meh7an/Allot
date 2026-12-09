@@ -68,7 +68,8 @@
   color: #ffffff;
 }
 
-.allot-action {
+.allot-action,
+.allot-answer {
   color: rgba(0, 0, 0, 0.64);
 }
 
@@ -78,7 +79,9 @@
 }
 
 .allot-action-remove:hover,
-.allot-action-remove:focus {
+.allot-action-remove:focus,
+.allot-answer:hover,
+.allot-answer:focus {
   background-color: rgba(0, 0, 0, 0.07);
 }
 
@@ -94,6 +97,10 @@
 
 .allot-detail-icon {
   color: #813d9c;
+}
+
+.allot-detail-icon.allot-detail-icon-resize {
+  color: rgba(0, 0, 0, 0.64);
 }
 
 .allot-bar {

@@ -1,5 +1,6 @@
 // Generated from apps/gnome/allot@mehran.tech/lib/popup-model.js by apps/kde/tools/emit.mjs (pnpm build); do not edit.
 import { indicatorStatus } from "./indicator-status.js";
+import { JobAnswers } from "./job-answers.js";
 import { JobStops } from "./job-stops.js";
 import { resourcesView } from "./resources-view.js";
 import { serviceBanner } from "./service-banner.js";
@@ -8,6 +9,7 @@ import { panelSnapshot } from "./snapshot.js";
 import { StateClock } from "./state-clock.js";
 import { HIDDEN_UPDATE, NO_PRESS, updateView } from "./update-view.js";
 /** @import { PollResult, ServiceStatus } from "./results.js" */
+/** @import { AnswerResult } from "./answer-result.js" */
 /** @import { IndicatorStatus } from "./indicator-status.js" */
 /** @import { StopKind } from "./job-stops.js" */
 /** @import { ResourcesView } from "./resources-view.js" */
@@ -16,7 +18,7 @@ import { HIDDEN_UPDATE, NO_PRESS, updateView } from "./update-view.js";
 /** @import { PanelSnapshot } from "./snapshot.js" */
 /** @import { StopResult } from "./stop-result.js" */
 /** @import { UpdatePress, UpdateView } from "./update-view.js" */
-/** @import { UiState } from "../contract.g.mjs" */
+/** @import { ResizeAnswer, UiState } from "../contract.g.mjs" */
 /**
  * How the popup behaves. GNOME keeps the shell's own UI above app windows, so Stay open and
  * Pin both float; Pin adds dragging.
@@ -44,8 +46,16 @@ import { HIDDEN_UPDATE, NO_PRESS, updateView } from "./update-view.js";
  * @property {(lease: number) => Promise<StopResult>} remove
  */
 /**
+ * Answers a resize on the user's behalf: a panel's client, or a fake for the tests. It resolves
+ * with allotd's answer and rejects only with `CancelledError`.
+ *
+ * @typedef {object} JobAnswerer
+ * @property {(lease: number, answer: ResizeAnswer) => Promise<AnswerResult>} answer
+ */
+/**
  * The state the popup and the panel button render: the latest snapshot, the Resources card, the
- * service banner, the settings, the popup's mode, and the Kill and Remove of each card.
+ * service banner, the settings, the popup's mode, and the Kill, Remove and resize answers of each
+ * card.
  */
 export class PopupModel {
     /**
@@ -116,6 +126,12 @@ export class PopupModel {
          */
         this.stopper = null;
         /**
+         * Sends the answers to a resize; without one, answers do nothing.
+         *
+         * @type {JobAnswerer | null}
+         */
+        this.answerer = null;
+        /**
          * Called after a change that no poll or press caused: allotd answered a Kill or Remove.
          *
          * @type {((change: ModelChange) => void) | null}
@@ -127,6 +143,20 @@ export class PopupModel {
          * @type {((lease: number, kind: StopKind, result: StopResult) => void) | null}
          */
         this.onStopAnswered = null;
+        /**
+         * Called when allotd has answered an answer to a resize, so the caller can poll at once.
+         *
+         * @type {((lease: number, answer: ResizeAnswer, result: AnswerResult) => void) | null}
+         */
+        this.onAnswerDone = null;
+        /**
+         * Called with what a screen reader says when an answer went through. The card announces a
+         * refusal itself.
+         *
+         * @type {((text: string) => void) | null}
+         */
+        this.onAnnounce = null;
+        this._answers = new JobAnswers();
         /** @type {ServiceStatus} */
         this._status = "starting";
         /** @type {UiState | null} */
@@ -163,6 +193,7 @@ export class PopupModel {
         }
         else {
             this._stops.observe(result.state);
+            this._answers.observe(result.state);
         }
         return this.refresh();
     }
@@ -176,7 +207,7 @@ export class PopupModel {
         this._stops.expire();
         const shown = this._shown;
         const live = this._status === "running" && shown !== null;
-        const next = panelSnapshot(this._status, shown, Object.assign(Object.assign({}, (live ? { jobs: this._stops.merge(shown) } : {})), { stops: this._stops.views, nowMs: this._clock.nowMs, firstRun: { isDone: this.settings.first_run_done, doNotDisturb: this.doNotDisturb } }));
+        const next = panelSnapshot(this._status, shown, Object.assign(Object.assign({}, (live ? { jobs: this._stops.merge(shown) } : {})), { stops: this._stops.views, answers: this._answers.views, nowMs: this._clock.nowMs, firstRun: { isDone: this.settings.first_run_done, doNotDisturb: this.doNotDisturb } }));
         this.snapshot = next;
         this.resources = resourcesView(this._status, shown, this.settings.meters, this.settings.resources_expanded);
         this.banner = serviceBanner(this._status, this._lastKnown, this._startProblem, this.timeOfDay);
@@ -327,6 +358,10 @@ export class PopupModel {
      *   tests to await.
      */
     pressKill(lease) {
+        // A card answering a resize has no Kill.
+        if (this._answers.isSending(lease)) {
+            return null;
+        }
         const press = this._stops.pressKill(lease);
         this.refresh();
         return press === "send" ? this._send(lease, "kill") : null;
@@ -341,6 +376,36 @@ export class PopupModel {
         const sends = this._stops.pressRemove(lease);
         this.refresh();
         return sends ? this._send(lease, "remove") : null;
+    }
+    /**
+     * A press of More, Keep or Pin under a running job's resize line; read `snapshot` afterwards.
+     *
+     * @param {number} lease
+     * @param {ResizeAnswer} answer
+     * @returns {Promise<void> | null} The request to allotd when the press sends one, for the
+     *   tests to await.
+     */
+    pressAnswer(lease, answer) {
+        const answerer = this.answerer;
+        this._stops.expire();
+        // Kill and an answer never run together on one card.
+        if (answerer === null ||
+            this._stops.views.has(lease) ||
+            !this._answers.press(lease, answer)) {
+            return null;
+        }
+        this.refresh();
+        // The second handler ignores a rejection: only the extension being disabled cancels an answer.
+        return answerer.answer(lease, answer).then((result) => {
+            var _a, _b, _c;
+            const spoken = this._answers.finished(lease, result);
+            const change = this.refresh();
+            (_a = this.onChange) === null || _a === void 0 ? void 0 : _a.call(this, change);
+            if (spoken !== null) {
+                (_b = this.onAnnounce) === null || _b === void 0 ? void 0 : _b.call(this, spoken);
+            }
+            (_c = this.onAnswerDone) === null || _c === void 0 ? void 0 : _c.call(this, lease, answer, result);
+        }, () => { });
     }
     /**
      * Focus left a Kill? confirm: it goes back to Kill.

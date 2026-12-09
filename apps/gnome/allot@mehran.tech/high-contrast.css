@@ -12,6 +12,7 @@
 .allot-high-contrast .allot-strip,
 .allot-high-contrast .allot-strip-id,
 .allot-high-contrast .allot-action,
+.allot-high-contrast .allot-answer,
 .allot-high-contrast .allot-step-current .allot-step-label,
 .allot-high-contrast .allot-step-past .allot-step-label,
 .allot-high-contrast .allot-step-upcoming .allot-step-label,
@@ -58,6 +59,8 @@
 .allot-high-contrast .allot-action-kill:focus,
 .allot-high-contrast .allot-action-remove:hover,
 .allot-high-contrast .allot-action-remove:focus,
+.allot-high-contrast .allot-answer:hover,
+.allot-high-contrast .allot-answer:focus,
 .allot-high-contrast .allot-resources-header:hover,
 .allot-high-contrast .allot-resources-header:focus {
   background-color: #000000;

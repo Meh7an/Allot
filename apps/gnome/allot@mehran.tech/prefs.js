@@ -45,7 +45,7 @@ import {
 import { matchedRules } from "./lib/rules-text.js";
 import { savedRules } from "./lib/settings-editors.js";
 import { DO_NOT_DISTURB_TEXT } from "./lib/snapshot.js";
-import { commandTestRows, ruleListRows, sizeTableRows } from "./prefs-tables.js";
+import { commandTestRows, pinListRows, ruleListRows, sizeTableRows } from "./prefs-tables.js";
 import {
   Toaster,
   bannerRows,
@@ -594,6 +594,13 @@ class AllotdPage {
         case "rules":
           this.#addRules(context, section.title, section.rules);
           break;
+        case "pins": {
+          const group = new Adw.PreferencesGroup({ title: escaped(section.title) });
+          this.#settingGroups.push(group);
+          this.page.add(group);
+          this.#syncs.push(pinListRows(context.table, group, section.pins));
+          break;
+        }
         case "reset":
           this.#addReset(context, model.spec.label, section.all);
           break;

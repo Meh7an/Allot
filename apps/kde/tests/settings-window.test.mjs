@@ -8,6 +8,7 @@ import { defaultSettings } from "../../gnome/allot@mehran.tech/lib/settings.js";
 import {
   DurationModel,
   NumberModel,
+  PinListModel,
   RuleListModel,
   StringListModel,
   SwitchModel,
@@ -21,6 +22,8 @@ import {
   helpText,
   localeNumber,
   numberView,
+  pinRefusal,
+  pinRowView,
   offSwitchView,
   panelResetConfirmation,
   panelView,
@@ -315,4 +318,33 @@ test("the Panel page's switches and reset change the widget's settings and save"
   const saves = subject.commands.filter((command) => command.includes("tray.json.tmp"));
   assert.equal(saves.length, 2);
   subject.widget.stop();
+});
+
+test("the pin list has no row of the generic kinds, and each pin names its cores editor", async () => {
+  const { session } = await loaded();
+  const pins = as(session.setting("resize.pins"), PinListModel);
+  const row = pins.rows[0];
+  assert.ok(row !== undefined);
+
+  assert.equal(rowKind(pins), "none");
+  const view = pinRowView(row, localeNumber.bind(null), false);
+  assert.equal(view.label, "Cores for cargo test --workspace");
+  assert.equal(view.shown, 6);
+  assert.equal(view.resetVisible, false);
+  assert.equal(view.issue, null);
+  row.cores.commit(0);
+  assert.equal(
+    pinRowView(row, (value) => String(value), false).issue,
+    "Enter a number above 0.",
+  );
+});
+
+test("the pin list shows allotd's refusal and nothing for a bad number", async () => {
+  const { session } = await loaded();
+  const pins = as(session.setting("resize.pins"), PinListModel);
+  const plain = (/** @type {number} */ value) => String(value);
+
+  assert.equal(pinRefusal(pins, plain).issue, null);
+  pins.refuse("Pin 1: Cores must be above 0");
+  assert.equal(pinRefusal(pins, plain).issue, "Pin 1: Cores must be above 0");
 });

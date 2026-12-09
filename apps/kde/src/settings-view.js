@@ -24,6 +24,7 @@ import {
 } from "../../gnome/allot@mehran.tech/lib/rules-text.js";
 import {
   DurationModel,
+  NO_PINS_TEXT,
   NumberModel,
   StringListModel,
   SwitchModel,
@@ -71,7 +72,7 @@ import { DO_NOT_DISTURB_TEXT } from "../../gnome/allot@mehran.tech/lib/snapshot.
 /**
  * @import { PanelToggle } from "../../gnome/allot@mehran.tech/lib/panel-toggles.js"
  * @import { SettingsBanner } from "../../gnome/allot@mehran.tech/lib/settings-banners.js"
- * @import { RowDraft, RuleDraft, RuleListModel, ValueModel }
+ * @import { PinListModel, PinRow, RowDraft, RuleDraft, RuleListModel, ValueModel }
  *   from "../../gnome/allot@mehran.tech/lib/setting-values.js"
  * @import { TestAgainst } from "../../gnome/allot@mehran.tech/lib/settings-editors.js"
  * @import { Confirmation } from "../../gnome/allot@mehran.tech/lib/settings-text.js"
@@ -96,6 +97,7 @@ export {
   NOTHING_TO_RESET,
   NOTIFICATIONS_TITLE,
   NOT_YET_TEXT,
+  NO_PINS_TEXT,
   NO_RULES_TEXT,
   TEST_COMMAND_HELP,
   TEST_COMMAND_TITLE,
@@ -296,6 +298,38 @@ export function numberView(model, number, readOnly, note, withReset = true) {
     unitIndex: units.indexOf(model.unit.name),
     indented: model instanceof DurationModel && model.off !== null,
   };
+}
+
+/**
+ * One pinned job's cores editor, named for its command.
+ *
+ * @param {PinRow} pin
+ * @param {(value: number) => string} number
+ * @param {boolean} readOnly
+ * @returns {NumberView}
+ */
+export function pinRowView(pin, number, readOnly) {
+  const view = numberView(pin.cores, number, readOnly, null, false);
+  const label = `Cores for ${pin.command}`;
+  return {
+    ...view,
+    label,
+    description: view.issue === null ? "" : view.issue,
+    notes: [],
+  };
+}
+
+/**
+ * What the pin list shows under its help: allotd's reason for a refused write. A bad number
+ * shows on its own row.
+ *
+ * @param {PinListModel} pins
+ * @param {(value: number) => string} number
+ * @returns {{ notes: string[], issue: string | null }}
+ */
+export function pinRefusal(pins, number) {
+  const issue = pins.issue;
+  return { notes: [], issue: issue?.kind === "service" ? issueText(issue, number) : null };
 }
 
 /**

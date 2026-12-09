@@ -23,6 +23,7 @@ export const CODE_DIR = new URL("tech.mehran.allot/contents/code/", KDE_DIR);
 /** The GNOME modules the widget shares, written to `code/shared/`. */
 export const SHARED_MODULES = [
   "accessible-text",
+  "answer-result",
   "app-match",
   "bar-move",
   "benchmark-status",
@@ -31,6 +32,7 @@ export const SHARED_MODULES = [
   "fit-previews",
   "format",
   "indicator-status",
+  "job-answers",
   "job-card",
   "job-stops",
   "live-text",

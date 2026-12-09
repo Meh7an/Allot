@@ -4,7 +4,7 @@ import { NOT_YET_TEXT } from "./shared/fit-previews.js";
 import { METERS_HELP, METERS_TITLE, NOTIFICATIONS_TITLE, changedPanelLines, meterToggles, notificationToggles, toggleEnabled, toggleValue, } from "./shared/panel-toggles.js";
 import { formatRowNumber, markupEscaped, rowDescription, } from "./shared/row-text.js";
 import { NO_RULES_TEXT, matchedRules, ruleDialogTitle, rulesStatus, useBuiltInConfirmation, } from "./shared/rules-text.js";
-import { DurationModel, NumberModel, StringListModel, SwitchModel, issueText, } from "./shared/setting-values.js";
+import { DurationModel, NO_PINS_TEXT, NumberModel, StringListModel, SwitchModel, issueText, } from "./shared/setting-values.js";
 import { bannerActionLabel } from "./shared/settings-banners.js";
 import { debounced, deleteRule, draftRules, moveRule, numberEnabled, removeSizeRow, resettableRow, ruleRowItems, savedRules, settingNotes, sizeDialogFit, sizeRowItems, testCommand, } from "./shared/settings-editors.js";
 import { LOADING_TEXT, NOTHING_TO_RESET, fieldResetText, resetButtonName, resetPageLines, } from "./shared/settings-text.js";
@@ -14,7 +14,7 @@ import { DO_NOT_DISTURB_TEXT } from "./shared/snapshot.js";
 /**
  * @import { PanelToggle } from "./shared/panel-toggles.js"
  * @import { SettingsBanner } from "./shared/settings-banners.js"
- * @import { RowDraft, RuleDraft, RuleListModel, ValueModel }
+ * @import { PinListModel, PinRow, RowDraft, RuleDraft, RuleListModel, ValueModel }
  *   from "./shared/setting-values.js"
  * @import { TestAgainst } from "./shared/settings-editors.js"
  * @import { Confirmation } from "./shared/settings-text.js"
@@ -26,7 +26,7 @@ import { DO_NOT_DISTURB_TEXT } from "./shared/snapshot.js";
 export { fileUrl } from "./io.js";
 // QML reads these under the names its views use; the code is the GNOME window's.
 export { formatRowNumber as localeNumber, markupEscaped as escaped };
-export { ALLOTD_PAGES, DO_NOT_DISTURB_TEXT, LOADING_TEXT, METERS_HELP, METERS_TITLE, NOTHING_TO_RESET, NOTIFICATIONS_TITLE, NOT_YET_TEXT, NO_RULES_TEXT, TEST_COMMAND_HELP, TEST_COMMAND_TITLE, TEST_RULE_HELP, WHAT_FITS_TITLE, debounced, deletePresetConfirmation, deleteRule, draftRules, matchedRules, moveRule, pageSections, removeSizeRow, renameWarning, resettableRow, ruleDialogTitle, ruleRowItems, rulesStatus, savedRules, sizeDialogFit, sizeDialogTitle, sizeRowItems, testCommand, useBuiltInConfirmation, };
+export { ALLOTD_PAGES, DO_NOT_DISTURB_TEXT, LOADING_TEXT, METERS_HELP, METERS_TITLE, NOTHING_TO_RESET, NOTIFICATIONS_TITLE, NOT_YET_TEXT, NO_PINS_TEXT, NO_RULES_TEXT, TEST_COMMAND_HELP, TEST_COMMAND_TITLE, TEST_RULE_HELP, WHAT_FITS_TITLE, debounced, deletePresetConfirmation, deleteRule, draftRules, matchedRules, moveRule, pageSections, removeSizeRow, renameWarning, resettableRow, ruleDialogTitle, ruleRowItems, rulesStatus, savedRules, sizeDialogFit, sizeDialogTitle, sizeRowItems, testCommand, useBuiltInConfirmation, };
 /** The Panel page's entry in the window's page list, before allotd's pages. */
 export const PANEL_PAGE_ENTRY = { id: "panel", label: "Panel", kdeIcon: "speedometer" };
 /**
@@ -185,6 +185,31 @@ export function numberView(model, number, readOnly, note, withReset = true) {
     return Object.assign(Object.assign({}, rowView(model, number, numberEnabled(model, readOnly), withReset, readOnly, note)), { shown: (_a = model.shown) !== null && _a !== void 0 ? _a : 0, integer: model.control.integer, 
         // DESIGN.md section 3: a port is never grouped.
         grouped: model.quantity !== "port", units, unitIndex: units.indexOf(model.unit.name), indented: model instanceof DurationModel && model.off !== null });
+}
+/**
+ * One pinned job's cores editor, named for its command.
+ *
+ * @param {PinRow} pin
+ * @param {(value: number) => string} number
+ * @param {boolean} readOnly
+ * @returns {NumberView}
+ */
+export function pinRowView(pin, number, readOnly) {
+    const view = numberView(pin.cores, number, readOnly, null, false);
+    const label = `Cores for ${pin.command}`;
+    return Object.assign(Object.assign({}, view), { label, description: view.issue === null ? "" : view.issue, notes: [] });
+}
+/**
+ * What the pin list shows under its help: allotd's reason for a refused write. A bad number
+ * shows on its own row.
+ *
+ * @param {PinListModel} pins
+ * @param {(value: number) => string} number
+ * @returns {{ notes: string[], issue: string | null }}
+ */
+export function pinRefusal(pins, number) {
+    const issue = pins.issue;
+    return { notes: [], issue: (issue === null || issue === void 0 ? void 0 : issue.kind) === "service" ? issueText(issue, number) : null };
 }
 /**
  * Chips with remove buttons, and the field that adds one.

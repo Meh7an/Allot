@@ -33,6 +33,7 @@ import { anchoredPosition, clampInto, maxHeight } from "./lib/placement.js";
 import { MoreOptionsMenu } from "./menus.js";
 import { ResourcesCard } from "./resources-card.js";
 
+/** @import { ResizeAnswer } from "./contract.g.mjs" */
 /** @import { PopupModel } from "./lib/popup-model.js" */
 /** @import { HeaderGlyph } from "./lib/snapshot.js" */
 
@@ -141,6 +142,7 @@ export class AllotPopup {
     this.#cardActions = {
       kill: (lease) => this.#pressKill(lease),
       remove: (lease) => this.#pressRemove(lease),
+      answer: (lease, answer) => this.#pressAnswer(lease, answer),
       cancel: (lease) => {
         if (this.#model.cancelConfirm(lease)) {
           this.#onChanged();
@@ -148,6 +150,9 @@ export class AllotPopup {
       },
       focused: (actor) => ensureActorVisibleInScrollView(this.#scroll, actor),
       appIcon: this.#appIcons.icon,
+      resizeIcon: new Gio.FileIcon({
+        file: options.iconDirectory.get_child("allot-resize-symbolic.svg"),
+      }),
     };
 
     this.#actor = new St.BoxLayout({
@@ -411,7 +416,19 @@ export class AllotPopup {
       ...this.#announcer.observeUpdate(this.#model.update),
     ];
     for (const text of spoken) {
-      this.#actor.get_accessible()?.emit("notification", text, Atk.Live.POLITE);
+      this.#speak(text);
+    }
+  }
+
+  /**
+   * Says what an answer to a resize did, which no card text carries once the card reads
+   * normally again.
+   *
+   * @param {string} text
+   */
+  announce(text) {
+    if (this.isOpen) {
+      this.#speak(text);
     }
   }
 
@@ -744,6 +761,20 @@ export class AllotPopup {
   /** @param {number} lease */
   #pressKill(lease) {
     this.#model.pressKill(lease);
+    this.#onChanged();
+  }
+
+  /** @param {string} text */
+  #speak(text) {
+    this.#actor.get_accessible()?.emit("notification", text, Atk.Live.POLITE);
+  }
+
+  /**
+   * @param {number} lease
+   * @param {ResizeAnswer} answer
+   */
+  #pressAnswer(lease, answer) {
+    this.#model.pressAnswer(lease, answer);
     this.#onChanged();
   }
 

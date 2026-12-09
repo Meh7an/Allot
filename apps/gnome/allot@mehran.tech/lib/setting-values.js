@@ -6,12 +6,15 @@
  *   HeavyRule,
  *   JobProfile,
  *   Quantity,
+ *   ResizePin,
  *   SettingControl,
  *   SettingSpec,
  *   SizeRow,
  *   SizeRowSpec,
  * } from "../contract.g.mjs"
  */
+
+import { project } from "./format.js";
 
 // The view models of the Settings window's values, one per kind of value, shared by every page
 // and by the class, preset and rule dialogs. They hold no I/O: a page's host, the settings
@@ -1212,13 +1215,217 @@ export class RuleDraft {
   }
 }
 
+/** The line shown while no job is pinned. */
+export const NO_PINS_TEXT = "No job is pinned. Answer a resize with Pin, or run allot pins set.";
+
+/** One pinned job as the Settings window lists it. */
+export class PinRow {
+  /** @type {number} The pin's place in the list. */
+  index;
+  /** @type {string} The job as allotd keeps it: the command, `|`, and the working directory. */
+  job;
+  /** @type {string} The job's text before its last `|`. */
+  command;
+  /** @type {string} The folder name of the job's working directory, or empty without one. */
+  project;
+  /** @type {NumberModel} The cores every run of the job reserves. */
+  cores;
+
+  /**
+   * @param {number} index
+   * @param {ResizePin} pin
+   * @param {NumberModel} cores
+   */
+  constructor(index, pin, cores) {
+    this.index = index;
+    this.job = pin.job;
+    this.cores = cores;
+    const cut = pin.job.lastIndexOf("|");
+    this.command = cut < 0 ? pin.job : pin.job.slice(0, cut);
+    this.project = cut < 0 ? "" : project(pin.job.slice(cut + 1));
+  }
+
+  /** The accessible name of the row's Remove button. */
+  get removeName() {
+    return `Unpin ${this.command}`;
+  }
+}
+
 /**
- * The control kinds this panel edits on a page. Any other, such as the pin list or a kind from a
- * newer allotd, which decodes as "unknown", is left off the page.
+ * The pinned jobs, `resize.pins`: one row per pin with its cores to edit and a Remove button,
+ * written whole on every change. Pins are added by answering a resize, so the list has no Add,
+ * no reset and no order to change.
+ *
+ * @extends {ValueModel<ResizePin[]>}
+ */
+export class PinListModel extends ValueModel {
+  /** @type {SettingSpec} */
+  #coresSpec;
+  /** @type {PinRow[]} */
+  #rows;
+  /** @type {ValueHost} What a row's cores editor reports to. */
+  #rowHost;
+
+  /**
+   * @param {SettingSpec} spec
+   * @param {ValueHost} host
+   * @param {ResizePin[]} value
+   */
+  constructor(spec, host, value) {
+    super(spec, host, value);
+    const control = spec.control;
+    if (control.kind !== "pin_list") {
+      throw new Error(`${spec.key} is not a pin list`);
+    }
+    const cores = control.fields.find(
+      (field) => field.key === "cores" && field.control.kind === "number",
+    );
+    if (cores === undefined) {
+      throw new Error(`${spec.key} has no cores field`);
+    }
+    this.#coresSpec = cores;
+    this.#rowHost = {
+      valueOf: () => undefined,
+      labelOf: () => cores.label,
+      edited: (model) => this.#rowEdited(model),
+    };
+    this.#rows = this.#rowsOf(value);
+  }
+
+  /** @returns {Extract<SettingControl, { kind: "pin_list" }>} */
+  get control() {
+    const control = this.spec.control;
+    if (control.kind !== "pin_list") {
+      throw new Error(`${this.key} is not a pin list`);
+    }
+    return control;
+  }
+
+  /**
+   * The rows in file order. The same array stays while the pins' jobs and cores do, so an
+   * editor keeps its focus through a refresh.
+   *
+   * @returns {readonly PinRow[]}
+   */
+  get rows() {
+    return this.#rows;
+  }
+
+  /**
+   * Names the pin, from 1, and its field for `resize.pins[<i>].<field>`.
+   *
+   * @param {string} problemKey
+   * @param {string} message
+   * @returns {string}
+   */
+  describeProblem(problemKey, message) {
+    const match = /^\[(\d+)\](?:\.(\w+))?$/.exec(problemKey.slice(this.key.length));
+    if (match === null) {
+      return super.describeProblem(problemKey, message);
+    }
+    const field = this.control.fields.find((candidate) => candidate.key === match[2]);
+    const subject = field === undefined ? "" : ` ${field.label}`;
+    return `Pin ${Number(match[1]) + 1}:${subject} ${message}`;
+  }
+
+  /**
+   * Removes a pin at once; allotd stops pinning the job.
+   *
+   * @param {number} index
+   */
+  remove(index) {
+    if (index >= 0 && index < this.value.length) {
+      this.#write(this.value.filter((_, at) => at !== index));
+      this.#rows = this.#rowsOf(this.value);
+    }
+  }
+
+  /**
+   * Keeps the rows while their jobs and cores are the saved ones, and builds them again
+   * otherwise.
+   *
+   * @protected
+   */
+  loaded() {
+    const pins = this.value;
+    const same =
+      this.#rows.length === pins.length &&
+      this.#rows.every((row, at) => {
+        const pin = pins[at];
+        return (
+          pin !== undefined &&
+          row.job === pin.job &&
+          row.cores.value === pin.cores &&
+          row.cores.issue === null
+        );
+      });
+    if (!same) {
+      this.#rows = this.#rowsOf(pins);
+    }
+  }
+
+  /**
+   * A row's cores were edited: a valid number writes the whole list, a bad one shows its issue
+   * on the row and sends nothing.
+   *
+   * @param {ValueModel<unknown>} model
+   */
+  #rowEdited(model) {
+    const row = this.#rows.find((candidate) => candidate.cores === model);
+    const pin = row === undefined ? undefined : this.value[row.index];
+    if (row === undefined || pin === undefined) {
+      return;
+    }
+    const cores = row.cores.value;
+    if (row.cores.issue !== null || cores === null) {
+      this.show(this.value, null);
+      this.host.edited(this, [], false);
+      return;
+    }
+    const pins = this.value.map((candidate, at) =>
+      at === row.index ? { job: pin.job, cores } : candidate
+    );
+    if (sameValue(pins, this.saved)) {
+      this.undo();
+    } else {
+      this.#write(pins, false);
+    }
+  }
+
+  /**
+   * @param {ResizePin[]} pins
+   * @param {boolean} [now]
+   */
+  #write(pins, now = true) {
+    this.apply(pins, null, { kind: "set_pins", pins }, now);
+  }
+
+  /**
+   * @param {ResizePin[]} pins
+   * @returns {PinRow[]}
+   */
+  #rowsOf(pins) {
+    return pins.map((pin, index) => {
+      const cores = new NumberModel(this.#coresSpec, this.#rowHost, pin.cores);
+      return new PinRow(index, pin, cores);
+    });
+  }
+}
+
+/**
+ * The control kinds this panel edits on a page. Any other, such as a kind from a newer allotd,
+ * which decodes as "unknown", is left off the page.
  *
  * @type {ReadonlySet<string>}
  */
-const EDITED_KINDS = new Set(["switch", "number", "string_list", "size_table", "rule_list"]);
+const EDITED_KINDS = new Set([
+  "switch",
+  "number",
+  "string_list",
+  "size_table",
+  "rule_list",
+  "pin_list",
+]);
 
 /**
  * Whether this panel draws `spec` on a page.
@@ -1260,10 +1467,11 @@ export function valueModel(spec, host, value) {
       return new SizeTableModel(spec, host, /** @type {SizeRow[]} */ (value));
     case "rule_list":
       return new RuleListModel(spec, host, /** @type {HeavyRule[]} */ (value));
+    case "pin_list":
+      return new PinListModel(spec, host, /** @type {ResizePin[]} */ (value));
     case "text":
     case "choice":
       throw new Error(`${spec.key}: ${control.kind} values live only in a rule's dialog`);
-    case "pin_list":
     case "unknown":
       throw new Error(`${spec.key}: this panel does not edit ${control.kind}`);
   }

@@ -11,7 +11,7 @@ import {
   rulesStatus,
   useBuiltInConfirmation,
 } from "./lib/rules-text.js";
-import { issueText } from "./lib/setting-values.js";
+import { NO_PINS_TEXT, issueText } from "./lib/setting-values.js";
 import {
   debounced,
   deleteRule,
@@ -41,14 +41,16 @@ import {
   helpMarkup,
   iconButton,
   innerEntry,
+  numberEditor,
   numberRow,
+  textButton,
 } from "./prefs-widgets.js";
 
 /**
  * @import { CommandTest } from "./contract.g.mjs"
  * @import { FitPreviews } from "./lib/fit-previews.js"
  * @import { Timers } from "./lib/poller.js"
- * @import { NumberModel, RowDraft, RuleDraft, RuleListModel, SizeTableModel }
+ * @import { NumberModel, PinListModel, RowDraft, RuleDraft, RuleListModel, SizeTableModel }
  *   from "./lib/setting-values.js"
  * @import { SettingsSession } from "./lib/settings-session.js"
  * @import { RuleRowItem, SizeRowItem, TestAgainst } from "./lib/settings-editors.js"
@@ -365,6 +367,80 @@ export function commandTestRows(context, group, help, proposal, onResult) {
   );
   entry.connect("changed", () => test.run());
   return { run: () => test.run(), cancel: () => test.cancel() };
+}
+
+/**
+ * The pinned jobs: one row per pin with its command, project, a cores number and Remove. A pin
+ * is added by answering a resize, so there is no Add. Every change writes the whole list.
+ *
+ * @param {TableContext} context
+ * @param {Adw.PreferencesGroup} group
+ * @param {PinListModel} pins
+ * @returns {Sync}
+ */
+export function pinListRows(context, group, pins) {
+  /** @type {Gtk.Widget[]} */
+  let shown = [];
+  /** @type {Sync[]} */
+  let syncs = [];
+  /** @type {readonly unknown[] | null} */
+  let built = null;
+  let builtReadOnly = false;
+
+  const rebuild = (/** @type {boolean} */ readOnly) => {
+    for (const widget of shown) {
+      group.remove(widget);
+    }
+    syncs = [];
+    shown = pins.rows.map((pin) => {
+      const row = new Adw.ActionRow({
+        title: `<tt>${escaped(pin.command)}</tt>`,
+        title_lines: 0,
+        tooltip_text: pin.job,
+      });
+      const editor = numberEditor(context, pin.cores);
+      for (const widget of editor.widgets) {
+        widget.update_property([Gtk.AccessibleProperty.LABEL], [`Cores for ${pin.command}`]);
+        row.add_suffix(widget);
+      }
+      const remove = textButton("Remove", () => pins.remove(pin.index));
+      remove.update_property([Gtk.AccessibleProperty.LABEL], [pin.removeName]);
+      row.add_suffix(remove);
+      row.sensitive = !readOnly;
+      syncs.push(() => {
+        editor.sync();
+        const issue = pin.cores.issue === null ? null : issueText(pin.cores.issue, context.number);
+        row.subtitle = [pin.project, issue]
+          .filter((line) => line !== null && line !== "")
+          .map((line) => escaped(line ?? ""))
+          .join("
+");
+        editor.describe(issue ?? "", issue !== null);
+      });
+      return row;
+    });
+    if (pins.rows.length === 0) {
+      shown.push(new Adw.ActionRow({ title: escaped(NO_PINS_TEXT), title_lines: 0 }));
+    }
+    for (const widget of shown) {
+      group.add(widget);
+    }
+  };
+
+  return () => {
+    const readOnly = context.readOnly();
+    if (built !== pins.rows || builtReadOnly !== readOnly) {
+      built = pins.rows;
+      builtReadOnly = readOnly;
+      rebuild(readOnly);
+    }
+    for (const sync of syncs) {
+      sync();
+    }
+    // allotd's reason for a refused write; a bad number shows on its own row.
+    const refusal = pins.issue?.kind === "service" ? issueText(pins.issue, context.number) : null;
+    group.description = helpMarkup(pins.spec.help, pins.key, [refusal]);
+  };
 }
 
 /**

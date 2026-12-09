@@ -22,6 +22,7 @@ Rectangle {
     readonly property int rowGap: Kirigami.Units.largeSpacing
     readonly property int rowLeft: Kirigami.Units.largeSpacing + Kirigami.Units.smallSpacing
     readonly property int innerRadius: radius - border.width
+    readonly property url resizeIcon: Qt.resolvedUrl("../icons/" + CardView.RESIZE_ICON_FILE)
 
     function press() {
         switch (card.action) {
@@ -246,10 +247,27 @@ Rectangle {
                 visible: cardView.card.icon !== "none"
                 implicitWidth: Kirigami.Units.iconSizes.small - Kirigami.Units.smallSpacing / 2
                 implicitHeight: implicitWidth
-                source: cardView.card.icon === "check" ? CardView.CHECK_ICON : CardView.TIMER_ICON
+                source: {
+                    switch (cardView.card.icon) {
+                    case "check":
+                        return CardView.CHECK_ICON;
+                    case "resize":
+                        return cardView.resizeIcon;
+                    default:
+                        return CardView.TIMER_ICON;
+                    }
+                }
                 isMask: true
-                color: cardView.card.icon === "check" ? Kirigami.Theme.positiveTextColor
-                    : cardView.benchmarkColor
+                color: {
+                    switch (cardView.card.icon) {
+                    case "check":
+                        return Kirigami.Theme.positiveTextColor;
+                    case "resize":
+                        return CardView.withAlpha(Kirigami.Theme.textColor, 0.8);
+                    default:
+                        return cardView.benchmarkColor;
+                    }
+                }
             }
 
             PlasmaComponents.Label {
@@ -279,6 +297,48 @@ Rectangle {
                 font.features: { "tnum": 1 }
                 color: cardView.card.timeIsWarning ? Kirigami.Theme.neutralTextColor
                     : Kirigami.Theme.textColor
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.topMargin: Kirigami.Units.smallSpacing / 2
+            Layout.leftMargin: cardView.rowLeft + cardView.tileSize + cardView.rowGap
+                - Kirigami.Units.largeSpacing
+            Layout.rightMargin: cardView.rowGap
+            visible: cardView.card.answers !== null
+            spacing: Kirigami.Units.smallSpacing
+
+            AnswerButton {
+                readonly property var more: cardView.card.answers?.more ?? null
+
+                visible: more !== null
+                text: more?.label ?? ""
+                answerName: more?.name ?? ""
+                tip: more?.tooltip ?? ""
+                onClicked: cardView.widget.pressAnswer(cardView.job.id, "more")
+            }
+
+            AnswerButton {
+                readonly property var keep: cardView.card.answers?.keep ?? null
+
+                text: keep?.label ?? ""
+                answerName: keep?.name ?? ""
+                tip: keep?.tooltip ?? ""
+                onClicked: cardView.widget.pressAnswer(cardView.job.id, "keep")
+            }
+
+            AnswerButton {
+                readonly property var pin: cardView.card.answers?.pin ?? null
+
+                text: pin?.label ?? ""
+                answerName: pin?.name ?? ""
+                tip: pin?.tooltip ?? ""
+                onClicked: cardView.widget.pressAnswer(cardView.job.id, "pin")
+            }
+
+            Item {
+                Layout.fillWidth: true
             }
         }
 

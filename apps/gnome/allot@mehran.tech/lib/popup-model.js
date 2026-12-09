@@ -1,4 +1,5 @@
 import { indicatorStatus } from "./indicator-status.js";
+import { JobAnswers } from "./job-answers.js";
 import { JobStops } from "./job-stops.js";
 import { resourcesView } from "./resources-view.js";
 import { serviceBanner } from "./service-banner.js";
@@ -8,6 +9,7 @@ import { StateClock } from "./state-clock.js";
 import { HIDDEN_UPDATE, NO_PRESS, updateView } from "./update-view.js";
 
 /** @import { PollResult, ServiceStatus } from "./results.js" */
+/** @import { AnswerResult } from "./answer-result.js" */
 /** @import { IndicatorStatus } from "./indicator-status.js" */
 /** @import { StopKind } from "./job-stops.js" */
 /** @import { ResourcesView } from "./resources-view.js" */
@@ -16,7 +18,7 @@ import { HIDDEN_UPDATE, NO_PRESS, updateView } from "./update-view.js";
 /** @import { PanelSnapshot } from "./snapshot.js" */
 /** @import { StopResult } from "./stop-result.js" */
 /** @import { UpdatePress, UpdateView } from "./update-view.js" */
-/** @import { UiState } from "../contract.g.mjs" */
+/** @import { ResizeAnswer, UiState } from "../contract.g.mjs" */
 
 /**
  * How the popup behaves. GNOME keeps the shell's own UI above app windows, so Stay open and
@@ -48,8 +50,17 @@ import { HIDDEN_UPDATE, NO_PRESS, updateView } from "./update-view.js";
  */
 
 /**
+ * Answers a resize on the user's behalf: a panel's client, or a fake for the tests. It resolves
+ * with allotd's answer and rejects only with `CancelledError`.
+ *
+ * @typedef {object} JobAnswerer
+ * @property {(lease: number, answer: ResizeAnswer) => Promise<AnswerResult>} answer
+ */
+
+/**
  * The state the popup and the panel button render: the latest snapshot, the Resources card, the
- * service banner, the settings, the popup's mode, and the Kill and Remove of each card.
+ * service banner, the settings, the popup's mode, and the Kill, Remove and resize answers of each
+ * card.
  */
 export class PopupModel {
   /** @type {PanelSnapshot} */
@@ -133,6 +144,13 @@ export class PopupModel {
   stopper = null;
 
   /**
+   * Sends the answers to a resize; without one, answers do nothing.
+   *
+   * @type {JobAnswerer | null}
+   */
+  answerer = null;
+
+  /**
    * Called after a change that no poll or press caused: allotd answered a Kill or Remove.
    *
    * @type {((change: ModelChange) => void) | null}
@@ -146,7 +164,23 @@ export class PopupModel {
    */
   onStopAnswered = null;
 
+  /**
+   * Called when allotd has answered an answer to a resize, so the caller can poll at once.
+   *
+   * @type {((lease: number, answer: ResizeAnswer, result: AnswerResult) => void) | null}
+   */
+  onAnswerDone = null;
+
+  /**
+   * Called with what a screen reader says when an answer went through. The card announces a
+   * refusal itself.
+   *
+   * @type {((text: string) => void) | null}
+   */
+  onAnnounce = null;
+
   #stops;
+  #answers = new JobAnswers();
   #clock;
   /** @type {ServiceStatus} */
   #status = "starting";
@@ -193,6 +227,7 @@ export class PopupModel {
       this.#stops.cancelConfirms();
     } else {
       this.#stops.observe(result.state);
+      this.#answers.observe(result.state);
     }
     return this.refresh();
   }
@@ -209,6 +244,7 @@ export class PopupModel {
     const next = panelSnapshot(this.#status, shown, {
       ...(live ? { jobs: this.#stops.merge(shown) } : {}),
       stops: this.#stops.views,
+      answers: this.#answers.views,
       nowMs: this.#clock.nowMs,
       firstRun: { isDone: this.settings.first_run_done, doNotDisturb: this.doNotDisturb },
     });
@@ -391,6 +427,10 @@ export class PopupModel {
    *   tests to await.
    */
   pressKill(lease) {
+    // A card answering a resize has no Kill.
+    if (this.#answers.isSending(lease)) {
+      return null;
+    }
     const press = this.#stops.pressKill(lease);
     this.refresh();
     return press === "send" ? this.#send(lease, "kill") : null;
@@ -406,6 +446,41 @@ export class PopupModel {
     const sends = this.#stops.pressRemove(lease);
     this.refresh();
     return sends ? this.#send(lease, "remove") : null;
+  }
+
+  /**
+   * A press of More, Keep or Pin under a running job's resize line; read `snapshot` afterwards.
+   *
+   * @param {number} lease
+   * @param {ResizeAnswer} answer
+   * @returns {Promise<void> | null} The request to allotd when the press sends one, for the
+   *   tests to await.
+   */
+  pressAnswer(lease, answer) {
+    const answerer = this.answerer;
+    this.#stops.expire();
+    // Kill and an answer never run together on one card.
+    if (
+      answerer === null ||
+      this.#stops.views.has(lease) ||
+      !this.#answers.press(lease, answer)
+    ) {
+      return null;
+    }
+    this.refresh();
+    // The second handler ignores a rejection: only the extension being disabled cancels an answer.
+    return answerer.answer(lease, answer).then(
+      (result) => {
+        const spoken = this.#answers.finished(lease, result);
+        const change = this.refresh();
+        this.onChange?.(change);
+        if (spoken !== null) {
+          this.onAnnounce?.(spoken);
+        }
+        this.onAnswerDone?.(lease, answer, result);
+      },
+      () => {},
+    );
   }
 
   /**

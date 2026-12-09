@@ -9,7 +9,8 @@ import { QUIET_TICKS } from "./lib/benchmark-status.js";
 import { bannerButtonText } from "./lib/service-banner.js";
 import { DO_NOT_DISTURB_TEXT, WELCOME_BODY, WELCOME_TITLE } from "./lib/snapshot.js";
 
-/** @import { JobCard } from "./lib/job-card.js" */
+/** @import { ResizeAnswer } from "./contract.g.mjs" */
+/** @import { AnswerButton, AnswerStrip, JobCard } from "./lib/job-card.js" */
 /** @import { ServiceBanner } from "./lib/service-banner.js" */
 /** @import { UpdateView } from "./lib/update-view.js" */
 /** @import { HoverLabel } from "./hover-label.js" */
@@ -29,16 +30,19 @@ const WARNING_ICON = "dialog-warning-symbolic";
 
 /**
  * Turns a card's action press into a model call: Kill and Kill? press Kill, Remove presses
- * Remove.
+ * Remove, and More, Keep and Pin answer allotd's resize.
  *
  * @typedef {object} CardActions
  * @property {(lease: number) => void} kill
  * @property {(lease: number) => void} remove
+ * @property {(lease: number, answer: ResizeAnswer) => void} answer
  * @property {(lease: number) => void} cancel
  *   Focus left a Kill? confirm.
  * @property {(actor: Clutter.Actor) => void} focused
  *   The keyboard reached this card, which may be scrolled out of sight.
  * @property {(exe: string | null) => import("gi://Gio").Icon | null} appIcon
+ * @property {import("gi://Gio").Icon} resizeIcon
+ *   The bundled up-and-down arrows of a resize line.
  */
 
 /**
@@ -148,12 +152,16 @@ export class JobCardView {
   #detailIcon;
   #detail;
   #time;
+  #answers;
+  /** @type {Record<keyof AnswerStrip, St.Button>} */
+  #answerButtons;
   #stepper;
   #bar;
 
   /**
    * @param {CardActions} actions
-   * @param {HoverLabel} hover Shows why the session's measurement may be incomplete.
+   * @param {HoverLabel} hover Shows why the session's measurement may be incomplete, and what an
+   *   answer does.
    */
   constructor(actions, hover) {
     this.#actions = actions;
@@ -239,6 +247,16 @@ export class JobCardView {
       detailLine.add_child(child);
     }
 
+    this.#answerButtons = {
+      more: this.#answerButton(hover, "more"),
+      keep: this.#answerButton(hover, "keep"),
+      pin: this.#answerButton(hover, "pin"),
+    };
+    this.#answers = new St.BoxLayout({ style_class: "allot-answers", visible: false });
+    for (const button of Object.values(this.#answerButtons)) {
+      this.#answers.add_child(button);
+    }
+
     this.#stepper = new Stepper();
 
     const row = new St.BoxLayout({
@@ -247,6 +265,7 @@ export class JobCardView {
     });
     row.add_child(top);
     row.add_child(detailLine);
+    row.add_child(this.#answers);
     row.add_child(this.#stepper.actor);
 
     this.#bar = new EdgeBar();
@@ -292,6 +311,7 @@ export class JobCardView {
 
     this.#showAction(card, before?.card.action ?? "none");
     this.#showDetail(card);
+    this.#showAnswers(card.answers);
     this.#stepper.update(card.steps, animate);
     this.#bar.update(card, animate && before !== null);
   }
@@ -350,14 +370,56 @@ export class JobCardView {
     }
   }
 
+  /**
+   * @param {HoverLabel} hover
+   * @param {ResizeAnswer} answer
+   * @returns {St.Button}
+   */
+  #answerButton(hover, answer) {
+    const button = hover.attach(
+      new St.Button({ style_class: "allot-answer", can_focus: true, visible: false }),
+    );
+    button.connect("clicked", () => {
+      if (this.#row !== null) {
+        this.#actions.answer(this.#row.id, answer);
+      }
+    });
+    button.connect("key-focus-in", () => this.#actions.focused(this.actor));
+    return button;
+  }
+
+  /** @param {AnswerStrip | null} strip */
+  #showAnswers(strip) {
+    this.#answers.visible = strip !== null;
+    /** @type {[St.Button, AnswerButton | null][]} */
+    const shown = [
+      [this.#answerButtons.more, strip?.more ?? null],
+      [this.#answerButtons.keep, strip?.keep ?? null],
+      [this.#answerButtons.pin, strip?.pin ?? null],
+    ];
+    for (const [button, answer] of shown) {
+      button.visible = answer !== null;
+      button.reactive = answer !== null;
+      button.can_focus = answer !== null;
+      if (answer !== null) {
+        button.label = answer.label;
+        button.accessible_name = answer.name;
+        button.allotHover = answer.tooltip;
+      }
+    }
+  }
+
   /** @param {JobCard} card */
   #showDetail(card) {
     const icons = { timer: "alarm-symbolic", check: "object-select-symbolic" };
     this.#detailIcon.visible = card.icon !== "none";
-    if (card.icon !== "none") {
+    if (card.icon === "resize") {
+      this.#detailIcon.gicon = this.#actions.resizeIcon;
+    } else if (card.icon !== "none") {
       this.#detailIcon.icon_name = icons[card.icon];
     }
     setClass(this.#detailIcon, "allot-detail-icon-check", card.icon === "check");
+    setClass(this.#detailIcon, "allot-detail-icon-resize", card.icon === "resize");
     const strong = card.strong === "" ? "" : `<b>${escape(card.strong)}</b>`;
     this.#detail.clutter_text.set_markup(strong + escape(card.detail));
     // A line with an icon is a benchmark status, which wraps instead of truncating.

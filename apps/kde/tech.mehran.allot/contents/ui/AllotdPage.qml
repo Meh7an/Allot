@@ -144,6 +144,8 @@ QQC2.ScrollView {
                             return sizesPart;
                         case "rules":
                             return rulesPart;
+                        case "pins":
+                            return pinsPart;
                         case "reset":
                             return resetPart;
                         default:
@@ -177,6 +179,15 @@ QQC2.ScrollView {
                     id: rulesPart
 
                     RuleList {
+                        host: page.host
+                        section: slot.section
+                    }
+                }
+
+                Component {
+                    id: pinsPart
+
+                    PinList {
                         host: page.host
                         section: slot.section
                     }
