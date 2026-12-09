@@ -35,7 +35,7 @@ flowchart LR
 | `allot-tray` | The Windows tray app: an icon that shows how busy the machine is, and a flyout with every session's jobs, Kill and Remove, resource meters, and notifications. Only a client of allotd. |
 | Menu bar app, GNOME extension, KDE widget | The same for macOS and Linux desktops, also only clients of allotd. |
 | `resource-guard` skill | Tells Claude when and how to lease. A CLAUDE.md rule points sessions to it. |
-| `allot` | The CLI: status, leases, history, kill, remove, daemon control, install, and `allot guard`, which runs a script's launch only under an active lease of its session. |
+| `allot` | The CLI: status, leases, history, kill, remove, resize answers and pins, daemon control, install, and `allot guard`, which runs a script's launch only under an active lease of its session. |
 
 ## What the daemon does with a request
 
@@ -45,6 +45,11 @@ flowchart LR
   When not all the cores a lease asks for are free, it starts on the free cores, down to a
   minimum; RAM, GPU and VRAM are all or nothing. Otherwise it queues; smaller jobs may backfill
   ahead of a queued one only when that does not delay it, so nothing starves.
+- **Resizing.** A long run is checked after 5 minutes, then every 2. One that settles well
+  below its reserved cores is lowered to what it uses plus a margin, never below its minimum,
+  and queued jobs start in the room it gave back; one that then needs more grows back, up to
+  what it asked for, into room free now. The session and the panels are told, and the user or
+  the session can ask for more, keep the old size for the run, or pin the job's size.
 - **Learned profiles.** Every released lease records what the job really used. The next run
   of the same command in the same folder is estimated from that history, not only from what
   the session declared: it reserves more when earlier runs needed more, and after 3 runs it

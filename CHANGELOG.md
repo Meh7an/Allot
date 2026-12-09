@@ -6,6 +6,48 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-09
+
+### Added
+
+- Resizing a running lease: allotd checks each normal lease `resize.delay_secs` (300) after its
+  grant, then every `resize.interval_secs` (120), over the last `resize.window_secs` (120) of its
+  session's 10-second averages. A run that stays `resize.gap_pct` (30%) or more below its
+  reserved cores for the whole window is lowered to its mean plus `resize.margin_pct` (25%),
+  rounded up to half a core and never below its minimum, and queued leases can start in the room
+  at once. A shrunk or lowered lease whose run then uses more than it holds grows back the same
+  way, never past the cores it asked for and never into room the queue head waits for.
+  Benchmarks, leases whose minimum is all their cores, and samples that may miss load are never
+  resized. `resize.enabled = false` turns it off; the keys are on the Admission page of Settings.
+- The session hears each resize once through its hooks ("Allot lowered lease 42 (`cargo test`)
+  from 8.0 to 3.5 cores: it used about 2.6 cores for the last 2 min. ..."), and the Windows tray
+  app, the macOS menu bar app, the GNOME extension and the KDE widget show it on the running
+  job's card.
+- Answers to a resize: More grows the lease now as far as free room allows, Keep goes back to its
+  size before allotd's resize, and both stop resizing for the rest of the run; Pin stores the
+  job's size, so its later runs reserve it and are never lowered. From the card's buttons,
+  `allot answer ID more|keep|pin [--cores N]`, the `answer_resize` MCP tool, and
+  `POST /leases/{id}/answer` (GNOME: the D-Bus method `Answer`).
+- Pinned jobs: `[[resize.pins]]` in `config.toml` (`job`, the fingerprint `allot history` prints,
+  and `cores`). `allot pins` lists them, `allot pins set` and `allot pins remove` change them, and
+  Settings > Admission > Pinned jobs edits and removes them.
+- `Lease.resizes` (when, from and to cores, cause, measured cores) and `Lease.resize_hold`, a
+  `resized` notice kind with `SessionNotice.resize`, and the answer route's request and response,
+  with their schemas in `contract/`.
+- The `resource-guard` skill says what a resize notice means: leave it unanswered as a rule,
+  answer More or Keep only when Claude knows the run's next phase, and pin only when the user
+  asks.
+
+### Changed
+
+- Use below a reservation now gives room back once allotd lowers the lease, where before the
+  reservation stayed held until the lease ended.
+- Setting control and value kinds are open, so a panel skips a kind it does not know (such as
+  the pin list in an older panel) instead of failing on the Settings page.
+- The database gains two migrations: resize records (`lease_resizes`, `notices.resize_id`) and
+  the hold an answer puts on a running lease (`leases.resize_hold`). Going back to 0.8.0 was not
+  tried; reset the database if its allotd refuses it (see the runbook).
+
 ## [0.8.0] - 2026-12-05
 
 ### Added
@@ -475,7 +517,8 @@ First public release.
 - A logon task for autostart, and a runbook for health checks, troubleshooting, and
   configuration.
 
-[Unreleased]: https://github.com/meh7an/allot/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/meh7an/allot/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/meh7an/allot/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/meh7an/allot/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/meh7an/allot/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/meh7an/allot/compare/v0.5.0...v0.6.0

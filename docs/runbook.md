@@ -303,8 +303,9 @@ Only cores shrink. When not all the cores a normal lease asks for are free, it s
 free cores, rounded down to a tenth, as long as that is at least its minimum. Its reasons say
 "granted 5.6 of 8.0 cores", `allot status` shows "5.6 of 8.0 cores", and the panels "5.6 of 8
 cores". Nothing caps the command: it runs all its threads on fewer reserved cores and takes
-longer, and its expected run time stretches by asked over granted cores. A shrunk lease does
-not grow when cores free up later. Below its minimum the lease waits, and the reason says
+longer, and its expected run time stretches by asked over granted cores. A shrunk lease grows
+back only when its run measures above what it holds (see Resizing a running lease), never just
+because cores freed up. Below its minimum the lease waits, and the reason says
 "cores: 8.0 requested (at least 4.0), 2.4 free (...)". RAM, GPU and VRAM are all or nothing,
 and a `benchmark_exclusive` lease always waits for its full request.
 
@@ -354,11 +355,69 @@ A reservation is an estimate, and a job can use more. Each session that holds ac
 counts at the larger of its leases' cores and its 10 s average cores, and at the larger of their
 RAM and its current RAM (only the part the OS cannot reclaim). What it uses beyond its
 reservations is taken from the room and charged to its lease granted last, until that lease
-ends. Use below a reservation gives nothing back: the reservation stays held. GPU load and VRAM
-count at their reservations, with no overrun.
+ends. Use below a reservation holds its cores until allotd lowers the lease (see Resizing a
+running lease). GPU load and VRAM count at their reservations, with no overrun.
 
 For its first 15 s after the grant, a lease whose cores history lowered counts at its declared
 cores, because the 10 s average has not caught up with its load yet.
+
+### Resizing a running lease
+
+With `resize.enabled` on, allotd checks each active normal lease `resize.delay_secs` (300) after
+its grant, then every `resize.interval_secs` (120), reading the 10-second averages of the last
+`resize.window_secs` (120) of its session's cores. Only cores resize; RAM, GPU and VRAM keep their
+reservations.
+
+- **Lowering.** When the window's mean, and every 10-second average in it, stay
+  `resize.gap_pct` (30%) or more below the reservation, the lease goes to the mean plus
+  `resize.margin_pct` (25%), rounded up to half a core, never below its minimum cores. Queued
+  leases can start on the same sample.
+- **Growing.** When the window's mean is above the reservation (single averages may dip), the
+  lease grows to the mean plus the margin, rounded up to half a core, never past the cores it
+  asked for. So only a lease shrunk at its grant or lowered before grows. It takes its own
+  overrun plus room free now, and never room the queue head is planned to start in; with less
+  room it grows to what fits, rounded down to a tenth.
+- **Never resized:** a `benchmark_exclusive` lease; a lease whose minimum equals its cores, such
+  as a custom profile without `min_cores`; and a sample that may be incomplete: another active
+  lease in the same session, no bound command still running, a measurement gap (see Stopping a
+  job), or the session missing. An incomplete sample empties the window, so a check needs a
+  whole clean window again.
+
+Each resize is stored on the lease (`resizes` on `GET /leases`: when, from and to cores, the
+cause and the measured cores) and logged as "lease resized" in `allotd.log`. The lease's
+history works as before: its run records what its session used.
+
+The session hears it once, through the same hooks as a kill: "Allot lowered lease 42 (`cargo
+test`) from 8.0 to 3.5 cores: it used about 2.6 cores for the last 2 min. The command keeps
+running and nothing needs doing." (or "raised"). The panels show it on the running job's card:
+"Lowered 8 → 3.5 cores · used ~2.6", with the old detail and when allotd resized it when you
+point at it. `allot status` shows the lease's current cores.
+
+**Answers.** A resize is already done, and leaving it unanswered accepts it. Three answers change
+it, from the card's More, Keep and `Pin <asked> cores` buttons (shown after allotd's own resize,
+until the run is held, pinned or ends; More only while the lease holds less than it asked), from
+`allot answer <id> more|keep|pin [--cores N]`, or from the session through the `answer_resize`
+MCP tool:
+
+| Answer | What it does |
+|--------|--------------|
+| More | Grows to `--cores` (default: the cores the lease asked for) as far as free room allows, never into room the queue head waits for, then holds the run. The lease's asked cores stay as they were. |
+| Keep | Goes back to the size before allotd's last resize, never below the minimum and as far as room allows, then holds the run. |
+| Pin | Stores `[[resize.pins]]` for the job (its fingerprint and `--cores`, default the asked cores) in `config.toml`, then takes those cores as far as room allows. |
+
+A held run is not resized again, either way, until the lease ends. A pinned job's later leases
+reserve the pinned cores in place of history's ("this job is pinned to 6 cores"), capped at what
+the machine can free, and are never lowered; they still grow back up to the pin. `allot pins`
+lists the pins, `allot pins set '<job>' <cores>` adds or changes one, `allot pins remove '<job>'`
+unpins it, and Settings > Admission > Pinned jobs edits and removes them.
+
+An answer from a panel or `allot answer` is the user's, and the session is told of any resize it
+made ("The user kept the size of lease 42 ..."); the session's own answer is not echoed back. The
+route is `POST /leases/{id}/answer` with `{"answer": "more"|"keep"|"pin", "cores": N}`, and
+`?session=<id>` when the holder answers; GNOME uses the D-Bus method `Answer(x lease, s request)`
+with the same body as JSON. It returns 403 for another session's lease, 409 for a lease that is
+not active or never resizes, 422 for cores that are not a positive number or a More that is not
+above the current size, and 404 for an unknown lease. allotd logs each as "resize answered".
 
 ### Reading a queued reason
 

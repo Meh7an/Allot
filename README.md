@@ -41,7 +41,8 @@ None of the sessions can see the others.
 Allot gives them a shared view of the machine and a ledger of who is using what. A session
 reserves the cores, RAM, GPU, and VRAM a job needs before running it; when they are not free, it
 starts on fewer cores or waits in a queue and is told what is ahead and roughly how long. A job
-that ran before reserves what it used then, not what was guessed. Everything stays on your
+that ran before reserves what it used then, not what was guessed, and a long run that settles
+below its reservation gives the room back while it runs. Everything stays on your
 machine, except one request a day to github.com that asks whether a newer release exists (see
 [Updating](#updating)).
 
@@ -218,6 +219,11 @@ they run when you point at it, and a warning mark on a running job says its meas
 such as work in a container. A notification for work with no lease is on the Panel page, off by
 default.
 
+When allotd resizes a long run to what it uses, its card says so ("Lowered 8 → 3.5 cores · used
+~2.6") with **More**, **Keep** and **Pin** under it: grow it back now, keep its old size for the
+rest of the run, or pin that job's size for every later run. Leaving it unanswered accepts the
+resize. Settings lists the pinned jobs.
+
 **Settings** in the panel's More options menu edits every setting: headroom and learned estimates,
 sizes for each class and preset with how many jobs fit on this machine, the heavy-command
 rules with a box that tests a command against them, and the panel's own meters and
@@ -234,13 +240,14 @@ to the tray icon on whichever edge the taskbar is: bottom, top, left or right.
 | `allot history [FINGERPRINT]` | Median, p90, and max of what past jobs used, or the runs of one job. |
 | `allot classes` | The heavy-command rules, class profiles, and presets in effect. |
 | `allot kill ID` / `allot remove ID` | Stop a running job, or take a queued one out of the queue. |
+| `allot answer ID more\|keep\|pin` / `allot pins` | Answer a resize of a running job, or list, set and remove pinned job sizes. |
 | `allot guard --lease ID -- CMD` | Run a command only while lease `ID` of this Claude session is active, as part of it. For scripts that start jobs themselves. |
 | `allot daemon start\|stop\|status` | Control allotd. `stop` keeps it stopped until a start; `status` never starts it. |
 | `allot doctor` | Check the install and say what to fix. Changes nothing. |
 | `allot update [--check]` | Install the latest release, or only say whether one exists. |
 
-`status`, `leases`, `history`, `kill`, `remove`, `daemon status`, `doctor` and `update --check` take
-`--json`; the shapes are the JSON Schemas in [`contract/`](contract/). Colour follows `--color`,
+`status`, `leases`, `history`, `kill`, `remove`, `answer`, `pins`, `daemon status`, `doctor` and
+`update --check` take `--json`; the shapes are the JSON Schemas in [`contract/`](contract/). Colour follows `--color`,
 `NO_COLOR` and `CLICOLOR_FORCE`, and is off when the output is piped. Shell completions and the
 man page: [docs/install.md](docs/install.md#shell-completions-and-the-man-page).
 

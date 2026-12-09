@@ -2,12 +2,13 @@
 name: resource-guard
 description: >
   Coordinates heavy shell commands with the other Claude sessions on this machine through the
-  Allot MCP tools (system_snapshot, can_fit, acquire_lease, release_lease, list_leases). Use
-  before running any build, test suite, benchmark, training run, render, or other command that
-  loads the CPU or GPU for more than a few seconds; whenever a tool call is "Blocked by
-  allot"; when an acquire_lease result says "queued"; when a note or tool result says the
-  user stopped a job or removed a request from Allot, or that Allot saw this session busy with
-  no active lease; when a script or loop launches heavy jobs itself; after stopping a
+  Allot MCP tools (system_snapshot, can_fit, acquire_lease, release_lease, list_leases,
+  answer_resize). Use before running any build, test suite, benchmark, training run, render, or
+  other command that loads the CPU or GPU for more than a few seconds; whenever a tool call is
+  "Blocked by allot"; when an acquire_lease result says "queued"; when a note or tool result
+  says the user stopped a job or removed a request from Allot, that Allot lowered or raised a
+  lease, or that Allot saw this session busy with no active lease; when the user asks to pin a
+  job's size; when a script or loop launches heavy jobs itself; after stopping a
   background task that ran heavy work; and when the user asks for timing or performance
   numbers or about machine load.
 ---
@@ -103,7 +104,9 @@ free cores, down to a minimum, instead of waiting. RAM, GPU and VRAM never shrin
 `profile.cores` is what it was granted, and its reasons say so, for example "granted 5.6 of
 8.0 cores" (`can_fit` says "would be granted"). Nothing limits the command: it still runs
 all its threads, only on fewer reserved cores, so it takes longer. Run it as usual; a shrunk
-grant is no reason to narrow the command or to tell the user.
+grant is no reason to narrow the command or to tell the user. A shrunk lease whose run then
+keeps more cores busy than it was granted grows back toward its request as room frees (see
+"When Allot resizes a running lease").
 
 The minimum is `min_cores`, which goes with any form (class, preset or custom profile). Leave
 it out for most jobs: a class or preset's own minimum (the Min cores column above, half its
@@ -277,6 +280,47 @@ next turn, and states facts only.
 - In either case, say it in one line to the user, and from then on lease that command before
   you start it.
 
+## When Allot resizes a running lease
+
+allotd watches each running normal lease once it has run for a few minutes. When the run
+settles well below its reservation for a whole averaging window, allotd lowers the lease to
+what it used plus a margin, never below its `min_cores`, and queued jobs can start in the room
+it gave back. When a lowered or shrunk lease then keeps more cores busy than it holds, allotd
+raises it again, never past the cores it asked for and only into room free now. Benchmarks are
+never resized, and neither is a lease whose `min_cores` equals its cores (a custom profile
+without `min_cores`), so set `min_cores` to the cores when fewer would spoil the run. Nothing
+limits the command either way: it runs all its threads as before.
+
+You hear about a resize once, as a note after a Bash or PowerShell call or with your next turn:
+"Allot lowered lease 42 (`cargo test`) from 8.0 to 3.5 cores: it used about 2.6 cores for the
+last 2 min. The command keeps running and nothing needs doing." (or "raised"). The resize is
+already done, and leaving it unanswered accepts it. That is the right answer almost always: do
+nothing and do not mention it to the user; a lowered run that gets busier is raised again by
+itself. Answer with `answer_resize` (the lease ID from the note) only when you know something
+about the run that allotd cannot:
+
+- **`more`**: the run is about to get heavier than it has been, such as a build leaving a
+  single-threaded step for a parallel test phase. The lease grows to `cores` (default: what it
+  asked for) as far as free room allows now, without waiting a window of higher use.
+- **`keep`**: the run needs its old size again soon and the room should not go to a queued
+  job meanwhile, such as heavy phases with quiet ones between them. The lease goes back to its
+  size before allotd's last resize, as far as room allows.
+
+Both hold the run: allotd does not resize it again, either way, until the lease ends. A held
+lease that then idles keeps room from other sessions' jobs, so answer only when sure, and
+release it as usual when the command ends.
+
+**`pin`** is the user's setting: answer it only when the user asks for it. It stores the job's
+size in the user's `config.toml`, so every later run of the same command in the same directory
+reserves those cores ("this job is pinned to 6 cores" in the reasons) and is never lowered; this
+run takes them as far as room allows. Pass the cores the user names (default: what the lease
+asked for). The user can also pin from the Allot app, and list or remove pins with `allot pins`.
+
+A note starting "The user asked Allot for more cores", "The user kept the size" or "The user
+pinned the size" is the user's own answer from the Allot app or `allot answer`. Nothing needs
+doing, and never answer that lease again against it. An `answer_resize` error saying the lease
+is not running yet or is never resized means there is nothing to answer.
+
 ## Reading the machine
 
 `system_snapshot` returns:
@@ -375,5 +419,7 @@ Keep it to one line per event, in plain words:
   lease; I've leased it now."
 - Stopped task still running: "`bash runs.sh` is still running after I stopped it; Kill on
   lease 42 in Allot ends it."
+- Resize you answered: "Asked Allot to give `cargo test` its 8 cores back for the test
+  phase." A pin: "Pinned `cargo test` here at 6 cores; `allot pins` lists it."
 
-Do not report routine grants that came back `active` at once.
+Do not report routine grants that came back `active` at once, or resizes you left unanswered.
