@@ -72,8 +72,8 @@ busctl --user introspect tech.mehran.Allot /tech/mehran/Allot
 
 | Symptom | Cause and fix |
 |---------|---------------|
-| The GNOME extension says allotd runs without the session bus | allotd was started without a session bus, for example inside a sandbox. The extension sees it from the PID in `allotd.lock`, offers Restart service (`systemctl --user restart allotd`), and never starts a second one. `logs/allotd.log` has a warning about the bus at startup; HTTP clients keep working. An allotd older than 0.6.0 writes no PID, so the extension shows it as stopped: `allot install` from the same release. |
-| GNOME's Start service says to run `allot install` | The extension starts allotd only through its systemd user unit, and the unit is missing. `allot install` creates it. |
+| The GNOME extension says allotd runs without the session bus | allotd was started without a session bus, for example inside a sandbox. The extension sees it from the PID in `allotd.lock`, offers Restart service, which asks systemd over the session bus to restart the unit (as `systemctl --user restart allotd` does), and never starts a second one. `logs/allotd.log` has a warning about the bus at startup; HTTP clients keep working. An allotd older than 0.6.0 writes no PID, so the extension shows it as stopped: `allot install` from the same release. |
+| GNOME's Start service says to run `allot install` | The extension starts allotd only through its systemd user unit, by asking systemd over the session bus, and the unit is missing. `allot install` creates it. |
 | `[todo] allotd at login` | No systemd user session, such as WSL without systemd. The line prints the commands. On WSL, set `systemd=true` under `[boot]` in `/etc/wsl.conf` and restart WSL. Clients still start allotd without the unit. |
 | `systemctl --user list-units 'allot-*.scope'` lists nothing while a job runs | `linux.scopes` needs cgroup v2 and a systemd user session; without them leases follow the process tree. See Configuration. |
 | `allot: command not found` | `~/.local/bin` is not on `PATH`, or it did not exist during the install. Add `~/.allot/bin` to `PATH`, or create the folder and install again. |

@@ -9,7 +9,7 @@ import { STOP_CONFIRM_TITLE } from "./lib/service-menu.js";
  * Asks before stopping allotd while jobs run or wait.
  *
  * @param {string} description
- * @param {() => void} onStop Stop Service was pressed.
+ * @param {() => void} onStop
  * @returns {ModalDialog.ModalDialog} Destroyed once it closes.
  */
 export function confirmStop(description, onStop) {

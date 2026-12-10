@@ -17,7 +17,6 @@
  * @property {ServiceAction} action
  */
 export const STOP_CONFIRM_TITLE = "Stop the service?";
-/** The menu item that opens the Settings window. */
 export const SETTINGS_TITLE = "Settings";
 /**
  * @param {ServiceStatus} status

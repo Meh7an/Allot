@@ -156,8 +156,6 @@ export function resetPageLines(pageLabel, lines) {
     };
 }
 /**
- * Reset All Service Settings' confirmation.
- *
  * @param {number} changed
  * @returns {Confirmation}
  */

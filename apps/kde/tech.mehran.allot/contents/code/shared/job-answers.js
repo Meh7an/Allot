@@ -11,8 +11,6 @@ import * as format from "./format.js";
  * @typedef {"sending" | "failed"} AnswerPhase
  */
 /**
- * What this popup is doing to one running job's resize, as its card shows it.
- *
  * @typedef {object} AnswerView
  * @property {AnswerPhase} phase
  * @property {string} message
@@ -37,11 +35,7 @@ export class JobAnswers {
         /** @type {UiState | null} */
         this._seen = null;
     }
-    /**
-     * The cards with an answer under way or refused.
-     *
-     * @returns {Map<number, AnswerView>}
-     */
+    /** @returns {Map<number, AnswerView>} */
     get views() {
         /** @type {Map<number, AnswerView>} */
         const views = new Map();
@@ -72,8 +66,6 @@ export class JobAnswers {
         }
     }
     /**
-     * A press of More, Keep or Pin.
-     *
      * @param {number} lease
      * @param {ResizeAnswer} answer
      * @returns {boolean} True when the caller sends the answer to allotd and reports back with

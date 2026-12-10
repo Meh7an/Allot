@@ -28,12 +28,10 @@ import { UPDATE_HOLD_MS, isUpdating } from "./update-view.js";
  * @property {(options?: { record: boolean }) => Promise<string | null>} shutdown
  */
 /**
- * Starts allotd for Start Service.
- *
  * @typedef {object} ServiceLauncher
  * @property {() => Promise<string | null>} start
  *   Starts allotd without waiting for it to answer; resolves with why not, or `null`.
- * @property {() => Promise<string | null>} [restartUnit]
+ * @property {() => Promise<string | null>} restartUnit
  *   Restarts allotd through its unit, for one the panel cannot reach to stop it.
  */
 /** How long Start Service reports `starting` before giving up. */
@@ -47,11 +45,9 @@ export const MISSES_UNTIL_STOPPED = 3;
 export const CHOSEN_STOP_WINDOW_MS = 15000;
 /**
  * Polls the daemon on the `PollSchedule` and keeps the last state it served, which the
- * service-down view shows dimmed. Start Service launches allotd and reports it as starting until
- * it answers or `START_TIMEOUT_MS` passes. A running allotd counts as stopped only after
- * `MISSES_UNTIL_STOPPED` polls in a row found nothing. While the last state said an update is
- * installing, allotd restarts and is not stopped: nothing it does or does not answer for
- * `UPDATE_HOLD_MS` is shown.
+ * service-down view shows dimmed. While the last state said an update is installing, allotd
+ * restarts and is not stopped: nothing it does or does not answer for `UPDATE_HOLD_MS` is
+ * shown.
  */
 export class DaemonPoller {
     /**
@@ -64,19 +60,15 @@ export class DaemonPoller {
      */
     constructor(client, timers, options = {}) {
         var _a, _b;
-        /**
-         * Called after every poll.
-         *
-         * @type {((result: PollResult) => void) | null}
-         */
-        this.onUpdate = null;
+        /** @type {(result: PollResult) => void} */
+        this.onUpdate = () => { };
         /**
          * Called when `onUpdate` throws, once per distinct message until an update succeeds again;
          * polling goes on either way, so one bad render does not freeze the panel.
          *
-         * @type {((error: unknown) => void) | null}
+         * @type {(error: unknown) => void}
          */
-        this.onError = null;
+        this.onError = () => { };
         /** @type {PollResult | null} */
         this.latest = null;
         /**
@@ -142,9 +134,9 @@ export class DaemonPoller {
      */
     restartService() {
         return __awaiter(this, void 0, void 0, function* () {
-            var _a, _b;
-            var _c;
-            const problem = (_c = (yield (_b = (_a = this._launcher) === null || _a === void 0 ? void 0 : _a.restartUnit) === null || _b === void 0 ? void 0 : _b.call(_a))) !== null && _c !== void 0 ? _c : null;
+            var _a;
+            var _b;
+            const problem = (_b = (yield (_a = this._launcher) === null || _a === void 0 ? void 0 : _a.restartUnit())) !== null && _b !== void 0 ? _b : null;
             this.startProblem = problem;
             if (problem === null) {
                 this._startingUntil = this._now() + START_TIMEOUT_MS;
@@ -277,16 +269,15 @@ export class DaemonPoller {
     }
     /** @param {PollResult} result */
     _publish(result) {
-        var _a, _b;
         try {
-            (_a = this.onUpdate) === null || _a === void 0 ? void 0 : _a.call(this, result);
+            this.onUpdate(result);
             this._reported = null;
         }
         catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             if (message !== this._reported) {
                 this._reported = message;
-                (_b = this.onError) === null || _b === void 0 ? void 0 : _b.call(this, error);
+                this.onError(error);
             }
         }
     }
@@ -337,6 +328,8 @@ export class DaemonPoller {
         }
         const wake = this._wake;
         this._wake = null;
-        wake === null || wake === void 0 ? void 0 : wake();
+        if (wake !== null) {
+            wake();
+        }
     }
 }

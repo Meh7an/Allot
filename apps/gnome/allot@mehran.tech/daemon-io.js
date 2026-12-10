@@ -11,7 +11,6 @@ import { CancelledError, TimeoutError } from "./lib/results.js";
 Gio._promisify(Gio.DBusConnection.prototype, "call");
 Gio._promisify(Gio.File.prototype, "load_contents_async");
 Gio._promisify(Gio.File.prototype, "replace_contents_bytes_async", "replace_contents_finish");
-Gio._promisify(Gio.Subprocess.prototype, "communicate_utf8_async", "communicate_utf8_finish");
 
 // allotd's D-Bus interface (`daemon/src/bus.rs`).
 const NAME = "tech.mehran.Allot";
@@ -22,25 +21,22 @@ const PROPERTIES = "org.freedesktop.DBus.Properties";
 const NO_REPLY = "org.freedesktop.DBus.Error.NoReply";
 const VERSION_TIMEOUT_MS = 3000;
 
+const SYSTEMD_NAME = "org.freedesktop.systemd1";
+const SYSTEMD_PATH = "/org/freedesktop/systemd1";
+const SYSTEMD_MANAGER = "org.freedesktop.systemd1.Manager";
+const UNIT_METHODS = { start: "StartUnit", restart: "RestartUnit" };
+
 /**
  * How the shell and the Settings window reach allotd: its interface on the session bus. It
  * watches allotd's name, so a start or a stop shows at once and nothing is called while allotd
  * is away, and it passes on `JobsChanged`.
  */
 export class DaemonConnection {
-  /**
-   * Called when allotd takes or leaves its name on the bus.
-   *
-   * @type {(() => void) | null}
-   */
-  onOwnerChanged = null;
+  /** @type {() => void} */
+  onOwnerChanged = () => {};
 
-  /**
-   * Called when allotd says a lease was queued, started, ended or killed.
-   *
-   * @type {(() => void) | null}
-   */
-  onJobsChanged = null;
+  /** @type {() => void} */
+  onJobsChanged = () => {};
 
   #cancellable = new Gio.Cancellable();
   /** @type {boolean | null} */
@@ -63,7 +59,7 @@ export class DaemonConnection {
       PATH,
       null,
       Gio.DBusSignalFlags.NONE,
-      () => this.onJobsChanged?.(),
+      () => this.onJobsChanged(),
     );
   }
 
@@ -80,11 +76,10 @@ export class DaemonConnection {
         version: () => this.#version(),
         hasOwner: () => this.#hasOwner,
       },
-      offBus ?? null,
+      offBus,
     );
   }
 
-  /** Ends every call in flight, and stops watching allotd. */
   cancel() {
     this.#cancellable.cancel();
     this.stopWatching();
@@ -102,7 +97,7 @@ export class DaemonConnection {
   /** @param {boolean} hasOwner */
   #ownerChanged(hasOwner) {
     this.#hasOwner = hasOwner;
-    this.onOwnerChanged?.();
+    this.onOwnerChanged();
   }
 
   /**
@@ -152,8 +147,6 @@ export class DaemonConnection {
   }
 
   /**
-   * The error the client expects for a failed call.
-   *
    * @param {unknown} error
    * @returns {unknown}
    */
@@ -215,9 +208,9 @@ export async function writeTextFile(path, text) {
 }
 
 /**
- * Runs `systemctl` for Start Service, from `/`, keeping what it prints so a missing unit can be
- * told from a failure. Cancelling ends the wait only: `systemctl` exits by itself, and GLib
- * reaps it.
+ * Start Service through the user's systemd manager on the session bus. systemd queues the job
+ * and answers at once; whether allotd then came up shows on the bus. A refusal keeps systemd's
+ * message, so a missing unit can be told from a failure.
  *
  * @param {Gio.Cancellable} cancellable
  * @returns {import("./lib/service-launcher.js").ServiceSystem}
@@ -225,16 +218,24 @@ export async function writeTextFile(path, text) {
 export function createServiceSystem(cancellable) {
   return {
     readText: (path) => readTextFile(path, cancellable),
-    run: async (argv) => {
+    manageUnit: async (verb, unit) => {
       try {
-        const launcher = new Gio.SubprocessLauncher({
-          flags: Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE,
-        });
-        launcher.set_cwd("/");
-        const process = launcher.spawnv(argv);
-        const [output] = await process.communicate_utf8_async(null, cancellable);
-        return { ok: process.get_successful(), output: output ?? "" };
+        await Gio.DBus.session.call(
+          SYSTEMD_NAME,
+          SYSTEMD_PATH,
+          SYSTEMD_MANAGER,
+          UNIT_METHODS[verb],
+          new GLib.Variant("(ss)", [unit, "replace"]),
+          new GLib.VariantType("(o)"),
+          Gio.DBusCallFlags.NONE,
+          -1,
+          cancellable,
+        );
+        return { ok: true, output: "" };
       } catch (error) {
+        if (error instanceof GLib.Error) {
+          Gio.DBusError.strip_remote_error(error);
+        }
         return { ok: false, output: error instanceof Error ? error.message : String(error) };
       }
     },

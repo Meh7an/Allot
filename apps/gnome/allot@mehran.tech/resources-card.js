@@ -26,10 +26,7 @@ const ALL_OFF_TEXT = "All meters are off. Turn them on from ⋯ › Meters.";
 const INTERFACE_SCHEMA = "org.gnome.desktop.interface";
 const TEXT_SCALE = "text-scaling-factor";
 
-/**
- * The docked Resources card: a header that folds the rows open and shut, and the rows themselves.
- * Rows stay laid out inside a clip while it folds, so nothing squeezes on the way.
- */
+/** Rows stay laid out inside a clip while it folds, so nothing squeezes on the way. */
 export class ResourcesCard {
   actor;
   #onToggle;
@@ -60,7 +57,7 @@ export class ResourcesCard {
 
   /**
    * @param {object} options
-   * @param {() => void} options.onToggle The header was pressed.
+   * @param {() => void} options.onToggle
    * @param {() => void} options.onHeightChanged The card folded a step, or finished folding.
    */
   constructor(options) {
@@ -164,6 +161,7 @@ export class ResourcesCard {
     this.#interfaceSettings.disconnect(this.#textScaleId);
     this.#hover.destroy();
     this.actor.destroy();
+    this.actor = null;
   }
 
   /** @returns {import("./lib/accessible-text.js").MeterColumns} */
@@ -250,8 +248,6 @@ export class ResourcesCard {
   }
 
   /**
-   * Keeps one view per row id, in the rows' order.
-   *
    * @template {{ id: string }} Row
    * @template {RowView<Row>} View
    * @param {Row[]} rows
@@ -265,7 +261,7 @@ export class ResourcesCard {
     for (const [id, view] of [...views]) {
       if (!shown.has(id)) {
         views.delete(id);
-        view.actor.destroy();
+        view.destroy();
       }
     }
     rows.forEach((row, index) => {
@@ -300,8 +296,6 @@ function describeRow(actor, name, description) {
 }
 
 /**
- * One row's view, kept by row id.
- *
  * @template Row
  * @typedef {object} RowView
  * @property {Clutter.Actor} actor
@@ -319,7 +313,6 @@ function showColumns(label, value, columns) {
   value.style = `width: ${columns.value}px;`;
 }
 
-/** One bullet-bar row: label, bar and value, with the detail in a hover label. */
 class MeterRowView {
   actor;
   #label;
@@ -339,10 +332,18 @@ class MeterRowView {
     this.#valueBox = new St.BoxLayout({ style_class: "allot-meter-value-box" });
     this.#valueBox.add_child(this.#spark.actor);
     this.#valueBox.add_child(this.#value);
-    this.actor = hover.attach(new St.BoxLayout({ style_class: "allot-meter-row" }));
+    this.actor = new St.BoxLayout({ style_class: "allot-meter-row" });
+    hover.attach(this.actor);
     this.actor.add_child(this.#label);
     this.actor.add_child(this.#bar.actor);
     this.actor.add_child(this.#valueBox);
+  }
+
+  destroy() {
+    this.#bar.destroy();
+    this.#spark.destroy();
+    this.actor.destroy();
+    this.actor = null;
   }
 
   /** @param {import("./lib/accessible-text.js").MeterColumns} columns */
@@ -364,7 +365,6 @@ class MeterRowView {
   }
 }
 
-/** One drive: label, usage bar with the read and write rates, and space. */
 class DriveRowView {
   actor;
   #label;
@@ -391,10 +391,17 @@ class DriveRowView {
     });
     middle.add_child(this.#bar.actor);
     middle.add_child(this.#activity);
-    this.actor = hover.attach(new St.BoxLayout({ style_class: "allot-meter-row" }));
+    this.actor = new St.BoxLayout({ style_class: "allot-meter-row" });
+    hover.attach(this.actor);
     this.actor.add_child(this.#label);
     this.actor.add_child(middle);
     this.actor.add_child(this.#valueBox);
+  }
+
+  destroy() {
+    this.#bar.destroy();
+    this.actor.destroy();
+    this.actor = null;
   }
 
   /** @param {import("./lib/accessible-text.js").MeterColumns} columns */
@@ -431,6 +438,7 @@ function glideIf(animate) {
  */
 class BulletBar {
   actor;
+  #repaintId;
   #used;
   #shared;
   /** @type {MeterRow | null} */
@@ -438,9 +446,15 @@ class BulletBar {
 
   constructor() {
     this.actor = new St.DrawingArea({ style_class: "allot-meter-bar", x_expand: true });
-    this.actor.connect("repaint", () => this.#paint());
+    this.#repaintId = this.actor.connect("repaint", () => this.#paint());
     this.#used = new BarShare(this.actor);
     this.#shared = new BarShare(this.actor);
+  }
+
+  destroy() {
+    this.actor.disconnect(this.#repaintId);
+    this.actor.destroy();
+    this.actor = null;
   }
 
   /**
@@ -514,15 +528,21 @@ class BulletBar {
   }
 }
 
-/** A drive's thin usage bar. */
 class DriveBar {
   actor;
+  #repaintId;
   #used;
 
   constructor() {
     this.actor = new St.DrawingArea({ style_class: "allot-drive-bar", x_expand: true });
-    this.actor.connect("repaint", () => this.#paint());
+    this.#repaintId = this.actor.connect("repaint", () => this.#paint());
     this.#used = new BarShare(this.actor);
+  }
+
+  destroy() {
+    this.actor.disconnect(this.#repaintId);
+    this.actor.destroy();
+    this.actor = null;
   }
 
   /**
@@ -552,9 +572,9 @@ class DriveBar {
   }
 }
 
-/** The CPU row's small load history. */
 class Sparkline {
   actor;
+  #repaintId;
   /** @type {number[]} */
   #samples = [];
 
@@ -564,7 +584,13 @@ class Sparkline {
       y_align: Clutter.ActorAlign.CENTER,
       visible: false,
     });
-    this.actor.connect("repaint", () => this.#paint());
+    this.#repaintId = this.actor.connect("repaint", () => this.#paint());
+  }
+
+  destroy() {
+    this.actor.disconnect(this.#repaintId);
+    this.actor.destroy();
+    this.actor = null;
   }
 
   /** @param {number[]} samples */

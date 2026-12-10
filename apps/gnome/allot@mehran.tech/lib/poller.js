@@ -22,12 +22,10 @@ import { UPDATE_HOLD_MS, isUpdating } from "./update-view.js";
  */
 
 /**
- * Starts allotd for Start Service.
- *
  * @typedef {object} ServiceLauncher
  * @property {() => Promise<string | null>} start
  *   Starts allotd without waiting for it to answer; resolves with why not, or `null`.
- * @property {() => Promise<string | null>} [restartUnit]
+ * @property {() => Promise<string | null>} restartUnit
  *   Restarts allotd through its unit, for one the panel cannot reach to stop it.
  */
 
@@ -45,27 +43,21 @@ export const CHOSEN_STOP_WINDOW_MS = 15_000;
 
 /**
  * Polls the daemon on the `PollSchedule` and keeps the last state it served, which the
- * service-down view shows dimmed. Start Service launches allotd and reports it as starting until
- * it answers or `START_TIMEOUT_MS` passes. A running allotd counts as stopped only after
- * `MISSES_UNTIL_STOPPED` polls in a row found nothing. While the last state said an update is
- * installing, allotd restarts and is not stopped: nothing it does or does not answer for
- * `UPDATE_HOLD_MS` is shown.
+ * service-down view shows dimmed. While the last state said an update is installing, allotd
+ * restarts and is not stopped: nothing it does or does not answer for `UPDATE_HOLD_MS` is
+ * shown.
  */
 export class DaemonPoller {
-  /**
-   * Called after every poll.
-   *
-   * @type {((result: PollResult) => void) | null}
-   */
-  onUpdate = null;
+  /** @type {(result: PollResult) => void} */
+  onUpdate = () => {};
 
   /**
    * Called when `onUpdate` throws, once per distinct message until an update succeeds again;
    * polling goes on either way, so one bad render does not freeze the panel.
    *
-   * @type {((error: unknown) => void) | null}
+   * @type {(error: unknown) => void}
    */
-  onError = null;
+  onError = () => {};
 
   /** @type {PollResult | null} */
   latest = null;
@@ -146,7 +138,7 @@ export class DaemonPoller {
    * @returns {Promise<string | null>} `null` when the restart went through, else why not.
    */
   async restartService() {
-    const problem = (await this.#launcher?.restartUnit?.()) ?? null;
+    const problem = (await this.#launcher?.restartUnit()) ?? null;
     this.startProblem = problem;
     if (problem === null) {
       this.#startingUntil = this.#now() + START_TIMEOUT_MS;
@@ -278,13 +270,13 @@ export class DaemonPoller {
   /** @param {PollResult} result */
   #publish(result) {
     try {
-      this.onUpdate?.(result);
+      this.onUpdate(result);
       this.#reported = null;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (message !== this.#reported) {
         this.#reported = message;
-        this.onError?.(error);
+        this.onError(error);
       }
     }
   }
@@ -339,6 +331,8 @@ export class DaemonPoller {
     }
     const wake = this.#wake;
     this.#wake = null;
-    wake?.();
+    if (wake !== null) {
+      wake();
+    }
   }
 }

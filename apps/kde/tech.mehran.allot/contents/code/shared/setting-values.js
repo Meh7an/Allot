@@ -69,12 +69,7 @@ export const MEMORY_UNITS = [
     { name: "MB", factor: 1 },
     { name: "GB", factor: 1024 },
 ];
-/**
- * One value of the Settings window, with its saved value, the value shown, and an issue when
- * the shown value cannot be saved.
- *
- * @template T
- */
+/** @template T */
 export class ValueModel {
     /**
      * @param {SettingSpec} spec
@@ -100,15 +95,12 @@ export class ValueModel {
     get label() {
         return this.spec.label;
     }
-    /** The value the field shows: the saved one, or the user's edit. */
     get value() {
         return this._value;
     }
-    /** The value allotd last reported. */
     get saved() {
         return this._saved;
     }
-    /** Whether the shown value is the user's edit, not yet saved. */
     get dirty() {
         return this._dirty;
     }
@@ -120,7 +112,6 @@ export class ValueModel {
     get defaultValue() {
         return undefined;
     }
-    /** Whether the row shows its reset button: the saved value differs from the default. */
     get canReset() {
         const fallback = this.defaultValue;
         return fallback !== undefined && !sameValue(this._saved, fallback);
@@ -130,7 +121,6 @@ export class ValueModel {
         const requires = this.spec.requires;
         return requires === null || this.host.valueOf(requires.key) !== false;
     }
-    /** Why the setting is disabled, or `null` while it is enabled. */
     get disabledNote() {
         var _a;
         var _b;
@@ -158,7 +148,6 @@ export class ValueModel {
         this.show(fallback, null);
         this.host.edited(this, [{ kind: "reset", key: this.key }], false);
     }
-    /** Shows the saved value again and drops the edit and its issue. */
     undo() {
         this.issue = null;
         this._value = this._saved;
@@ -197,8 +186,6 @@ export class ValueModel {
         return `${this.label} ${message}`;
     }
     /**
-     * Shows `value` as the user's edit.
-     *
      * @protected
      * @param {T} value
      * @param {Issue | null} issue
@@ -223,8 +210,6 @@ export class ValueModel {
         this.host.edited(this, issue === null ? [change] : [], now);
     }
     /**
-     * Shows `issue` without changing the value.
-     *
      * @protected
      * @param {Issue | null} issue
      */
@@ -238,11 +223,7 @@ export class ValueModel {
      */
     loaded() { }
 }
-/**
- * An on/off setting.
- *
- * @extends {ValueModel<boolean>}
- */
+/** @extends {ValueModel<boolean>} */
 export class SwitchModel extends ValueModel {
     /**
      * @param {SettingSpec} spec
@@ -303,12 +284,10 @@ export class NumberModel extends ValueModel {
     get units() {
         return this._units;
     }
-    /** The value in the picked unit, or `null` while automatic. */
     get shown() {
         const value = this.value;
         return value === null ? null : value / this.unit.factor;
     }
-    /** Whether the value is worked out by allotd, as `automatic` describes. */
     get automatic() {
         return this.value === null;
     }
@@ -358,8 +337,6 @@ export class NumberModel extends ValueModel {
         }
     }
     /**
-     * What is wrong with `value` for this setting, or `null`.
-     *
      * @param {number} value
      * @returns {Issue | null}
      */
@@ -420,7 +397,6 @@ export class DurationModel extends NumberModel {
         /** @type {number | null} */
         this._lastOn = null;
     }
-    /** The switch in front of the duration, or `null` when it has none. */
     get off() {
         return this.control.off;
     }
@@ -537,8 +513,6 @@ export class StringListModel extends ValueModel {
     }
 }
 /**
- * One row of a size table as a page lists it.
- *
  * @typedef {object} SizeRowView
  * @property {SizeRow} row
  * @property {string} label
@@ -595,8 +569,6 @@ export class SizeTableModel extends ValueModel {
         });
     }
     /**
-     * A draft of the row `name` for its edit dialog.
-     *
      * @param {string} name
      * @returns {RowDraft | null} `null` when the table has no such row.
      */
@@ -609,8 +581,7 @@ export class SizeTableModel extends ValueModel {
         return new RowDraft(this, null, false);
     }
     /**
-     * Writes the draft's row, renaming it when its name changed. Nothing is written while the
-     * draft has an issue.
+     * Renames the row when its name changed. Nothing is written while the draft has an issue.
      *
      * @param {RowDraft} draft
      * @returns {boolean} Whether it was handed over to be written.
@@ -736,8 +707,8 @@ export class RowDraft {
         var _a, _b;
         /** @type {Issue | null} */
         this.nameIssue = null;
-        /** @type {(() => void) | null} */
-        this.onChange = null;
+        /** @type {() => void} */
+        this.onChange = () => { };
         this._table = table;
         this.original = (_a = row === null || row === void 0 ? void 0 : row.name) !== null && _a !== void 0 ? _a : null;
         this.name = (_b = row === null || row === void 0 ? void 0 : row.name) !== null && _b !== void 0 ? _b : "";
@@ -757,7 +728,6 @@ export class RowDraft {
     get canRename() {
         return this._table.canAdd && !this.builtIn;
     }
-    /** The name field's label, help and pattern, when the table allows names. */
     get nameSpec() {
         return this._table.control.new_row_name;
     }
@@ -770,10 +740,9 @@ export class RowDraft {
     }
     /** @param {string} text */
     setName(text) {
-        var _a;
         this.name = text.trim();
         this.nameIssue = this._nameIssue();
-        (_a = this.onChange) === null || _a === void 0 ? void 0 : _a.call(this);
+        this.onChange();
     }
     /** Whether the row could be saved now, without showing any issue. */
     get ready() {
@@ -786,7 +755,6 @@ export class RowDraft {
      * @returns {boolean} Whether the row can be saved.
      */
     check() {
-        var _a;
         this.nameIssue = this._nameIssue();
         for (const field of this.fields) {
             if (field.value === null) {
@@ -796,7 +764,7 @@ export class RowDraft {
                 field.recheck();
             }
         }
-        (_a = this.onChange) === null || _a === void 0 ? void 0 : _a.call(this);
+        this.onChange();
         return this.nameIssue === null && this.fields.every((field) => field.issue === null);
     }
     /** @returns {SizeRow} */
@@ -834,11 +802,10 @@ export class RowDraft {
             : null;
     }
     _edited() {
-        var _a;
         for (const field of this.fields) {
             field.recheck();
         }
-        (_a = this.onChange) === null || _a === void 0 ? void 0 : _a.call(this);
+        this.onChange();
     }
 }
 /**
@@ -885,8 +852,6 @@ export class RuleListModel extends ValueModel {
         return `Rule ${Number(match[1]) + 1}:${subject} ${message}`;
     }
     /**
-     * A draft of the rule at `index` for its edit dialog.
-     *
      * @param {number} index
      * @returns {RuleDraft | null}
      */
@@ -899,8 +864,6 @@ export class RuleListModel extends ValueModel {
         return new RuleDraft(this.control.fields, null, null);
     }
     /**
-     * Writes the list with the draft's rule in its place.
-     *
      * @param {RuleDraft} draft
      * @returns {boolean} Whether it was handed over to be written.
      */
@@ -986,8 +949,8 @@ export class RuleDraft {
         this.programIssue = null;
         /** @type {Issue | null} */
         this.classIssue = null;
-        /** @type {(() => void) | null} */
-        this.onChange = null;
+        /** @type {() => void} */
+        this.onChange = () => { };
         this._fields = fields;
         this.index = index;
         this.program = (_b = rule === null || rule === void 0 ? void 0 : rule.program) !== null && _b !== void 0 ? _b : "";
@@ -996,15 +959,13 @@ export class RuleDraft {
         const host = {
             valueOf: () => undefined,
             labelOf: (key) => key,
-            edited: () => { var _a; return (_a = this.onChange) === null || _a === void 0 ? void 0 : _a.call(this); },
+            edited: () => this.onChange(),
         };
         this.args = new StringListModel(this._field("args"), host, (_e = rule === null || rule === void 0 ? void 0 : rule.args) !== null && _e !== void 0 ? _e : []);
     }
-    /** The program field's spec. */
     get programSpec() {
         return this._field("program");
     }
-    /** The class field's spec. */
     get classSpec() {
         return this._field("class");
     }
@@ -1016,17 +977,15 @@ export class RuleDraft {
     }
     /** @param {string} text */
     setProgram(text) {
-        var _a;
         this.program = text.trim();
         this.programIssue = this._programIssue();
-        (_a = this.onChange) === null || _a === void 0 ? void 0 : _a.call(this);
+        this.onChange();
     }
     /** @param {string} value */
     setClass(value) {
-        var _a;
         this.ruleClass = value;
         this.classIssue = null;
-        (_a = this.onChange) === null || _a === void 0 ? void 0 : _a.call(this);
+        this.onChange();
     }
     /**
      * The rule the fields describe when it could be saved now, without showing any issue.
@@ -1038,10 +997,9 @@ export class RuleDraft {
     }
     /** @returns {boolean} Whether the rule can be saved. */
     check() {
-        var _a;
         this.programIssue = this._programIssue();
         this.classIssue = this.ruleClass === null ? { kind: "required" } : null;
-        (_a = this.onChange) === null || _a === void 0 ? void 0 : _a.call(this);
+        this.onChange();
         return this.programIssue === null && this.classIssue === null;
     }
     /** @returns {HeavyRule} */
@@ -1077,9 +1035,7 @@ export class RuleDraft {
         return field;
     }
 }
-/** The line shown while no job is pinned. */
 export const NO_PINS_TEXT = "No job is pinned. Answer a resize with Pin, or run allot pins set.";
-/** One pinned job as the Settings window lists it. */
 export class PinRow {
     /**
      * @param {number} index
@@ -1253,8 +1209,6 @@ const EDITED_KINDS = new Set([
     "pin_list",
 ]);
 /**
- * Whether this panel draws `spec` on a page.
- *
  * @param {SettingSpec} spec
  * @returns {boolean}
  */
@@ -1262,8 +1216,6 @@ export function isEdited(spec) {
     return EDITED_KINDS.has(spec.control.kind);
 }
 /**
- * The view model of a setting, by its control and quantity.
- *
  * @param {SettingSpec} spec
  * @param {ValueHost} host
  * @param {unknown} value The saved value, in the shape the control edits.
@@ -1301,8 +1253,6 @@ export function valueModel(spec, host, value) {
     }
 }
 /**
- * The sentence under a field for `issue`.
- *
  * @param {Issue} issue
  * @param {(value: number) => string} number Formats a number for the user's locale.
  * @returns {string}

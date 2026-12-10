@@ -16,8 +16,6 @@ import * as format from "./format.js";
  * @typedef {"drain" | "quiet" | "run" | "done"} BenchmarkStep
  */
 /**
- * The leading icon of a card's detail line.
- *
  * - `none`: no icon; the line truncates with an ellipsis.
  * - `timer`: the purple timer of a benchmark in progress; the line wraps.
  * - `check`: the green check of a finished benchmark; the line wraps.
@@ -26,8 +24,6 @@ import * as format from "./format.js";
  * @typedef {"none" | "timer" | "check" | "resize"} DetailIcon
  */
 /**
- * The stepper under a benchmark's status line.
- *
  * @typedef {object} BenchmarkSteps
  * @property {BenchmarkStep} current
  *   The step in progress, or `done`.
@@ -37,8 +33,6 @@ import * as format from "./format.js";
  *   How much of the Run step is filled, from 0 to 1.
  */
 /**
- * A benchmark card's status line and stepper.
- *
  * @typedef {object} BenchmarkStatus
  * @property {string} text
  * @property {DetailIcon} icon

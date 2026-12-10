@@ -70,6 +70,34 @@ test("a shipped script names no design document, milestone or person", () => {
   }
 });
 
+// The practices extensions.gnome.org reviews by (gjs.guide, "Review Guidelines" and "Best
+// Practices"), as far as a pattern can tell them, and Shexli's limit on console calls.
+const PRACTICES = [
+  [/Gio\.Subprocess|\bspawn\w*\(/, "a subprocess, where D-Bus does the job"],
+  [/\?\.\(/, "an optional call"],
+  [/\b_init\(/, "_init() instead of a constructor"],
+  [/typeof [\w.#]+ === "function"/, "a function type check"],
+];
+const MAX_LINE = 200;
+const MAX_CONSOLE_CALLS = 5;
+
+test("shipped scripts follow the review practices a pattern can check", () => {
+  const files = readdirSync(EXTENSION_DIR, { recursive: true, encoding: "utf8" }).filter(
+    (name) => name.endsWith(".js"),
+  );
+
+  for (const name of files) {
+    const text = readFileSync(new URL(name.replaceAll("\\", "/"), EXTENSION_DIR), "utf8");
+    for (const [pattern, what] of PRACTICES) {
+      assert.ok(!pattern.test(text), `${name} has ${what}`);
+    }
+    const long = text.split("\n").findIndex((line) => line.length > MAX_LINE);
+    assert.equal(long, -1, `${name}:${long + 1} is longer than ${MAX_LINE}`);
+    const consoleCalls = text.match(/\bconsole\.\w+\(/g)?.length ?? 0;
+    assert.ok(consoleCalls <= MAX_CONSOLE_CALLS, `${name} has ${consoleCalls} console calls`);
+  }
+});
+
 test("metadata names the folder's UUID and GNOME Shell 48 to 51", () => {
   const metadata = JSON.parse(readFileSync(new URL("metadata.json", EXTENSION_DIR), "utf8"));
 

@@ -10,8 +10,9 @@ here=$(dirname "$0")
 downloads=https://github.com/$GITHUB_REPOSITORY/releases/download/$tag
 
 # store <name> <asset> <upload page> [the milestone that will list it]
+# Leaves the asset's checksum in $sha for lines printed after its entry.
 store() {
-  local name=$1 asset=$2 page=$3 listing=${4:-} sha
+  local name=$1 asset=$2 page=$3 listing=${4:-}
   sha=$(bash "$here/asset-sha256.sh" "$tag" "$asset")
   printf '## %s\n\n' "$name"
   if [ -n "$listing" ]; then
@@ -25,6 +26,10 @@ store() {
 }
 
 printf 'What %s still needs by hand. Close this once it is done.\n\n' "$tag"
-store "GNOME Extensions" "allot-$version-gnome-extension.zip" \
-  https://extensions.gnome.org/upload/ M3.1
+gnome_zip=allot-$version-gnome-extension.zip
+store "GNOME Extensions" "$gnome_zip" https://extensions.gnome.org/upload/
+printf 'Upload it on the upload page while signed in, or from a shell with `gnome-extensions` 50 or\n'
+printf "later, which asks for the account's username and password and prints nothing when it worked.\n\n"
+printf '```sh\ncurl -fLO %s/%s && echo "%s  %s" | sha256sum -c && gnome-extensions upload --accept-tos %s\n```\n\n' \
+  "$downloads" "$gnome_zip" "$sha" "$gnome_zip" "$gnome_zip"
 store "KDE Store" "allot-$version-kde-widget.plasmoid" https://store.kde.org/ M3.2

@@ -34,8 +34,8 @@ export class FitPreviews {
          * @type {FitPreview | null}
          */
         this.latest = null;
-        /** @type {(() => void) | null} */
-        this.onChange = null;
+        /** @type {() => void} */
+        this.onChange = () => { };
         /** @type {unknown} */
         this._debounce = null;
         this._request = 0;
@@ -93,7 +93,6 @@ export class FitPreviews {
      */
     ask() {
         return __awaiter(this, void 0, void 0, function* () {
-            var _a;
             if (!this._active || this._session.status !== "ready") {
                 return;
             }
@@ -113,7 +112,7 @@ export class FitPreviews {
                 return;
             }
             this.latest = reply.value;
-            (_a = this.onChange) === null || _a === void 0 ? void 0 : _a.call(this);
+            this.onChange();
         });
     }
     /** Stops asking; answers that arrive later are dropped. */

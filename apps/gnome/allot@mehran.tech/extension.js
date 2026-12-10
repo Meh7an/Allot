@@ -45,6 +45,7 @@ const SETTINGS_READ_DELAY_MS = 100;
 
 export default class AllotExtension extends Extension {
   enable() {
+    this._poller = null;
     this._tickId = 0;
     this._showIdleId = 0;
     this._firstOpenWait = null;
@@ -126,7 +127,8 @@ export default class AllotExtension extends Extension {
   }
 
   disable() {
-    this._settingsMonitor?.cancel();
+    this._settingsMonitor.disconnect(this._settingsMonitorId);
+    this._settingsMonitor.cancel();
     if (this._settingsReadId) {
       GLib.source_remove(this._settingsReadId);
     }
@@ -135,13 +137,13 @@ export default class AllotExtension extends Extension {
     this._clearShowIdle();
     this._stopDialog?.close();
     this._poller?.stop();
-    this._connection?.cancel();
-    this._files?.cancel();
-    this._notifier?.destroy();
-    this._notificationSettings?.disconnect(this._notificationSettingsId);
-    this._contextMenu?.menu.destroy();
-    this._popup?.destroy();
-    this._indicator?.destroy();
+    this._connection.cancel();
+    this._files.cancel();
+    this._notifier.destroy();
+    this._notificationSettings.disconnect(this._notificationSettingsId);
+    this._contextMenu.menu.destroy();
+    this._popup.destroy();
+    this._indicator.destroy();
     // Closing the popup cancels its confirms, which schedules a tick.
     this._clearTick();
     this._poller = null;
@@ -186,7 +188,6 @@ export default class AllotExtension extends Extension {
       client,
       () => this._poller?.pollNow(),
       () => GLib.get_monotonic_time() / 1000,
-      (text) => console.log(`Allot: ${text}`),
     );
     updates.listen(() => {
       if (this._updates === updates) {
@@ -232,7 +233,9 @@ export default class AllotExtension extends Extension {
       this._startupComplete = true;
       const whenStarted = this._whenStarted;
       this._whenStarted = null;
-      whenStarted?.();
+      if (whenStarted !== null) {
+        whenStarted();
+      }
     };
     this._startupSignalId = Main.layoutManager.connect("startup-complete", () => {
       this._clearStartupTimer();
@@ -348,17 +351,17 @@ export default class AllotExtension extends Extension {
       return;
     }
     this._announcing = true;
+    let problem;
     try {
-      const problem = await client.updateAnnounced(version);
-      if (problem !== null) {
-        console.warn(`Allot: cannot record the update notice: ${problem}`);
-      }
+      problem = await client.updateAnnounced(version);
     } catch (error) {
-      if (!(error instanceof CancelledError)) {
-        console.warn(`Allot: cannot record the update notice: ${error}`);
-      }
+      // A disable cancels the call, which is no failure.
+      problem = error instanceof CancelledError ? null : String(error);
     } finally {
       this._announcing = false;
+    }
+    if (problem !== null) {
+      console.warn(`Allot: cannot record the update notice: ${problem}`);
     }
   }
 
@@ -384,12 +387,7 @@ export default class AllotExtension extends Extension {
   /** Opens the Settings window; the shell raises one that is already open. */
   _openSettings() {
     this._popup?.close();
-    // GNOME 48 and 49 return a promise that rejects when the shell refuses to open the window;
-    // GNOME 50 and later return nothing and report a refusal as an unhandled rejection.
-    const opened = /** @type {unknown} */ (this.openPreferences());
-    if (opened instanceof Promise) {
-      opened.catch((error) => console.warn(`Allot: cannot open Settings: ${error}`));
-    }
+    this.openPreferences();
   }
 
   /**
@@ -405,7 +403,7 @@ export default class AllotExtension extends Extension {
       Gio.FileMonitorFlags.WATCH_MOVES,
       null,
     );
-    this._settingsMonitor.connect("changed", () => {
+    this._settingsMonitorId = this._settingsMonitor.connect("changed", () => {
       if (this._settingsReadId) {
         GLib.source_remove(this._settingsReadId);
       }
@@ -467,35 +465,31 @@ export default class AllotExtension extends Extension {
 
   async _startService() {
     const poller = this._poller;
-    if (poller === undefined || poller === null) {
+    if (poller === null) {
       return;
     }
     // Starting would only fight the allotd that runs; the one fix is a restart through systemd.
     const restart = this._model.status === "off_bus";
     this._showChange(this._model.noteStarting());
-    const problem = await (restart ? poller.restartService() : poller.startService());
-    // A disable cancels the checks, which then read as a missing allotd.
-    if (problem !== null && this._poller === poller) {
-      console.warn(`Allot: cannot start the service: ${problem}`);
-    }
+    // The banner shows why a start failed, from the poller's start problem.
+    await (restart ? poller.restartService() : poller.startService());
   }
 
   async _stopService() {
     const poller = this._poller;
-    if (poller === undefined || poller === null) {
+    if (poller === null) {
       return;
     }
     this._rules.expectStop();
+    let problem;
     try {
-      const problem = await poller.stopService();
-      if (problem !== null) {
-        console.warn(`Allot: cannot stop the service: ${problem}`);
-      }
+      problem = await poller.stopService();
     } catch (error) {
-      // Disabling the extension cancels the request, which is no failure.
-      if (!(error instanceof CancelledError)) {
-        console.warn(`Allot: stop not finished: ${error}`);
-      }
+      // A disable cancels the request, which is no failure.
+      problem = error instanceof CancelledError ? null : String(error);
+    }
+    if (problem !== null) {
+      console.warn(`Allot: cannot stop the service: ${problem}`);
     }
   }
 

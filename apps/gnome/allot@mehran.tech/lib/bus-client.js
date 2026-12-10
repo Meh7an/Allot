@@ -108,10 +108,10 @@ export class BusClient {
 
   /**
    * @param {Bus} bus
-   * @param {(() => Promise<boolean>) | null} [offBus] Whether an allotd process is alive though
-   *   it is not on the bus; without one, an allotd off the bus reads as stopped.
+   * @param {() => Promise<boolean>} [offBus] Whether an allotd process is alive though it is
+   *   not on the bus; without one, an allotd off the bus reads as stopped.
    */
-  constructor(bus, offBus = null) {
+  constructor(bus, offBus = async () => false) {
     this.#bus = bus;
     this.#offBus = offBus;
   }
@@ -161,7 +161,7 @@ export class BusClient {
    * @returns {Promise<PollResult>}
    */
   async #goneFromBus(detail) {
-    return (await this.#offBus?.()) === true
+    return (await this.#offBus())
       ? pollResult("off_bus", { detail: OFF_BUS_DETAIL })
       : pollResult("stopped", { detail });
   }
@@ -367,7 +367,7 @@ export class BusClient {
       if (error instanceof BusRefusal) {
         return { ok: false, failure: settingsRefusal(error) };
       }
-      if (!(error instanceof TimeoutError) && (await this.#offBus?.()) === true) {
+      if (!(error instanceof TimeoutError) && (await this.#offBus())) {
         return settingsFailure("off_bus", OFF_BUS_DETAIL);
       }
       return settingsFailure("unreachable", unreachableText(error, REQUEST_TIMEOUT_MS));

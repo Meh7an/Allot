@@ -85,7 +85,7 @@ Kirigami.Dialog {
         const names = dialog.draft === null ? [dialog.openerName]
             : [dialog.draft.name, dialog.openerName];
         if (dialog.draft !== null) {
-            dialog.draft.onChange = null;
+            dialog.draft.onChange = () => {};
         }
         dialog.preview?.cancel();
         dialog.draft = null;

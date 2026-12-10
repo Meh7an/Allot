@@ -77,12 +77,7 @@ export const MEMORY_UNITS = [
   { name: "GB", factor: 1024 },
 ];
 
-/**
- * One value of the Settings window, with its saved value, the value shown, and an issue when
- * the shown value cannot be saved.
- *
- * @template T
- */
+/** @template T */
 export class ValueModel {
   /** @type {SettingSpec} */
   spec;
@@ -121,17 +116,14 @@ export class ValueModel {
     return this.spec.label;
   }
 
-  /** The value the field shows: the saved one, or the user's edit. */
   get value() {
     return this.#value;
   }
 
-  /** The value allotd last reported. */
   get saved() {
     return this.#saved;
   }
 
-  /** Whether the shown value is the user's edit, not yet saved. */
   get dirty() {
     return this.#dirty;
   }
@@ -145,7 +137,6 @@ export class ValueModel {
     return undefined;
   }
 
-  /** Whether the row shows its reset button: the saved value differs from the default. */
   get canReset() {
     const fallback = this.defaultValue;
     return fallback !== undefined && !sameValue(this.#saved, fallback);
@@ -157,7 +148,6 @@ export class ValueModel {
     return requires === null || this.host.valueOf(requires.key) !== false;
   }
 
-  /** Why the setting is disabled, or `null` while it is enabled. */
   get disabledNote() {
     return this.enabled ? null : (this.spec.requires?.note ?? null);
   }
@@ -186,7 +176,6 @@ export class ValueModel {
     this.host.edited(this, [{ kind: "reset", key: this.key }], false);
   }
 
-  /** Shows the saved value again and drops the edit and its issue. */
   undo() {
     this.issue = null;
     this.#value = this.#saved;
@@ -229,8 +218,6 @@ export class ValueModel {
   }
 
   /**
-   * Shows `value` as the user's edit.
-   *
    * @protected
    * @param {T} value
    * @param {Issue | null} issue
@@ -257,8 +244,6 @@ export class ValueModel {
   }
 
   /**
-   * Shows `issue` without changing the value.
-   *
    * @protected
    * @param {Issue | null} issue
    */
@@ -274,11 +259,7 @@ export class ValueModel {
   loaded() {}
 }
 
-/**
- * An on/off setting.
- *
- * @extends {ValueModel<boolean>}
- */
+/** @extends {ValueModel<boolean>} */
 export class SwitchModel extends ValueModel {
   /**
    * @param {SettingSpec} spec
@@ -353,13 +334,11 @@ export class NumberModel extends ValueModel {
     return this.#units;
   }
 
-  /** The value in the picked unit, or `null` while automatic. */
   get shown() {
     const value = this.value;
     return value === null ? null : value / this.unit.factor;
   }
 
-  /** Whether the value is worked out by allotd, as `automatic` describes. */
   get automatic() {
     return this.value === null;
   }
@@ -412,8 +391,6 @@ export class NumberModel extends ValueModel {
   }
 
   /**
-   * What is wrong with `value` for this setting, or `null`.
-   *
    * @param {number} value
    * @returns {Issue | null}
    */
@@ -479,7 +456,6 @@ export class DurationModel extends NumberModel {
     super(spec, host, value, DURATION_UNITS);
   }
 
-  /** The switch in front of the duration, or `null` when it has none. */
   get off() {
     return this.control.off;
   }
@@ -607,8 +583,6 @@ export class StringListModel extends ValueModel {
 }
 
 /**
- * One row of a size table as a page lists it.
- *
  * @typedef {object} SizeRowView
  * @property {SizeRow} row
  * @property {string} label
@@ -671,8 +645,6 @@ export class SizeTableModel extends ValueModel {
   }
 
   /**
-   * A draft of the row `name` for its edit dialog.
-   *
    * @param {string} name
    * @returns {RowDraft | null} `null` when the table has no such row.
    */
@@ -687,8 +659,7 @@ export class SizeTableModel extends ValueModel {
   }
 
   /**
-   * Writes the draft's row, renaming it when its name changed. Nothing is written while the
-   * draft has an issue.
+   * Renames the row when its name changed. Nothing is written while the draft has an issue.
    *
    * @param {RowDraft} draft
    * @returns {boolean} Whether it was handed over to be written.
@@ -829,8 +800,8 @@ export class RowDraft {
   builtIn;
   /** @type {NumberModel[]} */
   fields;
-  /** @type {(() => void) | null} */
-  onChange = null;
+  /** @type {() => void} */
+  onChange = () => {};
 
   #table;
 
@@ -861,7 +832,6 @@ export class RowDraft {
     return this.#table.canAdd && !this.builtIn;
   }
 
-  /** The name field's label, help and pattern, when the table allows names. */
   get nameSpec() {
     return this.#table.control.new_row_name;
   }
@@ -878,7 +848,7 @@ export class RowDraft {
   setName(text) {
     this.name = text.trim();
     this.nameIssue = this.#nameIssue();
-    this.onChange?.();
+    this.onChange();
   }
 
   /** Whether the row could be saved now, without showing any issue. */
@@ -906,7 +876,7 @@ export class RowDraft {
         field.recheck();
       }
     }
-    this.onChange?.();
+    this.onChange();
     return this.nameIssue === null && this.fields.every((field) => field.issue === null);
   }
 
@@ -948,7 +918,7 @@ export class RowDraft {
     for (const field of this.fields) {
       field.recheck();
     }
-    this.onChange?.();
+    this.onChange();
   }
 }
 
@@ -1000,8 +970,6 @@ export class RuleListModel extends ValueModel {
   }
 
   /**
-   * A draft of the rule at `index` for its edit dialog.
-   *
    * @param {number} index
    * @returns {RuleDraft | null}
    */
@@ -1016,8 +984,6 @@ export class RuleListModel extends ValueModel {
   }
 
   /**
-   * Writes the list with the draft's rule in its place.
-   *
    * @param {RuleDraft} draft
    * @returns {boolean} Whether it was handed over to be written.
    */
@@ -1109,8 +1075,8 @@ export class RuleDraft {
   classIssue = null;
   /** The rule's place in the list, or `null` for a new rule. */
   index;
-  /** @type {(() => void) | null} */
-  onChange = null;
+  /** @type {() => void} */
+  onChange = () => {};
 
   #fields;
 
@@ -1128,17 +1094,15 @@ export class RuleDraft {
     const host = {
       valueOf: () => undefined,
       labelOf: (key) => key,
-      edited: () => this.onChange?.(),
+      edited: () => this.onChange(),
     };
     this.args = new StringListModel(this.#field("args"), host, rule?.args ?? []);
   }
 
-  /** The program field's spec. */
   get programSpec() {
     return this.#field("program");
   }
 
-  /** The class field's spec. */
   get classSpec() {
     return this.#field("class");
   }
@@ -1152,14 +1116,14 @@ export class RuleDraft {
   setProgram(text) {
     this.program = text.trim();
     this.programIssue = this.#programIssue();
-    this.onChange?.();
+    this.onChange();
   }
 
   /** @param {string} value */
   setClass(value) {
     this.ruleClass = value;
     this.classIssue = null;
-    this.onChange?.();
+    this.onChange();
   }
 
   /**
@@ -1175,7 +1139,7 @@ export class RuleDraft {
   check() {
     this.programIssue = this.#programIssue();
     this.classIssue = this.ruleClass === null ? { kind: "required" } : null;
-    this.onChange?.();
+    this.onChange();
     return this.programIssue === null && this.classIssue === null;
   }
 
@@ -1215,12 +1179,10 @@ export class RuleDraft {
   }
 }
 
-/** The line shown while no job is pinned. */
 export const NO_PINS_TEXT = "No job is pinned. Answer a resize with Pin, or run allot pins set.";
 
-/** One pinned job as the Settings window lists it. */
 export class PinRow {
-  /** @type {number} The pin's place in the list. */
+  /** @type {number} */
   index;
   /** @type {string} The job as allotd keeps it: the command, `|`, and the working directory. */
   job;
@@ -1428,8 +1390,6 @@ const EDITED_KINDS = new Set([
 ]);
 
 /**
- * Whether this panel draws `spec` on a page.
- *
  * @param {SettingSpec} spec
  * @returns {boolean}
  */
@@ -1438,8 +1398,6 @@ export function isEdited(spec) {
 }
 
 /**
- * The view model of a setting, by its control and quantity.
- *
  * @param {SettingSpec} spec
  * @param {ValueHost} host
  * @param {unknown} value The saved value, in the shape the control edits.
@@ -1478,8 +1436,6 @@ export function valueModel(spec, host, value) {
 }
 
 /**
- * The sentence under a field for `issue`.
- *
  * @param {Issue} issue
  * @param {(value: number) => string} number Formats a number for the user's locale.
  * @returns {string}

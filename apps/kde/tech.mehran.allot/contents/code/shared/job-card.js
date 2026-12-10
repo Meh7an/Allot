@@ -30,8 +30,6 @@ import * as format from "./format.js";
  * @typedef {"running" | "over" | "waiting" | "waiting-dashed" | "frozen" | "none"} EdgeBarTone
  */
 /**
- * The control at a card's right.
- *
  * - `none`: a spacer keeps the layout.
  * - `kill`: the Kill icon button of a running job.
  * - `confirm`: the red Kill? button that confirms a kill.
@@ -40,8 +38,6 @@ import * as format from "./format.js";
  * @typedef {"none" | "kill" | "confirm" | "remove"} CardAction
  */
 /**
- * One button of a card's answer strip.
- *
  * @typedef {object} AnswerButton
  * @property {ResizeAnswer} answer
  *   What a press sends.
@@ -49,11 +45,8 @@ import * as format from "./format.js";
  * @property {string} name
  *   The accessible name.
  * @property {string} tooltip
- *   What the answer does.
  */
 /**
- * The buttons under a card's resize line: More, Keep and Pin, left to right.
- *
  * @typedef {object} AnswerStrip
  * @property {AnswerButton | null} more
  *   Grow to the asked cores; `null` when the job already holds them.
@@ -62,8 +55,6 @@ import * as format from "./format.js";
  * @property {AnswerButton} pin
  */
 /**
- * The job row of a card at one moment.
- *
  * @typedef {object} JobCard
  * @property {string} tile
  *   Two-letter initials of the process, or `#N` for a queued job.

@@ -1,6 +1,6 @@
 {
   "name": "Allot",
-  "description": "Shows the jobs Allot runs and queues for your Claude Code sessions.",
+  "description": "Shows the jobs Allot runs and queues for your Claude Code sessions, and how busy the machine's CPU, memory and GPU are.\n\nAllot shares one computer between several Claude Code sessions, so heavy builds and tests take turns instead of slowing each other down. This extension is its panel and needs Allot installed first (see the homepage). It talks to Allot's service on the session bus, and can start or stop that service through its systemd user unit.",
   "uuid": "allot@mehran.tech",
   "shell-version": [
     "48",

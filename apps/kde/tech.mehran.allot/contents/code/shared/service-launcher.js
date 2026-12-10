@@ -1,9 +1,8 @@
 // Generated from apps/gnome/allot@mehran.tech/lib/service-launcher.js by apps/kde/tools/emit.mjs (pnpm build); do not edit.
 /**
- * What a finished program left: whether it exited with 0, and what it printed (standard output
- * and error together).
+ * How a unit request ended: whether systemd took it, and its error message when not.
  *
- * @typedef {object} RunResult
+ * @typedef {object} UnitResult
  * @property {boolean} ok
  * @property {string} output
  */
@@ -17,14 +16,16 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 /**
- * The system calls Start Service needs: Gio in the shell, fakes in the tests.
+ * The system calls Start Service needs: systemd's D-Bus API in GNOME, `systemctl` in the
+ * widget, fakes in the tests.
  *
  * @typedef {object} ServiceSystem
  * @property {(path: string) => Promise<string | null>} readText
  *   A file's text, or `null` when it cannot be read.
- * @property {(argv: string[]) => Promise<RunResult>} run
- *   Runs a program to its end.
+ * @property {(verb: UnitVerb, unit: string) => Promise<UnitResult>} manageUnit
+ *   Asks the user's systemd to start or restart a unit.
  */
+/** @typedef {"start" | "restart"} UnitVerb */
 /**
  * @typedef {object} LauncherPaths
  * @property {string} home
@@ -37,8 +38,8 @@ export const SYSTEMD_UNIT = "allotd.service";
 export const NO_UNIT_TEXT = `${SYSTEMD_UNIT} is not installed; run allot install`;
 export const RUNS_OFF_BUS_TEXT = "allotd already runs without the session bus; restart it outside the sandbox";
 const EXEC_START = "ExecStart=";
-// What systemctl prints when the unit is unknown, missing or masked, in the wording of the
-// systemd versions that ship with the supported distributions.
+// How systemd words an unknown, missing or masked unit, in systemctl's output and in its D-Bus
+// errors (`NoSuchUnit`, `UnitMasked`), in the versions the supported distributions ship.
 const NO_UNIT_OUTPUT = /not found|not-found|not loaded|could not be found|does not exist|masked/i;
 /**
  * Starts the installed allotd the way `allot install` set it up: through the systemd user unit,
@@ -49,10 +50,10 @@ export class SystemdServiceLauncher {
     /**
      * @param {LauncherPaths} paths
      * @param {ServiceSystem} system
-     * @param {(() => Promise<boolean>) | null} [aliveOffBus] Whether an allotd process runs
+     * @param {() => Promise<boolean>} [aliveOffBus] Whether an allotd process runs
      *   without the panel's channel to it; Start then leaves it alone.
      */
-    constructor(paths, system, aliveOffBus = null) {
+    constructor(paths, system, aliveOffBus = () => __awaiter(this, void 0, void 0, function* () { return false; })) {
         this._paths = paths;
         this._system = system;
         this._aliveOffBus = aliveOffBus;
@@ -68,11 +69,10 @@ export class SystemdServiceLauncher {
      */
     start() {
         return __awaiter(this, void 0, void 0, function* () {
-            var _a;
-            if ((yield (_a = this._aliveOffBus) === null || _a === void 0 ? void 0 : _a.call(this)) === true) {
+            if (yield this._aliveOffBus()) {
                 return RUNS_OFF_BUS_TEXT;
             }
-            return this._systemctl("start");
+            return this._manage("start");
         });
     }
     /**
@@ -82,7 +82,7 @@ export class SystemdServiceLauncher {
      * @returns {Promise<string | null>} `null` when systemd restarted it, else why not.
      */
     restartUnit() {
-        return this._systemctl("restart");
+        return this._manage("restart");
     }
     /**
      * Restarts allotd through the systemd user unit, when that unit runs this install's allotd.
@@ -99,12 +99,12 @@ export class SystemdServiceLauncher {
         });
     }
     /**
-     * @param {"start" | "restart"} verb
+     * @param {UnitVerb} verb
      * @returns {Promise<string | null>}
      */
-    _systemctl(verb) {
+    _manage(verb) {
         return __awaiter(this, void 0, void 0, function* () {
-            const result = yield this._system.run(["systemctl", "--user", verb, SYSTEMD_UNIT]);
+            const result = yield this._system.manageUnit(verb, SYSTEMD_UNIT);
             if (result.ok) {
                 return null;
             }
@@ -112,7 +112,7 @@ export class SystemdServiceLauncher {
                 return NO_UNIT_TEXT;
             }
             const reason = lastLine(result.output);
-            return reason === "" ? `systemctl --user ${verb} ${SYSTEMD_UNIT} failed` : reason;
+            return reason === "" ? `cannot ${verb} ${SYSTEMD_UNIT}` : reason;
         });
     }
     // The unit of another install (a dev build, another home) must not be restarted for this one.

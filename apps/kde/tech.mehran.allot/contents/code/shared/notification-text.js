@@ -12,8 +12,6 @@ import { loadFor } from "./unleased-text.js";
  */
 /** @typedef {"start-service" | "open-logs" | "show" | "update"} NotificationButton */
 /**
- * One notification to show, in the extension's words.
- *
  * @typedef {object} NotificationMessage
  * @property {NotificationKind} kind
  * @property {string} tag

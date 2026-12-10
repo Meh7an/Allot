@@ -5,8 +5,6 @@ import { INCOMPATIBLE_TEXT } from "./service-banner.js";
  * @import { SessionStatus } from "./settings-session.js"
  */
 
-// The status row at the top of the Settings window's Service page.
-
 /**
  * How a panel reaches allotd, which the texts that blame the connection name: GNOME talks over
  * the session bus, KDE over a loopback port.

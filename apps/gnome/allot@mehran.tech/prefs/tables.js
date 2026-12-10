@@ -3,15 +3,15 @@ import Gdk from "gi://Gdk";
 import Gio from "gi://Gio";
 import Gtk from "gi://Gtk";
 
-import { NOT_YET_TEXT } from "./lib/fit-previews.js";
-import { rowDescription } from "./lib/row-text.js";
+import { NOT_YET_TEXT } from "../lib/fit-previews.js";
+import { rowDescription } from "../lib/row-text.js";
 import {
   NO_RULES_TEXT,
   ruleDialogTitle,
   rulesStatus,
   useBuiltInConfirmation,
-} from "./lib/rules-text.js";
-import { NO_PINS_TEXT, issueText } from "./lib/setting-values.js";
+} from "../lib/rules-text.js";
+import { NO_PINS_TEXT, issueText } from "../lib/setting-values.js";
 import {
   debounced,
   deleteRule,
@@ -23,14 +23,14 @@ import {
   sizeDialogFit,
   sizeRowItems,
   testCommand,
-} from "./lib/settings-editors.js";
-import { TEST_COMMAND_TITLE, TEST_RULE_HELP } from "./lib/settings-window.js";
+} from "../lib/settings-editors.js";
+import { TEST_COMMAND_TITLE, TEST_RULE_HELP } from "../lib/settings-window.js";
 import {
   automaticMinCores,
   deletePresetConfirmation,
   renameWarning,
   sizeDialogTitle,
-} from "./lib/sizes-text.js";
+} from "../lib/sizes-text.js";
 import {
   chipsRows,
   confirm,
@@ -44,23 +44,20 @@ import {
   numberEditor,
   numberRow,
   textButton,
-} from "./prefs-widgets.js";
+} from "./widgets.js";
 
 /**
- * @import { CommandTest } from "./contract.g.mjs"
- * @import { FitPreviews } from "./lib/fit-previews.js"
- * @import { Timers } from "./lib/poller.js"
+ * @import { CommandTest } from "../contract.g.mjs"
+ * @import { FitPreviews } from "../lib/fit-previews.js"
+ * @import { Timers } from "../lib/poller.js"
  * @import { NumberModel, PinListModel, RowDraft, RuleDraft, RuleListModel, SizeTableModel }
- *   from "./lib/setting-values.js"
- * @import { SettingsSession } from "./lib/settings-session.js"
- * @import { RuleRowItem, SizeRowItem, TestAgainst } from "./lib/settings-editors.js"
- * @import { RowContext, Sync } from "./prefs-widgets.js"
+ *   from "../lib/setting-values.js"
+ * @import { SettingsSession } from "../lib/settings-session.js"
+ * @import { RuleRowItem, SizeRowItem, TestAgainst } from "../lib/settings-editors.js"
+ * @import { RowContext, Sync } from "./widgets.js"
  */
 
-// The Sizes and Commands pages' sections on GNOME: a class or
-// preset is a row with a summary and an edit dialog, a rule is a row with a menu and its own
-// dialog, and Test a command sits above the rules. A table or list is rebuilt only when its rows
-// change, so focus survives the 5 s refresh.
+// A table or list is rebuilt only when its rows change, so focus survives the 5 s refresh.
 
 /**
  * @typedef {RowContext & {
@@ -74,8 +71,6 @@ import {
 const DIALOG_WIDTH = 520;
 
 /**
- * The rows of a class or preset table, with Add Preset… below a table that allows it.
- *
  * @param {TableContext} context
  * @param {Adw.PreferencesGroup} group
  * @param {SizeTableModel} table
@@ -172,8 +167,6 @@ function sizeRow(context, table, item, readOnly, restoreFocus) {
 }
 
 /**
- * The edit dialog of a class or preset: Save writes the whole row at once.
- *
  * @param {TableContext} context
  * @param {SizeTableModel} table
  * @param {RowDraft} draft
@@ -278,7 +271,7 @@ function openSizeDialog(context, table, draft, restoreFocus) {
     }
   });
   dialog.connect("closed", () => {
-    draft.onChange = null;
+    draft.onChange = () => {};
     preview.cancel();
     restoreFocus(draft.name);
   });
@@ -289,8 +282,6 @@ function openSizeDialog(context, table, draft, restoreFocus) {
 }
 
 /**
- * Minimum cores: Automatic, worked out from the cores, or a number of the user's.
- *
  * @param {RowContext} rows
  * @param {Adw.PreferencesGroup} group
  * @param {RowDraft} draft
@@ -323,9 +314,6 @@ function minimumRows(rows, group, draft, field) {
 }
 
 /**
- * Test a command: the line as the hook would treat it, with the rules on screen
- * or a draft's, and the rules it matched.
- *
  * @param {TableContext} context
  * @param {Adw.PreferencesGroup} group
  * @param {string} help What the group says about the test, as plain text.
@@ -370,8 +358,7 @@ export function commandTestRows(context, group, help, proposal, onResult) {
 }
 
 /**
- * The pinned jobs: one row per pin with its command, project, a cores number and Remove. A pin
- * is added by answering a resize, so there is no Add. Every change writes the whole list.
+ * A pin is added by answering a resize, so there is no Add. Every change writes the whole list.
  *
  * @param {TableContext} context
  * @param {Adw.PreferencesGroup} group
@@ -444,9 +431,6 @@ export function pinListRows(context, group, pins) {
 }
 
 /**
- * The heavy-command rules: one row per rule with its menu, Alt+Up, Alt+Down and Delete, then
- * Add Rule… and Use Built-in Rules….
- *
  * @param {TableContext} context
  * @param {Adw.PreferencesGroup} group
  * @param {RuleListModel} rules
@@ -458,8 +442,11 @@ export function ruleListRows(context, group, rules) {
   let signature = "";
   /** @type {number[]} */
   let matched = [];
-  /** The rule to focus after the list is rebuilt, such as one just moved. */
-  /** @type {number | null} */
+  /**
+   * The rule to focus after the list is rebuilt, such as one just moved.
+   *
+   * @type {number | null}
+   */
   let focus = null;
 
   const removeAt = (/** @type {number} */ index) => {
@@ -618,8 +605,6 @@ function ruleRow(item, actions) {
 }
 
 /**
- * The dialog of one rule, with its own Test a command box that tests the draft before Save.
- *
  * @param {TableContext} context
  * @param {RuleListModel} rules
  * @param {RuleDraft} draft
@@ -711,7 +696,7 @@ function openRuleDialog(context, rules, draft, restoreFocus) {
     }
   });
   dialog.connect("closed", () => {
-    draft.onChange = null;
+    draft.onChange = () => {};
     tester.cancel();
     restoreFocus();
   });
@@ -721,8 +706,7 @@ function openRuleDialog(context, rules, draft, restoreFocus) {
 }
 
 /**
- * A dialog with Cancel and Save in its header bar and a preferences page as its body. Escape
- * and Cancel drop the changes.
+ * Escape and Cancel drop the changes.
  *
  * @param {string} title
  * @returns {{ dialog: Adw.Dialog, page: Adw.PreferencesPage, save: Gtk.Button }}

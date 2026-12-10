@@ -84,9 +84,12 @@ test("a copy skips an identical target and makes the folder", async () => {
   ]);
 });
 
-test("the service system answers from exit codes and keeps what systemctl printed", async () => {
+test("the service system runs systemctl, answers from its exit code and keeps its output", async () => {
+  /** @type {string[]} */
+  const commands = [];
   const subject = new CommandRunner((command) => {
-    const failed = command.includes("'false'");
+    commands.push(command);
+    const failed = command.includes("'restart'");
     queueMicrotask(() =>
       subject.deliver(command, {
         "exit code": failed ? 5 : 0,
@@ -96,11 +99,15 @@ test("the service system answers from exit codes and keeps what systemctl printe
   });
   const system = serviceSystem(subject);
 
-  assert.deepEqual(await system.run(["true"]), { ok: true, output: "" });
-  assert.deepEqual(await system.run(["false"]), {
+  assert.deepEqual(await system.manageUnit("start", "allotd.service"), { ok: true, output: "" });
+  assert.deepEqual(await system.manageUnit("restart", "allotd.service"), {
     ok: false,
     output: "Unit allotd.service not found.\n",
   });
+  assert.deepEqual(commands, [
+    "cd / && 'systemctl' '--user' 'start' 'allotd.service' < /dev/null 2>&1",
+    "cd / && 'systemctl' '--user' 'restart' 'allotd.service' < /dev/null 2>&1",
+  ]);
 });
 
 test("a detached program runs in its own session from the root", () => {

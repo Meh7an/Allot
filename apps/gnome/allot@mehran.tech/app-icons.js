@@ -53,8 +53,8 @@ export class AppIcons {
       .map((info) => ({
         id: info.get_id() ?? "",
         exec: info.get_commandline() ?? "",
-        // Not every AppInfo is a desktop entry, and naming Gio.DesktopAppInfo makes GJS warn.
-        tryExec: info.get_string?.("TryExec") ?? "",
+        // The installed apps are desktop entries, so their TryExec key can be read.
+        tryExec: info.get_string("TryExec") ?? "",
       }));
     return this.#apps;
   }

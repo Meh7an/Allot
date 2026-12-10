@@ -1,21 +1,23 @@
 /**
- * What a finished program left: whether it exited with 0, and what it printed (standard output
- * and error together).
+ * How a unit request ended: whether systemd took it, and its error message when not.
  *
- * @typedef {object} RunResult
+ * @typedef {object} UnitResult
  * @property {boolean} ok
  * @property {string} output
  */
 
 /**
- * The system calls Start Service needs: Gio in the shell, fakes in the tests.
+ * The system calls Start Service needs: systemd's D-Bus API in GNOME, `systemctl` in the
+ * widget, fakes in the tests.
  *
  * @typedef {object} ServiceSystem
  * @property {(path: string) => Promise<string | null>} readText
  *   A file's text, or `null` when it cannot be read.
- * @property {(argv: string[]) => Promise<RunResult>} run
- *   Runs a program to its end.
+ * @property {(verb: UnitVerb, unit: string) => Promise<UnitResult>} manageUnit
+ *   Asks the user's systemd to start or restart a unit.
  */
+
+/** @typedef {"start" | "restart"} UnitVerb */
 
 /**
  * @typedef {object} LauncherPaths
@@ -35,8 +37,8 @@ export const RUNS_OFF_BUS_TEXT =
 
 const EXEC_START = "ExecStart=";
 
-// What systemctl prints when the unit is unknown, missing or masked, in the wording of the
-// systemd versions that ship with the supported distributions.
+// How systemd words an unknown, missing or masked unit, in systemctl's output and in its D-Bus
+// errors (`NoSuchUnit`, `UnitMasked`), in the versions the supported distributions ship.
 const NO_UNIT_OUTPUT = /not found|not-found|not loaded|could not be found|does not exist|masked/i;
 
 /**
@@ -52,10 +54,10 @@ export class SystemdServiceLauncher {
   /**
    * @param {LauncherPaths} paths
    * @param {ServiceSystem} system
-   * @param {(() => Promise<boolean>) | null} [aliveOffBus] Whether an allotd process runs
+   * @param {() => Promise<boolean>} [aliveOffBus] Whether an allotd process runs
    *   without the panel's channel to it; Start then leaves it alone.
    */
-  constructor(paths, system, aliveOffBus = null) {
+  constructor(paths, system, aliveOffBus = async () => false) {
     this.#paths = paths;
     this.#system = system;
     this.#aliveOffBus = aliveOffBus;
@@ -72,10 +74,10 @@ export class SystemdServiceLauncher {
    * @returns {Promise<string | null>} `null` when it was started, else why not.
    */
   async start() {
-    if ((await this.#aliveOffBus?.()) === true) {
+    if (await this.#aliveOffBus()) {
       return RUNS_OFF_BUS_TEXT;
     }
-    return this.#systemctl("start");
+    return this.#manage("start");
   }
 
   /**
@@ -85,7 +87,7 @@ export class SystemdServiceLauncher {
    * @returns {Promise<string | null>} `null` when systemd restarted it, else why not.
    */
   restartUnit() {
-    return this.#systemctl("restart");
+    return this.#manage("restart");
   }
 
   /**
@@ -102,11 +104,11 @@ export class SystemdServiceLauncher {
   }
 
   /**
-   * @param {"start" | "restart"} verb
+   * @param {UnitVerb} verb
    * @returns {Promise<string | null>}
    */
-  async #systemctl(verb) {
-    const result = await this.#system.run(["systemctl", "--user", verb, SYSTEMD_UNIT]);
+  async #manage(verb) {
+    const result = await this.#system.manageUnit(verb, SYSTEMD_UNIT);
     if (result.ok) {
       return null;
     }
@@ -114,7 +116,7 @@ export class SystemdServiceLauncher {
       return NO_UNIT_TEXT;
     }
     const reason = lastLine(result.output);
-    return reason === "" ? `systemctl --user ${verb} ${SYSTEMD_UNIT} failed` : reason;
+    return reason === "" ? `cannot ${verb} ${SYSTEMD_UNIT}` : reason;
   }
 
   // The unit of another install (a dev build, another home) must not be restarted for this one.

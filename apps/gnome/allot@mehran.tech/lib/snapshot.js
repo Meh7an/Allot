@@ -35,8 +35,6 @@ import * as unleasedText from "./unleased-text.js";
  */
 
 /**
- * The strip at the top of a card that names the job's session.
- *
  * @typedef {object} SessionStrip
  * @property {string} shortId
  *   The session ID's first 8 characters.
@@ -60,12 +58,9 @@ import * as unleasedText from "./unleased-text.js";
  *   The lease ID; a finished benchmark keeps its lease's, so its card replaces the running one
  *   in place.
  * @property {string} command
- *   The command, from the lease's label.
  * @property {SessionStrip} session
  * @property {boolean} isQueued
- *   Waiting in the queue rather than running.
  * @property {JobCard} card
- *   The job row's text and state at the snapshot's moment.
  * @property {boolean} isEnding
  *   Stopped or removed in this popup and still showing its final state, or a finished
  *   benchmark; it no longer counts in the summary.
@@ -106,11 +101,8 @@ import * as unleasedText from "./unleased-text.js";
  */
 
 /**
- * One row of the Recently finished card.
- *
  * @typedef {object} RecentLine
  * @property {string} command
- *   The command as it ran.
  * @property {string} shortId
  *   The session's short ID, or empty for runs recorded before sessions were.
  * @property {string} meta
@@ -121,8 +113,6 @@ import * as unleasedText from "./unleased-text.js";
  */
 
 /**
- * What the first-run card needs to know about the user's settings.
- *
  * @typedef {object} FirstRunState
  * @property {boolean} isDone
  *   Done was pressed (`tray.json`).
@@ -194,11 +184,10 @@ export const DO_NOT_DISTURB_TEXT = "Do Not Disturb is on · banners are hidden";
  */
 export const STATS_MIN_RUNS = 2;
 
-// How long a benchmark that finished on its own keeps its card.
 const FINISHED_HOLD_MS = 60_000;
 
 /**
- * @param {ServiceStatus} status The service status of the latest poll.
+ * @param {ServiceStatus} status
  * @param {UiState | null} state The latest state, or the last known one while allotd is not
  *   running.
  * @param {SnapshotOptions} [options]

@@ -7,12 +7,7 @@ import { quantityText } from "./setting-values.js";
  * @import { Confirmation } from "./settings-text.js"
  */
 
-// The Sizes page's sentences: table cells, the Fits now column, the edit dialog's title and live
-// line, and the row actions' names, notices and confirmations.
-
 /**
- * The cells of a class or preset row, each with its unit.
- *
  * @typedef {object} SizeCells
  * @property {string} cores "8".
  * @property {string} minCores "4", or "Automatic (4)" while the row names none.

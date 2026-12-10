@@ -30,8 +30,6 @@ export const NO_COMMAND_TEXT = "No command to test in this line.";
 export const DRAFT_NOT_READY_TEXT = "Enter a program to test this rule.";
 
 /**
- * The status line above the list.
- *
  * @param {RuleListModel} rules
  * @returns {string}
  */
@@ -62,8 +60,6 @@ export function ruleRowName(index, rule, classLabel) {
 }
 
 /**
- * The accessible name of a rule's menu button.
- *
  * @param {number} index
  * @returns {string}
  */
@@ -72,8 +68,6 @@ export function ruleMenuName(index) {
 }
 
 /**
- * The notice after a delete, with Undo.
- *
  * @param {number} index
  * @returns {string}
  */
@@ -82,8 +76,6 @@ export function ruleDeletedText(index) {
 }
 
 /**
- * The rule dialog's title.
- *
  * @param {RuleDraft} draft
  * @returns {string}
  */
@@ -92,8 +84,6 @@ export function ruleDialogTitle(draft) {
 }
 
 /**
- * Use Built-in Rules' confirmation.
- *
  * @param {number} current The rules in the list now.
  * @param {number} builtIn The built-in rules.
  * @returns {Confirmation}

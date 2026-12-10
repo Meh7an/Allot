@@ -6,10 +6,6 @@ import { SETTINGS_TITLE, serviceMenuItem } from "./lib/service-menu.js";
 
 /** @import { PopupModel } from "./lib/popup-model.js" */
 
-/**
- * The header's More options menu: Settings, Stop Service or Start Service,
- * and Open Logs. Meters and Notifications moved to the Settings window's Panel page.
- */
 export class MoreOptionsMenu {
   menu;
   #model;
@@ -17,10 +13,10 @@ export class MoreOptionsMenu {
 
   /**
    * @param {object} options
-   * @param {St.Widget} options.source The button the menu hangs from.
+   * @param {St.Widget} options.source
    * @param {PopupModel} options.model
    * @param {() => void} options.onSettings
-   * @param {() => void} options.onService The service item was pressed.
+   * @param {() => void} options.onService
    * @param {() => void} options.onOpenLogs
    */
   constructor(options) {
@@ -33,7 +29,6 @@ export class MoreOptionsMenu {
     this.sync();
   }
 
-  /** Shows the service item for the model's status, in place. */
   sync() {
     const service = serviceMenuItem(this.#model.status);
     this.#service.label.text = service.title;
@@ -42,8 +37,6 @@ export class MoreOptionsMenu {
 }
 
 /**
- * The panel button's right-click menu: the summary, Settings, Stop Service or Start Service, and
- * Open Logs.
  * There is no Launch at Login, because the shell starts the extension, and no Quit, because an
  * extension is turned off from GNOME's Extensions app.
  */
@@ -56,9 +49,9 @@ export class PanelContextMenu {
 
   /**
    * @param {object} options
-   * @param {St.Widget} options.source The panel button.
+   * @param {St.Widget} options.source
    * @param {() => void} options.onSettings
-   * @param {() => void} options.onService The service item was pressed.
+   * @param {() => void} options.onService
    * @param {() => void} options.onOpenLogs
    */
   constructor(options) {

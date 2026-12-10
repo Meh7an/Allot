@@ -60,8 +60,6 @@ import { decodeUiState } from "../contract.g.mjs";
  * @property {string | null} revision
  */
 /**
- * The answer of a settings call: the decoded value, or why there is none.
- *
  * @template T
  * @typedef {{ ok: true, value: T } | { ok: false, failure: SettingsFailure }} SettingsReply
  */

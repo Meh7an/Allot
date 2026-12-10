@@ -23,12 +23,12 @@ const UNIT_FILE = "/home/user/.config/systemd/user/allotd.service";
 const EXE = "/home/user/.allot/bin/allotd";
 
 /**
- * A fake system that records what it ran.
+ * A fake system that records the unit requests it got.
  *
  * @param {object} [options]
  * @param {string | null} [options.unit] The unit file's text.
- * @param {boolean} [options.systemctlOk]
- * @param {string} [options.output] What systemctl prints.
+ * @param {boolean} [options.unitOk] Whether systemd takes the request.
+ * @param {string} [options.output] systemd's message when it does not.
  * @returns {ServiceSystem & { ran: string[][] }}
  */
 function fakeSystem(options = {}) {
@@ -37,19 +37,19 @@ function fakeSystem(options = {}) {
   return {
     ran,
     readText: async (path) => (path === UNIT_FILE ? (options.unit ?? null) : null),
-    run: async (argv) => {
-      ran.push(argv);
-      return { ok: options.systemctlOk ?? true, output: options.output ?? "" };
+    manageUnit: async (verb, unit) => {
+      ran.push([verb, unit]);
+      return { ok: options.unitOk ?? true, output: options.output ?? "" };
     },
   };
 }
 
 /**
  * @param {ServiceSystem} system
- * @param {(() => Promise<boolean>) | null} [aliveOffBus]
+ * @param {() => Promise<boolean>} [aliveOffBus]
  * @returns {SystemdServiceLauncher}
  */
-function launcher(system, aliveOffBus = null) {
+function launcher(system, aliveOffBus = async () => false) {
   return new SystemdServiceLauncher(
     { home: HOME, configHome: null, root: `${HOME}/.allot` },
     system,
@@ -114,11 +114,11 @@ test("ExecStart reads plain and quoted, as allot install writes it", () => {
   assert.equal(systemdUnitExec("[Service]\n"), null);
 });
 
-const START = ["systemctl", "--user", "start", "allotd.service"];
-const RESTART = ["systemctl", "--user", "restart", "allotd.service"];
+const START = ["start", "allotd.service"];
+const RESTART = ["restart", "allotd.service"];
 const NO_UNIT = "allotd.service is not installed; run allot install";
 
-test("Start runs only systemctl start, whatever the unit file says", async () => {
+test("Start only asks systemd to start the unit, whatever the unit file says", async () => {
   for (const unit of [`ExecStart="${EXE}"\n`, "ExecStart=/opt/dev/allotd\n", null]) {
     const system = fakeSystem({ unit });
 
@@ -133,23 +133,25 @@ test("Start ends at once, naming allot install, when the unit does not exist", a
     "Failed to start allotd.service: Unit allotd.service not found.\n",
     "Failed to start allotd.service: Unit allotd.service not loaded.\n",
     "Failed to start allotd.service: Unit allotd.service is masked.\n",
+    "Unit allotd.service not found.",
+    "Unit allotd.service is masked.",
   ]) {
-    const system = fakeSystem({ systemctlOk: false, output });
+    const system = fakeSystem({ unitOk: false, output });
 
     assert.equal(await launcher(system).start(), NO_UNIT);
     assert.deepEqual(system.ran, [START]);
   }
 });
 
-test("Start reports another systemctl failure by its last line", async () => {
+test("Start reports another failure by its last line", async () => {
   const output = "Job failed.\nFailed to connect to user scope bus\n\n";
   assert.equal(
-    await launcher(fakeSystem({ systemctlOk: false, output })).start(),
+    await launcher(fakeSystem({ unitOk: false, output })).start(),
     "Failed to connect to user scope bus",
   );
   assert.equal(
-    await launcher(fakeSystem({ systemctlOk: false })).start(),
-    "systemctl --user start allotd.service failed",
+    await launcher(fakeSystem({ unitOk: false })).start(),
+    "cannot start allotd.service",
   );
 });
 
@@ -166,12 +168,12 @@ test("Start leaves an allotd that runs off the bus alone", async () => {
   assert.deepEqual(system.ran, [START]);
 });
 
-test("restartUnit runs systemctl restart and says when the unit is missing", async () => {
+test("restartUnit asks systemd to restart the unit and says when it is missing", async () => {
   const system = fakeSystem();
   assert.equal(await launcher(system).restartUnit(), null);
   assert.deepEqual(system.ran, [RESTART]);
 
-  const missing = fakeSystem({ systemctlOk: false, output: "Unit allotd.service not found." });
+  const missing = fakeSystem({ unitOk: false, output: "Unit allotd.service not found." });
   assert.equal(await launcher(missing).restartUnit(), NO_UNIT);
 });
 
@@ -184,7 +186,7 @@ test("restartThroughUnit restarts only the unit of this install", async () => {
   assert.equal(await launcher(other).restartThroughUnit(), false);
   assert.deepEqual(other.ran, []);
 
-  const failing = fakeSystem({ unit: `ExecStart=${EXE}\n`, systemctlOk: false });
+  const failing = fakeSystem({ unit: `ExecStart=${EXE}\n`, unitOk: false });
   assert.equal(await launcher(failing).restartThroughUnit(), false);
 });
 

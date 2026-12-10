@@ -2,8 +2,6 @@
 import { quantityText } from "./setting-values.js";
 import { joined } from "./settings-text.js";
 /** @import { Fits, KeptFree } from "../contract.g.mjs" */
-// The live sentence at the end of each group with numbers, built from the values
-// on screen or from allotd's fit preview.
 export const SERVICE_STOPPED_TEXT = "Can't work this out while the service is stopped.";
 export const LOWERING_OFF_TEXT = "Requests are reserved as declared, or higher when past runs used more.";
 export const NONE_FIT = "None fit";
@@ -77,8 +75,6 @@ export function fitsText(fits, minCores, number) {
     return parts.join(", ");
 }
 /**
- * The caption under What fits.
- *
  * @param {number} cpuBusyPct
  * @param {(value: number) => string} number
  * @returns {string}

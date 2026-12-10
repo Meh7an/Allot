@@ -29,8 +29,6 @@ import * as format from "./format.js";
  *   The CPU sparkline's samples as fractions, oldest first; empty on other rows.
  */
 /**
- * One drive of the Resources card.
- *
  * @typedef {object} DriveRow
  * @property {string} id
  *   The mount point allotd names the drive by, which is also its hover label.
@@ -72,8 +70,6 @@ import * as format from "./format.js";
  *   Some GPU uses RAM as its memory, so the Meters switches call VRAM `GPU Memory`.
  */
 /**
- * What the leases reserve as a whole, for the rows' details.
- *
  * @typedef {object} Reservations
  * @property {boolean} benchmark
  *   A benchmark running alone has the whole machine.
@@ -101,10 +97,10 @@ const HIDDEN = {
     sharesMemory: false,
 };
 /**
- * @param {ServiceStatus} status The service status of the latest poll.
+ * @param {ServiceStatus} status
  * @param {UiState | null} state The latest state; ignored unless the service is running.
  * @param {MeterToggles} toggles
- * @param {boolean} expanded The card shows its rows instead of the summary.
+ * @param {boolean} expanded
  * @returns {ResourcesView}
  */
 export function resourcesView(status, state, toggles, expanded) {

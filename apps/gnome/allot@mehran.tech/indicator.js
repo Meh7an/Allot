@@ -23,8 +23,8 @@ export const AllotIndicator = GObject.registerClass(
      * @param {(byKeyboard: boolean) => void} onActivate
      * @param {() => void} onContextMenu
      */
-    _init(iconDirectory, onActivate, onContextMenu) {
-      super._init(0.5, APP_NAME, true);
+    constructor(iconDirectory, onActivate, onContextMenu) {
+      super(0.5, APP_NAME, true);
       this._iconDirectory = iconDirectory;
       this._onActivate = onActivate;
       this._onContextMenu = onContextMenu;

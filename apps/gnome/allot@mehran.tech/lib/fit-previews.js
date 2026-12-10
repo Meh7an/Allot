@@ -22,8 +22,8 @@ export class FitPreviews {
    * @type {FitPreview | null}
    */
   latest = null;
-  /** @type {(() => void) | null} */
-  onChange = null;
+  /** @type {() => void} */
+  onChange = () => {};
 
   #session;
   #timers;
@@ -111,7 +111,7 @@ export class FitPreviews {
       return;
     }
     this.latest = reply.value;
-    this.onChange?.();
+    this.onChange();
   }
 
   /** Stops asking; answers that arrive later are dropped. */

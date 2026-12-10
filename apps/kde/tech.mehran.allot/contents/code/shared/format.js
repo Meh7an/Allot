@@ -5,8 +5,6 @@
 const SHORT_ID_LENGTH = 8;
 const INITIALS_LENGTH = 2;
 /**
- * The 8-character prefix the popup shows for a session UUID.
- *
  * @param {string} session
  * @returns {string}
  */

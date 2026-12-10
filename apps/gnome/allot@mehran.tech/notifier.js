@@ -29,7 +29,7 @@ export class Notifier {
   /**
    * @param {object} options
    * @param {(button: NotificationButton, target: string | null) => void} options.onButton
-   * @param {(target: string | null) => void} options.onActivate A click on the notification.
+   * @param {(target: string | null) => void} options.onActivate
    * @param {() => Gio.Icon} options.currentIcon The panel icon of this moment, as the logo.
    */
   constructor(options) {

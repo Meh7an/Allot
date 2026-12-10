@@ -200,8 +200,8 @@ export function showItemsCommand(path) {
 export function serviceSystem(runner) {
     return {
         readText: (path) => readTextFile(runner, path),
-        run: (argv) => __awaiter(this, void 0, void 0, function* () {
-            const command = argv.map(shellQuote).join(" ");
+        manageUnit: (verb, unit) => __awaiter(this, void 0, void 0, function* () {
+            const command = ["systemctl", "--user", verb, unit].map(shellQuote).join(" ");
             const output = yield runner.run(`cd / && ${command} < /dev/null 2>&1`);
             return { ok: output.exitCode === 0, output: output.stdout };
         }),

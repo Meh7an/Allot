@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- The GNOME extension starts and restarts allotd's systemd user unit through systemd's D-Bus
+  API instead of running `systemctl`, so it spawns no process at all.
+- The GNOME extension's code follows extensions.gnome.org's review practices: each widget class
+  cleans up what it creates in its own `destroy()`, the preferences-only modules are in `prefs/`,
+  optional calls and checks on methods that always exist are gone, the shell logs only failures,
+  and comments say why rather than what. The KDE widget shares the same logic modules.
+
 ## [0.9.0] - 2026-12-09
 
 ### Added

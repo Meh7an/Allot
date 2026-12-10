@@ -44,7 +44,6 @@ import { sentence } from "./settings-banners.js";
  *   What `allot update` had to say about this panel, such as that it loads at the next login.
  *   Empty once the panel is the installed version, or when it does not know its own.
  */
-/** Nothing pressed. */
 export const NO_PRESS = Object.freeze(
 /** @type {UpdatePress} */ ({ pending: "none", problem: null }));
 export const UPDATING_TEXT = "Updating…";

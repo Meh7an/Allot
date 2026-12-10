@@ -136,8 +136,8 @@ export class SettingsSession {
    * @type {string | null}
    */
   writeProblem = null;
-  /** @type {(() => void) | null} */
-  onChange = null;
+  /** @type {() => void} */
+  onChange = () => {};
 
   #client;
   #timers;
@@ -632,7 +632,7 @@ export class SettingsSession {
   }
 
   #notify() {
-    this.onChange?.();
+    this.onChange();
   }
 }
 

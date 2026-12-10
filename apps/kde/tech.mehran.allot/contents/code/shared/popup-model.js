@@ -52,11 +52,7 @@ import { HIDDEN_UPDATE, NO_PRESS, updateView } from "./update-view.js";
  * @typedef {object} JobAnswerer
  * @property {(lease: number, answer: ResizeAnswer) => Promise<AnswerResult>} answer
  */
-/**
- * The state the popup and the panel button render: the latest snapshot, the Resources card, the
- * service banner, the settings, the popup's mode, and the Kill, Remove and resize answers of each
- * card.
- */
+/** The state the popup and the panel button render. */
 export class PopupModel {
     /**
      * Until the first poll answers, the service is assumed to be starting.
@@ -101,24 +97,16 @@ export class PopupModel {
          * @type {boolean}
          */
         this.doNotDisturb = false;
-        /**
-         * A daemon time as the user's short time of day, for the banner's caption.
-         *
-         * @type {(ms: number) => string}
-         */
+        /** @type {(ms: number) => string} */
         this.timeOfDay = (ms) => new Date(ms).toLocaleTimeString();
-        /**
-         * Called after every change of `settings`, so the caller can save them.
-         *
-         * @type {((settings: TraySettings) => void) | null}
-         */
-        this.onSettingsChanged = null;
+        /** @type {(settings: TraySettings) => void} */
+        this.onSettingsChanged = () => { };
         /**
          * Called right before a Kill goes to allotd, so the notification rules know it is ours.
          *
-         * @type {((lease: number) => void) | null}
+         * @type {(lease: number) => void}
          */
-        this.onKillSent = null;
+        this.onKillSent = () => { };
         /**
          * Sends Kill and Remove; without one, presses only change the cards.
          *
@@ -134,28 +122,28 @@ export class PopupModel {
         /**
          * Called after a change that no poll or press caused: allotd answered a Kill or Remove.
          *
-         * @type {((change: ModelChange) => void) | null}
+         * @type {(change: ModelChange) => void}
          */
-        this.onChange = null;
+        this.onChange = () => { };
         /**
          * Called when allotd has answered a Kill or Remove, so the caller can poll at once.
          *
-         * @type {((lease: number, kind: StopKind, result: StopResult) => void) | null}
+         * @type {(lease: number, kind: StopKind, result: StopResult) => void}
          */
-        this.onStopAnswered = null;
+        this.onStopAnswered = () => { };
         /**
          * Called when allotd has answered an answer to a resize, so the caller can poll at once.
          *
-         * @type {((lease: number, answer: ResizeAnswer, result: AnswerResult) => void) | null}
+         * @type {(lease: number, answer: ResizeAnswer, result: AnswerResult) => void}
          */
-        this.onAnswerDone = null;
+        this.onAnswerDone = () => { };
         /**
          * Called with what a screen reader says when an answer went through. The card announces a
          * refusal itself.
          *
-         * @type {((text: string) => void) | null}
+         * @type {(text: string) => void}
          */
-        this.onAnnounce = null;
+        this.onAnnounce = () => { };
         this._answers = new JobAnswers();
         /** @type {ServiceStatus} */
         this._status = "starting";
@@ -247,13 +235,10 @@ export class PopupModel {
         return this.refresh();
     }
     /**
-     * Changes the settings, shows the change and hands them to be saved.
-     *
      * @param {(settings: TraySettings) => void} change
      * @returns {ModelChange}
      */
     updateSettings(change) {
-        var _a;
         const next = JSON.parse(JSON.stringify(this.settings));
         change(next);
         if (JSON.stringify(next) === JSON.stringify(this.settings)) {
@@ -261,22 +246,16 @@ export class PopupModel {
         }
         this.settings = next;
         const shown = this.refresh();
-        (_a = this.onSettingsChanged) === null || _a === void 0 ? void 0 : _a.call(this, next);
+        this.onSettingsChanged(next);
         return shown;
     }
-    /**
-     * The Resources card's header: expanded shows the rows, collapsed the summary.
-     *
-     * @returns {ModelChange}
-     */
+    /** @returns {ModelChange} */
     toggleResources() {
         return this.updateSettings((settings) => {
             settings.resources_expanded = !settings.resources_expanded;
         });
     }
     /**
-     * Shows what a press of Update or Check Now is doing.
-     *
      * @param {UpdatePress} press
      * @returns {ModelChange}
      */
@@ -284,11 +263,7 @@ export class PopupModel {
         this.updatePress = press;
         return this.refresh();
     }
-    /**
-     * The first-run card's Done.
-     *
-     * @returns {ModelChange}
-     */
+    /** @returns {ModelChange} */
     finishFirstRun() {
         return this.updateSettings((settings) => {
             settings.first_run_done = true;
@@ -314,8 +289,6 @@ export class PopupModel {
         });
     }
     /**
-     * Shows whether GNOME's Do Not Disturb is on, in the menu and the first-run card.
-     *
      * @param {boolean} on
      * @returns {ModelChange}
      */
@@ -397,14 +370,13 @@ export class PopupModel {
         this.refresh();
         // The second handler ignores a rejection: only the extension being disabled cancels an answer.
         return answerer.answer(lease, answer).then((result) => {
-            var _a, _b, _c;
             const spoken = this._answers.finished(lease, result);
             const change = this.refresh();
-            (_a = this.onChange) === null || _a === void 0 ? void 0 : _a.call(this, change);
+            this.onChange(change);
             if (spoken !== null) {
-                (_b = this.onAnnounce) === null || _b === void 0 ? void 0 : _b.call(this, spoken);
+                this.onAnnounce(spoken);
             }
-            (_c = this.onAnswerDone) === null || _c === void 0 ? void 0 : _c.call(this, lease, answer, result);
+            this.onAnswerDone(lease, answer, result);
         }, () => { });
     }
     /**
@@ -461,11 +433,7 @@ export class PopupModel {
     get isPinned() {
         return this.mode === "pinned";
     }
-    /**
-     * Everything the popup shows, to compare with the last time.
-     *
-     * @returns {string}
-     */
+    /** @returns {string} */
     _shownKey() {
         return JSON.stringify([this.snapshot, this.resources, this.banner, this.update]);
     }
@@ -475,22 +443,20 @@ export class PopupModel {
      * @returns {Promise<void> | null}
      */
     _send(lease, kind) {
-        var _a;
         const stopper = this.stopper;
         if (stopper === null) {
             return null;
         }
         if (kind === "kill") {
-            (_a = this.onKillSent) === null || _a === void 0 ? void 0 : _a.call(this, lease);
+            this.onKillSent(lease);
         }
         const request = kind === "kill" ? stopper.kill(lease) : stopper.remove(lease);
         // The second handler ignores a rejection: only the extension being disabled cancels a stop.
         return request.then((answer) => {
-            var _a, _b;
             this._stops.finished(lease, answer);
             const change = this.refresh();
-            (_a = this.onChange) === null || _a === void 0 ? void 0 : _a.call(this, change);
-            (_b = this.onStopAnswered) === null || _b === void 0 ? void 0 : _b.call(this, lease, kind, answer);
+            this.onChange(change);
+            this.onStopAnswered(lease, kind, answer);
         }, () => { });
     }
 }

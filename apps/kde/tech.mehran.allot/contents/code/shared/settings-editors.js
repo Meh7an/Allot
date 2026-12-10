@@ -109,8 +109,6 @@ export function ask(request) {
     });
 }
 /**
- * One row of a class or preset table.
- *
  * @typedef {object} SizeRowItem
  * @property {SizeRowView} view
  * @property {string} name
@@ -201,8 +199,6 @@ export function resettableRow(table, draft) {
     return view !== undefined && view.builtIn && view.changed ? view : null;
 }
 /**
- * One rule's row.
- *
  * @typedef {object} RuleRowItem
  * @property {HeavyRule} rule
  * @property {number} index
@@ -236,8 +232,6 @@ export function ruleRowItems(rules, session, matched) {
     }));
 }
 /**
- * Deletes a rule.
- *
  * @param {RuleListModel} rules
  * @param {number} index
  * @returns {{ focus: number, text: string, undo: () => void }} The rule to focus after the
@@ -253,8 +247,6 @@ export function deleteRule(rules, index) {
     };
 }
 /**
- * Moves a rule up or down one place.
- *
  * @param {RuleListModel} rules
  * @param {number} from
  * @param {number} to

@@ -167,8 +167,6 @@ export class JobStops {
         }
     }
     /**
-     * A press of a running job's Kill, or of its Kill? confirm.
-     *
      * @param {number} lease
      * @returns {StopPress}
      */
@@ -199,8 +197,6 @@ export class JobStops {
         return "confirming";
     }
     /**
-     * A press of a queued request's Remove.
-     *
      * @param {number} lease
      * @returns {boolean} True when the caller sends the request to allotd.
      */
@@ -218,8 +214,6 @@ export class JobStops {
         return true;
     }
     /**
-     * Esc on Kill?.
-     *
      * @param {number} lease
      * @returns {boolean} True when a confirm was cancelled.
      */
@@ -258,8 +252,6 @@ export class JobStops {
         }
     }
     /**
-     * Drops confirms past their countdown and holds past their time.
-     *
      * @returns {boolean} True when any was dropped.
      */
     expire() {

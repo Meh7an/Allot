@@ -2,31 +2,28 @@ import Adw from "gi://Adw";
 import Gdk from "gi://Gdk";
 import Gtk from "gi://Gtk";
 
-import { resetField } from "./lib/field-reset.js";
-import { markupEscaped, rowDescription } from "./lib/row-text.js";
-import { bannerActionLabel } from "./lib/settings-banners.js";
+import { resetField } from "../lib/field-reset.js";
+import { markupEscaped, rowDescription } from "../lib/row-text.js";
+import { bannerActionLabel } from "../lib/settings-banners.js";
 import {
   DurationModel,
   NumberModel,
   StringListModel,
   SwitchModel,
   issueText,
-} from "./lib/setting-values.js";
-import { fieldResetText, resetButtonName } from "./lib/settings-text.js";
+} from "../lib/setting-values.js";
+import { fieldResetText, resetButtonName } from "../lib/settings-text.js";
 
 /**
- * @import { BannerAction, SettingsBanner } from "./lib/settings-banners.js"
- * @import { Issue, ValueModel } from "./lib/setting-values.js"
- * @import { Confirmation } from "./lib/settings-text.js"
+ * @import { BannerAction, SettingsBanner } from "../lib/settings-banners.js"
+ * @import { Issue, ValueModel } from "../lib/setting-values.js"
+ * @import { Confirmation } from "../lib/settings-text.js"
  */
 
-// The rows of the Settings window that every page and dialog shares: a setting's row with its
-// help, key, issue line and reset button, number fields with their unit, chips, banners, toasts and confirmations. This file runs in the
-// preferences process, so it imports GTK and libadwaita only, never the shell's modules.
+// This file runs in the preferences process, so it imports GTK and libadwaita only, never the
+// shell's modules.
 
 /**
- * What the rows need from the window around them.
- *
  * @typedef {object} RowContext
  * @property {(value: number) => string} number Formats a number for the user's locale.
  * @property {() => boolean} readOnly Whether allotd's settings cannot be changed now.
@@ -37,7 +34,6 @@ import { fieldResetText, resetButtonName } from "./lib/settings-text.js";
  *   has no default of its own.
  */
 
-/** Synchronises a part of the window with its view models. */
 /** @typedef {() => void} Sync */
 
 const RANGE_LIMIT = 1e9;
@@ -55,9 +51,6 @@ export function escaped(text) {
 }
 
 /**
- * A row's subtitle: the help, the key in monospace, then lines such as an issue
- * or a disabled note.
- *
  * @param {string} help
  * @param {string | null} key
  * @param {Array<string | null>} [notes]
@@ -160,8 +153,6 @@ export function confirm(parent, confirmation, onConfirm) {
 }
 
 /**
- * A flat icon button with an accessible name.
- *
  * @param {string} iconName
  * @param {string} name
  * @param {() => void} onClick
@@ -180,8 +171,6 @@ export function iconButton(iconName, name, onClick) {
 }
 
 /**
- * A text button in a row's suffix.
- *
  * @param {string} label
  * @param {() => void} onClick
  * @returns {Gtk.Button}
@@ -193,8 +182,6 @@ export function textButton(label, onClick) {
 }
 
 /**
- * A wrapping secondary line inside a group, such as a live sentence or a test result.
- *
  * @returns {Gtk.Label}
  */
 export function dimLabel() {
@@ -248,8 +235,7 @@ ${issue}`;
 }
 
 /**
- * The field's reset button: shown only while the saved value differs from the default. The
- * notice's Undo writes the old value back.
+ * The notice's Undo writes the old value back.
  *
  * @param {RowContext} context
  * @param {ValueModel<unknown>} model
@@ -273,8 +259,7 @@ function resetButton(context, model) {
 }
 
 /**
- * An icon in front of a row that shows while the row has an issue, so an error is never told by
- * colour alone.
+ * Shows while the row has an issue, so an error is never told by colour alone.
  *
  * @returns {Gtk.Image}
  */
@@ -294,8 +279,7 @@ function issueLine(issue, number) {
 }
 
 /**
- * The rows of one setting, added to `group`. Size tables and rule lists have sections of their
- * own (`prefs-tables.js`).
+ * Size tables and rule lists have sections of their own (`tables.js`).
  *
  * @param {RowContext} context
  * @param {Adw.PreferencesGroup} group
@@ -392,8 +376,7 @@ function offSwitchRow(context, group, model) {
 }
 
 /**
- * A number with its spin button, the unit picker of a duration or memory size, and its reset
- * button. `Adw.SpinRow` is not used: on GNOME 50 it was missing from the accessibility tree.
+ * `Adw.SpinRow` is not used: on GNOME 50 it was missing from the accessibility tree.
  *
  * @param {RowContext} context
  * @param {NumberModel} model
@@ -412,7 +395,6 @@ export function numberRow(context, model, note = () => null) {
   }
   row.add_suffix(reset.button);
   row.activatable_widget = editor.widgets[0] ?? null;
-  // A duration that can be off sits indented under its switch.
   // A boxed list has no indented rows, so a spacer in front stands in for one.
   if (model instanceof DurationModel && model.off !== null) {
     row.add_prefix(new Gtk.Box({ width_request: 24 }));
@@ -432,8 +414,7 @@ export function numberRow(context, model, note = () => null) {
 }
 
 /**
- * A spin button for a number, plus a unit drop-down when it has units. It commits on Enter, on
- * leaving the field or on a spin step; Escape shows the saved value again.
+ * Commits on Enter, on leaving the field or on a spin step; Escape shows the saved value again.
  *
  * @param {RowContext} context
  * @param {NumberModel} model
@@ -520,8 +501,7 @@ export function numberEditor(context, model) {
 }
 
 /**
- * A string list as chips with remove buttons, and an entry that adds one.
- * Adding or removing saves.
+ * Adding or removing a chip saves.
  *
  * @param {RowContext} context
  * @param {Adw.PreferencesGroup} group
@@ -610,8 +590,8 @@ export function chipsRows(context, group, model, withReset = true) {
 }
 
 /**
- * The banners at the top of a page. Each is a row with an icon, the
- * message and its buttons, since `Adw.Banner` holds only one button and several states need two.
+ * Each is a row with an icon, the message and its buttons, since `Adw.Banner` holds only one
+ * button and several states need two.
  *
  * @param {Adw.PreferencesGroup} group
  * @param {(action: BannerAction) => void} onAction

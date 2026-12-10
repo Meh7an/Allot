@@ -43,7 +43,7 @@ import { ResourcesCard } from "./resources-card.js";
  *
  * @typedef {object} ListItem
  * @property {string} key
- * @property {() => { actor: Clutter.Actor, update: Function }} make
+ * @property {() => { actor: Clutter.Actor, update: Function, destroy: () => void }} make
  * @property {(view: any) => void} update
  */
 
@@ -123,11 +123,11 @@ export class AllotPopup {
    * @param {string} options.logsPath
    * @param {(open: boolean) => void} options.onOpenChanged
    * @param {() => void} options.onChanged A press or Esc changed the model's stops.
-   * @param {() => void} options.onStartService The banner's Start Service was pressed.
-   * @param {() => void} options.onUpdate The update banner's Update was pressed.
-   * @param {() => void} options.onCheckUpdate The update banner's Check Now was pressed.
-   * @param {() => void} options.onSettings More options > Settings was pressed.
-   * @param {() => void} options.onService More options > Stop or Start Service was pressed.
+   * @param {() => void} options.onStartService
+   * @param {() => void} options.onUpdate
+   * @param {() => void} options.onCheckUpdate
+   * @param {() => void} options.onSettings
+   * @param {() => void} options.onService
    */
   constructor(options) {
     this.#model = options.model;
@@ -318,7 +318,6 @@ export class AllotPopup {
     });
   }
 
-  /** Shows the service item's current state in the More options menu. */
   syncMenu() {
     this.#more.sync();
   }
@@ -341,8 +340,8 @@ export class AllotPopup {
   }
 
   /**
-   * Shows the model's snapshot; the panel button is updated separately. Rows are updated in
-   * place by key, so a ticking time or a countdown keeps the Kill? button and its focus.
+   * Rows are updated in place by key, so a ticking time or a countdown keeps the Kill? button
+   * and its focus.
    *
    * @param {boolean} [animate] Fade rows in and out and ease the bars; off when the popup opens.
    */
@@ -723,9 +722,9 @@ export class AllotPopup {
       this.#views.delete(key);
       this.#moveFocusOutOf(view.actor);
       if (animate) {
-        collapse(view.actor);
+        collapse(view);
       } else {
-        view.actor.destroy();
+        view.destroy();
       }
     }
   }
@@ -797,7 +796,6 @@ export class AllotPopup {
     }
   }
 
-  /** Opens the log folder, from a menu or a notification. */
   openLogs() {
     const uri = GLib.filename_to_uri(this.#logsPath, null);
     try {
@@ -812,7 +810,7 @@ export class AllotPopup {
 }
 
 /**
- * @param {string} name The tooltip-free accessible name.
+ * @param {string} name
  * @param {St.Icon} icon
  * @param {Atk.Role} role
  * @returns {St.Button}
@@ -828,8 +826,6 @@ function headerButton(name, icon, role) {
 }
 
 /**
- * A plain line, such as the idle line.
- *
  * @param {string} key
  * @param {string} styleClass
  * @param {string} text
@@ -846,6 +842,7 @@ function textItem(key, styleClass, text) {
         update: () => {
           line.text = text;
         },
+        destroy: () => line.destroy(),
       };
     },
     update: (view) => view.update(),

@@ -8,8 +8,6 @@ import { onOff } from "./settings-text.js";
 // group: the desktop starts the extension or widget.
 
 /**
- * One switch on the Panel page.
- *
  * @typedef {object} PanelToggle
  * @property {string} label
  * @property {string} help The line under it, or empty.

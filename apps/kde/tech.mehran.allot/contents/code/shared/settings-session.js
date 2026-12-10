@@ -143,8 +143,8 @@ export class SettingsSession {
          * @type {string | null}
          */
         this.writeProblem = null;
-        /** @type {(() => void) | null} */
-        this.onChange = null;
+        /** @type {() => void} */
+        this.onChange = () => { };
         /** @type {string | null} */
         this._revision = null;
         /** @type {Map<string, ValueModel<unknown>>} */
@@ -612,8 +612,7 @@ export class SettingsSession {
         }
     }
     _notify() {
-        var _a;
-        (_a = this.onChange) === null || _a === void 0 ? void 0 : _a.call(this);
+        this.onChange();
     }
 }
 /**

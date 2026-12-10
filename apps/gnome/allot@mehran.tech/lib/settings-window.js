@@ -214,11 +214,10 @@ function settingsSection(title, settings, live) {
  * @property {(confirmation: Confirmation, onConfirm: () => void) => void} confirm Asks first;
  *   the primary button is destructive.
  * @property {(text: string) => void} notify A brief notice.
- * @property {(text: string) => void} [log] A line for the panel's log, for what the user need not
+ * @property {(text: string) => void} log A line for the panel's log, for what the user need not
  *   see.
  * @property {(path: string) => void} openPath Opens a file or folder in its default app.
- * @property {(path: string) => boolean | Promise<boolean>} [exists] Whether a file exists; a
- *   host without it treats every file as there.
+ * @property {(path: string) => boolean | Promise<boolean>} exists Whether a file exists.
  * @property {() => number} now A monotonic clock in milliseconds.
  */
 
@@ -260,14 +259,14 @@ export class SettingsWindowModel {
   paths;
   /** Whether a GPU shares system memory, so the VRAM meter reads "GPU memory". */
   sharesMemory = false;
-  /** @type {(() => void) | null} */
-  onChange = null;
+  /** @type {() => void} */
+  onChange = () => {};
   /**
    * Speaks a text to screen readers without moving focus: errors and outcomes.
    *
-   * @type {((text: string) => void) | null}
+   * @type {(text: string) => void}
    */
-  onAnnounce = null;
+  onAnnounce = () => {};
 
   #client;
   #announcer = new SettingsAnnouncer();
@@ -311,7 +310,7 @@ export class SettingsWindowModel {
     this.#launcher = options.launcher;
     this.#host = options.host;
     this.#reach = options.reach;
-    this.#followPort = options.followPort ?? null;
+    this.#followPort = options.followPort ?? (() => {});
     this.#stop = options.stop ?? (() => options.client.shutdown());
     this.#start = options.start ?? (() => options.launcher.start());
     this.number = options.number;
@@ -368,8 +367,8 @@ export class SettingsWindowModel {
   dispose() {
     this.#disposed = true;
     this.#clearUpdateTimer();
-    this.session.onChange = null;
-    this.fits.onChange = null;
+    this.session.onChange = () => {};
+    this.fits.onChange = () => {};
     this.fits.dispose();
     this.session.dispose();
     if (this.#startTimer !== null) {
@@ -557,12 +556,10 @@ export class SettingsWindowModel {
     );
   }
 
-  /** Update on the card. */
   pressUpdate() {
     void this.#updates.start();
   }
 
-  /** Check Now on the card. */
   pressCheck() {
     void this.#updates.check();
   }
@@ -620,7 +617,7 @@ export class SettingsWindowModel {
     try {
       await this.pollUpdate();
     } catch (error) {
-      this.#host.log?.(`Allot: cannot read the update status: ${error}`);
+      this.#host.log(`Allot: cannot read the update status: ${error}`);
     }
     if (!this.#visible || this.#disposed || this.#updateTimer !== null) {
       return;
@@ -724,7 +721,6 @@ export class SettingsWindowModel {
     }
   }
 
-  /** The Service row's button: Stop Service… or Start Service. */
   pressService() {
     const status = sessionServiceStatus(this.session.status, this.#starting);
     if (status === "running" || status === "incompatible") {
@@ -742,7 +738,7 @@ export class SettingsWindowModel {
 
   /** Opens `config.toml`, or says it is not there yet: allotd writes it with the first save. */
   async openFile() {
-    const exists = (await this.#host.exists?.(this.paths.config)) ?? true;
+    const exists = await this.#host.exists(this.paths.config);
     if (exists) {
       this.#host.openPath(this.paths.config);
     } else {
@@ -752,7 +748,7 @@ export class SettingsWindowModel {
 
   #changed() {
     if (!this.#disposed) {
-      this.onChange?.();
+      this.onChange();
       this.#announce();
     }
   }
@@ -765,7 +761,7 @@ export class SettingsWindowModel {
     const banners = this.#banners(this.#shownPage);
     const text = this.#announcer.update(announcerView(this.session, banners, this.number));
     if (text !== "") {
-      this.onAnnounce?.(text);
+      this.onAnnounce(text);
     }
   }
 
@@ -782,7 +778,7 @@ export class SettingsWindowModel {
         .catch((error) => {
           // The version is only a label, so a failed read does not stop the window.
           if (!(error instanceof CancelledError)) {
-            this.#host.log?.(`Allot: cannot read the service version: ${error}`);
+            this.#host.log(`Allot: cannot read the service version: ${error}`);
           }
         });
     }
@@ -842,7 +838,7 @@ export class SettingsWindowModel {
     if (problem === null && this.#reach.kind === "port" && typeof saved === "number") {
       // The restarted allotd listens on the port now in config.toml.
       this.#reach = { kind: "port", port: saved };
-      this.#followPort?.(saved);
+      this.#followPort(saved);
     }
     if (problem !== null) {
       this.#starting = false;

@@ -49,7 +49,6 @@ import { sentence } from "./settings-banners.js";
  *   Empty once the panel is the installed version, or when it does not know its own.
  */
 
-/** Nothing pressed. */
 export const NO_PRESS = Object.freeze(
   /** @type {UpdatePress} */ ({ pending: "none", problem: null }),
 );

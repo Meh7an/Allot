@@ -42,7 +42,6 @@ const WARNING_ICON = "dialog-warning-symbolic";
  *   The keyboard reached this card, which may be scrolled out of sight.
  * @property {(exe: string | null) => import("gi://Gio").Icon | null} appIcon
  * @property {import("gi://Gio").Icon} resizeIcon
- *   The bundled up-and-down arrows of a resize line.
  */
 
 /**
@@ -71,7 +70,6 @@ export function label(styleClass, text = "") {
   return result;
 }
 
-/** A group heading: the state icon and `Running · 2`. */
 export class GroupHeading {
   actor;
   #label;
@@ -88,16 +86,18 @@ export class GroupHeading {
     this.actor.add_child(this.#label);
   }
 
+  destroy() {
+    this.actor.destroy();
+    this.actor = null;
+  }
+
   /** @param {JobGroup} group */
   update(group) {
     this.#label.text = group.heading;
   }
 }
 
-/**
- * The `No lease · N  ids  usage` line: a warning glyph and the line, whose hover label lists
- * each session's load.
- */
+/** The `No lease · N  ids  usage` line; its hover label lists each session's load. */
 export class UnleasedLineView {
   actor;
   #label;
@@ -119,6 +119,11 @@ export class UnleasedLineView {
     this.actor.add_child(this.#label);
   }
 
+  destroy() {
+    this.actor.destroy();
+    this.actor = null;
+  }
+
   /** @param {UnleasedLine} line */
   update(line) {
     this.#label.text = [line.label, line.ids, line.usage]
@@ -129,7 +134,6 @@ export class UnleasedLineView {
   }
 }
 
-/** One job's card: the session strip, the job row, the stepper and the edge bar. */
 export class JobCardView {
   #actions;
   /** @type {JobRow | null} */
@@ -275,6 +279,13 @@ export class JobCardView {
     this.actor.add_child(this.#bar.actor);
   }
 
+  destroy() {
+    this.#stepper.destroy();
+    this.#bar.destroy();
+    this.actor.destroy();
+    this.actor = null;
+  }
+
   /** @returns {St.Button} */
   get actionButton() {
     return this.#action;
@@ -282,7 +293,7 @@ export class JobCardView {
 
   /**
    * @param {JobRow} row
-   * @param {boolean} animate Ease the bar and stepper to their new values.
+   * @param {boolean} animate
    */
   update(row, animate) {
     const before = this.#row;
@@ -470,6 +481,7 @@ export class JobCardView {
  */
 class EdgeBar {
   actor;
+  #repaintId;
   #share;
   /** @type {string | null} */
   #tone = null;
@@ -477,8 +489,14 @@ class EdgeBar {
 
   constructor() {
     this.actor = new St.DrawingArea({ style_class: "allot-bar", x_expand: true });
-    this.actor.connect("repaint", () => this.#paint());
+    this.#repaintId = this.actor.connect("repaint", () => this.#paint());
     this.#share = new BarShare(this.actor);
+  }
+
+  destroy() {
+    this.actor.disconnect(this.#repaintId);
+    this.actor.destroy();
+    this.actor = null;
   }
 
   /**
@@ -537,7 +555,6 @@ class EdgeBar {
   }
 }
 
-/** The Drain / Quiet / Run stepper of a benchmark card. */
 class Stepper {
   actor;
   #segments;
@@ -569,6 +586,14 @@ class Stepper {
     for (const part of Object.values(this.#segments)) {
       this.actor.add_child(part.box);
     }
+  }
+
+  destroy() {
+    this.actor.destroy();
+    this.actor = null;
+    this.#segments = null;
+    this.#ticks = [];
+    this.#runFill = null;
   }
 
   /**
@@ -610,7 +635,6 @@ function segment(styleClass, name, bar) {
   return { box };
 }
 
-/** The Recently finished heading and its card of rows. */
 export class RecentView {
   actor;
   #card;
@@ -631,6 +655,11 @@ export class RecentView {
     });
     this.actor.add_child(heading);
     this.actor.add_child(this.#card);
+  }
+
+  destroy() {
+    this.actor.destroy();
+    this.actor = null;
   }
 
   /** @param {RecentLine[]} lines */
@@ -662,7 +691,6 @@ export class RecentView {
   }
 }
 
-/** The first-run card: what Allot does, whether banners are hidden, and Done. */
 export class WelcomeView {
   actor;
   #doNotDisturb;
@@ -688,16 +716,18 @@ export class WelcomeView {
     this.actor.add_child(done);
   }
 
+  destroy() {
+    this.actor.destroy();
+    this.actor = null;
+  }
+
   /** @param {WelcomeCard} welcome */
   update(welcome) {
     this.#doNotDisturb.visible = welcome.doNotDisturb;
   }
 }
 
-/**
- * The red banner and the caption above the last known cards. The banner stays undimmed, so it
- * lives above the list.
- */
+/** The banner stays undimmed, so it lives above the list of last known cards. */
 export class ServiceBannerView {
   actor;
   #text;
@@ -706,7 +736,7 @@ export class ServiceBannerView {
   #caption;
   #banner;
 
-  /** @param {() => void} onStart Start Service was pressed. */
+  /** @param {() => void} onStart */
   constructor(onStart) {
     this.#text = wrapped("allot-banner-text", "");
     this.#problem = wrapped("allot-banner-problem", "");
@@ -759,11 +789,7 @@ export class ServiceBannerView {
   }
 }
 
-/**
- * The update banner under the header: a release is out, installing or not installed, with Update
- * and Check Now, and what `allot update` left to say about this panel. It is quiet where the
- * service banner is red, except for an update that did not finish.
- */
+/** It is quiet where the service banner is red, except for an update that did not finish. */
 export class UpdateBannerView {
   actor;
   #banner;
@@ -775,8 +801,8 @@ export class UpdateBannerView {
 
   /**
    * @param {object} presses
-   * @param {() => void} presses.update Update was pressed.
-   * @param {() => void} presses.check Check Now was pressed.
+   * @param {() => void} presses.update
+   * @param {() => void} presses.check
    */
   constructor(presses) {
     this.#title = wrapped("allot-banner-text", "");
@@ -842,8 +868,7 @@ function bannerButton(onPress) {
 }
 
 /**
- * A banner button with its title, or hidden without one; it is muted and out of the focus order
- * while it cannot be pressed.
+ * Muted and out of the focus order while it cannot be pressed.
  *
  * @param {St.Button} button
  * @param {string} text
@@ -858,8 +883,6 @@ function showButton(button, text, canPress) {
 }
 
 /**
- * Fades a new row in.
- *
  * @param {Clutter.Actor} actor
  */
 export function fadeIn(actor) {
@@ -868,34 +891,26 @@ export function fadeIn(actor) {
 }
 
 /**
- * Collapses a leaving row's height and opacity, then destroys it, unless something destroyed it
- * first, such as the popup closing for good while the row was still easing out.
+ * A row still easing out when the popup goes is destroyed with the popup, and its ease never
+ * completes.
  *
- * @param {Clutter.Actor} actor
+ * @param {{ actor: Clutter.Actor, destroy: () => void }} view
  */
-export function collapse(actor) {
+export function collapse(view) {
+  const { actor } = view;
   actor.reactive = false;
   actor.set_height(actor.height);
-  let destroyed = false;
-  actor.connect("destroy", () => {
-    destroyed = true;
-  });
   actor.ease({
     opacity: 0,
     height: 0,
     duration: FADE_MS,
     mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-    onStopped: () => {
-      if (!destroyed) {
-        actor.destroy();
-      }
-    },
+    onComplete: () => view.destroy(),
   });
 }
 
 /**
- * Shows or hides a block that takes its own height, easing that height and its opacity. The block
- * clips its children, so they are cut rather than squeezed on the way.
+ * The block clips its children, so they are cut rather than squeezed on the way.
  *
  * @param {St.Widget} actor
  * @param {boolean} show
@@ -948,7 +963,7 @@ export function reveal(actor, show, animate) {
 /**
  * @param {string} styleClass
  * @param {string} text
- * @returns {St.Label} A label that wraps instead of truncating.
+ * @returns {St.Label}
  */
 function wrapped(styleClass, text) {
   const result = new St.Label({ style_class: styleClass, text });
@@ -958,8 +973,8 @@ function wrapped(styleClass, text) {
 }
 
 /**
- * Makes a bar's fill as wide as its track and anchors it at the left. The filled share is then
- * only the fill's horizontal scale, which eases without a relayout on every tick.
+ * The filled share is only the fill's horizontal scale, which eases without a relayout on every
+ * tick.
  *
  * @param {Clutter.Actor} fill
  * @param {Clutter.Actor} track

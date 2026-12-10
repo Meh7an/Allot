@@ -65,7 +65,7 @@ Kirigami.Dialog {
     onOpened: programField.forceActiveFocus()
     onClosed: {
         if (dialog.draft !== null) {
-            dialog.draft.onChange = null;
+            dialog.draft.onChange = () => {};
         }
         dialog.draft = null;
         dialog.host.changed();

@@ -45,7 +45,7 @@ import {
 import { matchedRules } from "./lib/rules-text.js";
 import { savedRules } from "./lib/settings-editors.js";
 import { DO_NOT_DISTURB_TEXT } from "./lib/snapshot.js";
-import { commandTestRows, pinListRows, ruleListRows, sizeTableRows } from "./prefs-tables.js";
+import { commandTestRows, pinListRows, ruleListRows, sizeTableRows } from "./prefs/tables.js";
 import {
   Toaster,
   bannerRows,
@@ -55,24 +55,21 @@ import {
   escaped,
   settingRows,
   textButton,
-} from "./prefs-widgets.js";
+} from "./prefs/widgets.js";
 
 /**
  * @import { PageModel } from "./lib/settings-session.js"
  * @import { BannerAction } from "./lib/settings-banners.js"
  * @import { PageState } from "./lib/settings-window.js"
  * @import { TraySettings } from "./lib/settings.js"
- * @import { Sync } from "./prefs-widgets.js"
- * @import { TableContext } from "./prefs-tables.js"
+ * @import { Sync } from "./prefs/widgets.js"
+ * @import { TableContext } from "./prefs/tables.js"
  */
 
-// The Settings window on GNOME: the shell's preferences window with the seven pages in its view
-// switcher. It runs in the org.gnome.Shell.Extensions process, which builds a new window on every
-// open, so it always opens on Panel and keeps nothing between opens. fillPreferencesWindow never
-// waits for allotd: the window maps only once it returns, so allotd's pages fill in after. What
-// the pages show comes from the shared `SettingsWindowModel`; this file only builds libadwaita
-// widgets around it. Written for GNOME Shell 48 and 49 (GTK 4.18 and 4.20, libadwaita 1.7 and
-// 1.8), where every call below exists.
+// It runs in the org.gnome.Shell.Extensions process, which builds a new window on every open, so
+// it always opens on Panel and keeps nothing between opens. fillPreferencesWindow never waits for
+// allotd: the window maps only once it returns, so allotd's pages fill in after. Written for GNOME
+// Shell 48 and 49 (GTK 4.18 and 4.20, libadwaita 1.7 and 1.8), where every call below exists.
 
 const DEFAULT_WIDTH = 760;
 const DEFAULT_HEIGHT = 680;
@@ -86,10 +83,6 @@ export default class AllotPreferences extends ExtensionPreferences {
   }
 }
 
-/**
- * One open Settings window: its session with allotd, its pages, and the panel's own settings
- * in `tray.json`.
- */
 class SettingsWindow {
   #window;
   #paths = dataPaths(GLib.get_home_dir());
@@ -103,7 +96,6 @@ class SettingsWindow {
   #panelSyncs = [];
   /** @type {TraySettings} */
   #panel;
-  #closed = false;
   /**
    * Undoes what the window connected to objects that outlive it: its own signals and the
    * notification settings'.
@@ -159,13 +151,9 @@ class SettingsWindow {
     this.#model.onChange = () => this.sync();
     this.#model.onAnnounce = (text) => this.#announce(text);
     this.#connection.onOwnerChanged = () => void this.#model.refresh();
-    this.#connect("notify::visible-page", () => {
-      if (!this.#closed) {
-        this.#followPage();
-      }
-    });
+    this.#connect("notify::visible-page", () => this.#followPage());
     this.#connect("notify::is-active", () => {
-      if (!this.#closed && window.is_active) {
+      if (window.is_active) {
         void this.#model.refresh();
       }
     });
@@ -184,17 +172,13 @@ class SettingsWindow {
    * sent as the window closes must still arrive.
    */
   close() {
-    if (this.#closed) {
-      return;
-    }
-    this.#closed = true;
     for (const disconnect of this.#disconnects.splice(0)) {
       disconnect();
     }
-    this.#connection.onOwnerChanged = null;
+    this.#connection.onOwnerChanged = () => {};
     this.#connection.stopWatching();
-    this.#model.onChange = null;
-    this.#model.onAnnounce = null;
+    this.#model.onChange = () => {};
+    this.#model.onAnnounce = () => {};
     this.#model.setVisible(false);
     this.#model.dispose();
   }
@@ -216,21 +200,10 @@ class SettingsWindow {
    * @param {string} text
    */
   #announce(text) {
-    if (this.#closed) {
-      return;
-    }
-    try {
-      this.#window.announce(text, Gtk.AccessibleAnnouncementPriority.MEDIUM);
-    } catch (error) {
-      console.warn(`Allot: cannot announce: ${error}`);
-    }
+    this.#window.announce(text, Gtk.AccessibleAnnouncementPriority.MEDIUM);
   }
 
-  /** Shows the session's state everywhere. */
   sync() {
-    if (this.#closed) {
-      return;
-    }
     const pages = this.#model.session.pages;
     for (const page of this.#pages.values()) {
       const model = pages.find((candidate) => candidate.spec.id === page.id);
@@ -279,8 +252,6 @@ class SettingsWindow {
   }
 
   /**
-   * What fits on this machine: one row per class from allotd's fit preview.
-   *
    * @param {Adw.PreferencesPage} page
    * @returns {Sync}
    */
@@ -317,9 +288,6 @@ class SettingsWindow {
   }
 
   /**
-   * The Service page's status row: running, stopped by you, not answering or starting, with
-   * its button.
-   *
    * @param {Adw.PreferencesPage} page
    * @returns {Sync}
    */
@@ -346,9 +314,7 @@ class SettingsWindow {
   }
 
   /**
-   * The update card: the newest release, why a check or an update failed, what `allot update`
-   * had to say about this panel, and Update and Check Now. The panel never downloads or
-   * installs: it only asks allotd to.
+   * The panel never downloads or installs: it only asks allotd to.
    *
    * @param {Adw.PreferencesPage} page
    * @returns {Sync}
@@ -382,8 +348,6 @@ class SettingsWindow {
   }
 
   /**
-   * Files: the config file, opened or shown in its folder.
-   *
    * @param {Adw.PreferencesPage} page
    * @returns {Sync}
    */
@@ -402,8 +366,8 @@ class SettingsWindow {
   }
 
   /**
-   * The Panel page: the panel's own settings in `tray.json`, which work in every allotd state
-   * and save at once. The shell follows the file through its file monitor.
+   * The settings in `tray.json` work in every allotd state and save at once. The shell follows
+   * the file through its file monitor.
    *
    * @returns {Adw.PreferencesPage}
    */
@@ -532,10 +496,7 @@ class SettingsWindow {
  * >} extras The groups a page adds to the spec's.
  */
 
-/**
- * One of allotd's pages: banners and the save status first, built from the spec once
- * allotd's settings have arrived, then Reset.
- */
+/** Built from the spec once allotd's settings have arrived. */
 class AllotdPage {
   page;
   id;
@@ -566,8 +527,6 @@ class AllotdPage {
   }
 
   /**
-   * Adds the page's groups from the spec, once.
-   *
    * @param {PageModel} model
    * @param {PageContext} context
    */
@@ -646,8 +605,6 @@ class AllotdPage {
   }
 
   /**
-   * Test a command above the rules, its matches marked on them.
-   *
    * @param {PageContext} context
    * @param {string} title
    * @param {import("./lib/setting-values.js").RuleListModel} rules
@@ -673,8 +630,6 @@ class AllotdPage {
   }
 
   /**
-   * Reset Page…, and on Service Reset All Service Settings….
-   *
    * @param {PageContext} context
    * @param {string} label
    * @param {boolean} withAll
@@ -737,24 +692,21 @@ function openPath(path) {
  *
  * @param {string} path
  */
-function showInFolder(path) {
+async function showInFolder(path) {
   const uri = GLib.filename_to_uri(path, null);
-  Gio.DBus.session.call(
-    "org.freedesktop.FileManager1",
-    "/org/freedesktop/FileManager1",
-    "org.freedesktop.FileManager1",
-    "ShowItems",
-    new GLib.Variant("(ass)", [[uri], ""]),
-    null,
-    Gio.DBusCallFlags.NONE,
-    -1,
-    null,
-    (connection, result) => {
-      try {
-        connection?.call_finish(result);
-      } catch {
-        openPath(GLib.path_get_dirname(path));
-      }
-    },
-  );
+  try {
+    await Gio.DBus.session.call(
+      "org.freedesktop.FileManager1",
+      "/org/freedesktop/FileManager1",
+      "org.freedesktop.FileManager1",
+      "ShowItems",
+      new GLib.Variant("(ass)", [[uri], ""]),
+      null,
+      Gio.DBusCallFlags.NONE,
+      -1,
+      null,
+    );
+  } catch {
+    openPath(GLib.path_get_dirname(path));
+  }
 }
