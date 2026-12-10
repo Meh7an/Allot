@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-10
+
 ### Changed
 
 - The GNOME extension starts and restarts allotd's systemd user unit through systemd's D-Bus
@@ -526,7 +528,8 @@ First public release.
 - A logon task for autostart, and a runbook for health checks, troubleshooting, and
   configuration.
 
-[Unreleased]: https://github.com/meh7an/allot/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/meh7an/allot/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/meh7an/allot/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/meh7an/allot/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/meh7an/allot/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/meh7an/allot/compare/v0.6.0...v0.7.0

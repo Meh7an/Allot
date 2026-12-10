@@ -12,7 +12,7 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-allot-shared = { version = "0.9.0", path = "../shared" }
+allot-shared = { version = "0.9.1", path = "../shared" }
 flate2 = "1.1.11"
 semver = "1.0.28"
 sha2 = { version = "0.11.1", default-features = false }
