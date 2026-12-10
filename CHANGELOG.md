@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- On GNOME 51 the GNOME extension's More options menu closes at once with the panel again;
+  GNOME 51 takes options instead of an animation value there and faded it out.
+
 ## [0.9.1] - 2026-12-10
 
 ### Changed

@@ -7,7 +7,6 @@ import Shell from "gi://Shell";
 import St from "gi://St";
 
 import { ensureActorVisibleInScrollView } from "resource:///org/gnome/shell/misc/animationUtils.js";
-import * as BoxPointer from "resource:///org/gnome/shell/ui/boxpointer.js";
 import * as Main from "resource:///org/gnome/shell/ui/main.js";
 import * as PopupMenu from "resource:///org/gnome/shell/ui/popupMenu.js";
 
@@ -329,7 +328,8 @@ export class AllotPopup {
     this.#clearScrollWait();
     this.#resources.hideHover();
     this.#hover.hide();
-    this.#more.menu.close(BoxPointer.PopupAnimation.NONE);
+    // GNOME 51 takes options here; 48 to 50 read the object as no animation too.
+    this.#more.menu.close({ animate: false });
     this.#endDrag();
     this.#releaseModal();
     Main.ctrlAltTabManager.removeGroup(this.#actor);

@@ -77,6 +77,7 @@ const PRACTICES = [
   [/\?\.\(/, "an optional call"],
   [/\b_init\(/, "_init() instead of a constructor"],
   [/typeof [\w.#]+ === "function"/, "a function type check"],
+  [/\.(open|close)\(BoxPointer\./, "a menu animation argument GNOME 51 no longer takes"],
 ];
 const MAX_LINE = 200;
 const MAX_CONSOLE_CALLS = 5;
