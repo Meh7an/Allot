@@ -141,7 +141,7 @@ export default class AllotExtension extends Extension {
     this._files.cancel();
     this._notifier.destroy();
     this._notificationSettings.disconnect(this._notificationSettingsId);
-    this._contextMenu.menu.destroy();
+    this._contextMenu.destroy();
     this._popup.destroy();
     this._indicator.destroy();
     // Closing the popup cancels its confirms, which schedules a tick.
@@ -300,6 +300,7 @@ export default class AllotExtension extends Extension {
    * @param {() => void} then Called once, the first time the signal fires.
    */
   _waitForFirstOpen(source, signal, then) {
+    this._clearFirstOpenWait();
     this._firstOpenWait = {
       source,
       id: source.connect(signal, () => {
@@ -452,9 +453,11 @@ export default class AllotExtension extends Extension {
           this._stopService();
         } else {
           this._stopDialog = confirmStop(question, () => this._stopService());
-          this._stopDialog.connect("destroy", () => {
-            this._stopDialog = null;
-          });
+          if (this._stopDialog !== null) {
+            this._stopDialog.connect("destroy", () => {
+              this._stopDialog = null;
+            });
+          }
         }
         break;
       }

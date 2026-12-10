@@ -170,17 +170,17 @@ const BENCHMARK_CHIP = { label: "Benchmark", tooltip: "Benchmark", isBenchmark: 
  * @param {string} tile
  * @param {boolean} isQueued
  * @param {string | null} exePath
- * @param {Chip} chip
+ * @param {Chip} kindChip
  * @returns {JobCard}
  */
-function base(tile, isQueued, exePath, chip) {
+function base(tile, isQueued, exePath, kindChip) {
     return {
         tile,
         isQueued,
         exePath,
-        chip: chip.label,
-        chipTooltip: chip.tooltip,
-        isBenchmark: chip.isBenchmark,
+        chip: kindChip.label,
+        chipTooltip: kindChip.tooltip,
+        isBenchmark: kindChip.isBenchmark,
         strong: "",
         detail: "",
         detailTooltip: "",

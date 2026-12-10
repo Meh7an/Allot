@@ -223,16 +223,8 @@ export class ValueModel {
      */
     loaded() { }
 }
-/** @extends {ValueModel<boolean>} */
+/** @augments {ValueModel<boolean>} */
 export class SwitchModel extends ValueModel {
-    /**
-     * @param {SettingSpec} spec
-     * @param {ValueHost} host
-     * @param {boolean} value
-     */
-    constructor(spec, host, value) {
-        super(spec, host, value);
-    }
     /** @returns {boolean | undefined} */
     get defaultValue() {
         return this.spec.control.kind === "switch" ? this.spec.control.default : undefined;
@@ -247,7 +239,7 @@ export class SwitchModel extends ValueModel {
  * memory sizes add a unit the user picks. `null` is a value only where the setting can be
  * automatic.
  *
- * @extends {ValueModel<number | null>}
+ * @augments {ValueModel<number | null>}
  */
 export class NumberModel extends ValueModel {
     /**
@@ -446,17 +438,9 @@ export class MemoryModel extends NumberModel {
 /**
  * A list of strings shown as chips, such as the print-only flags; saved on add or remove.
  *
- * @extends {ValueModel<string[]>}
+ * @augments {ValueModel<string[]>}
  */
 export class StringListModel extends ValueModel {
-    /**
-     * @param {SettingSpec} spec
-     * @param {ValueHost} host
-     * @param {string[]} value
-     */
-    constructor(spec, host, value) {
-        super(spec, host, value);
-    }
     /** @returns {string[] | undefined} */
     get defaultValue() {
         return this.spec.control.kind === "string_list" ? this.spec.control.default : undefined;
@@ -525,17 +509,9 @@ export class StringListModel extends ValueModel {
  * A size table, classes or presets: rows edited one at a time in a dialog, each Save written at
  * once.
  *
- * @extends {ValueModel<SizeRow[]>}
+ * @augments {ValueModel<SizeRow[]>}
  */
 export class SizeTableModel extends ValueModel {
-    /**
-     * @param {SettingSpec} spec
-     * @param {ValueHost} host
-     * @param {SizeRow[]} value
-     */
-    constructor(spec, host, value) {
-        super(spec, host, value);
-    }
     /** @returns {Extract<SettingControl, { kind: "size_table" }>} */
     get control() {
         const control = this.spec.control;
@@ -812,17 +788,9 @@ export class RowDraft {
  * The heavy-command rules: an ordered list edited one rule at a time in a dialog, reordered and
  * deleted from each row's menu, and written whole on every change.
  *
- * @extends {ValueModel<HeavyRule[]>}
+ * @augments {ValueModel<HeavyRule[]>}
  */
 export class RuleListModel extends ValueModel {
-    /**
-     * @param {SettingSpec} spec
-     * @param {ValueHost} host
-     * @param {HeavyRule[]} value
-     */
-    constructor(spec, host, value) {
-        super(spec, host, value);
-    }
     /** @returns {Extract<SettingControl, { kind: "rule_list" }>} */
     get control() {
         const control = this.spec.control;
@@ -1060,7 +1028,7 @@ export class PinRow {
  * written whole on every change. Pins are added by answering a resize, so the list has no Add,
  * no reset and no order to change.
  *
- * @extends {ValueModel<ResizePin[]>}
+ * @augments {ValueModel<ResizePin[]>}
  */
 export class PinListModel extends ValueModel {
     /**

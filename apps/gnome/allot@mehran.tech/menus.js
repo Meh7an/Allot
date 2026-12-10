@@ -34,6 +34,10 @@ export class MoreOptionsMenu {
     this.#service.label.text = service.title;
     this.#service.setSensitive(service.action !== "none");
   }
+
+  destroy() {
+    this.menu.destroy();
+  }
 }
 
 /**
@@ -73,5 +77,9 @@ export class PanelContextMenu {
     this.#summary.label.text = summary;
     this.#service.label.text = service.title;
     this.#service.setSensitive(service.action !== "none");
+  }
+
+  destroy() {
+    this.menu.destroy();
   }
 }

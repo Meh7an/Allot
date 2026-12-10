@@ -8,6 +8,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- The GNOME extension's preferences window opens again; since 0.9.0 it showed "Extension Error",
+  because a string in `prefs/tables.js` held a raw line break. A test now parses every script
+  the extension ships.
+- The GNOME extension drops a stop confirmation the shell would not open, and each panel menu
+  class destroys its own menu.
 - On GNOME 51 the GNOME extension's More options menu closes at once with the panel again;
   GNOME 51 takes options instead of an animation value there and faded it out.
 

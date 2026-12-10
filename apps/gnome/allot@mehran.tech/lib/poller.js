@@ -300,8 +300,7 @@ export class DaemonPoller {
       return { ...result, status: "starting" };
     }
     this.#startingUntil = null;
-    const detail =
-      `allotd did not answer within ${START_TIMEOUT_MS / 1000} s; ` + "see logs/allotd.log";
+    const detail = `allotd did not answer within ${START_TIMEOUT_MS / 1000} s; see logs/allotd.log`;
     this.startProblem = detail;
     return { ...result, status: "stopped", detail };
   }

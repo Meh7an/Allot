@@ -46,31 +46,31 @@ export function notificationToggles() {
 }
 /**
  * @param {TraySettings} settings
- * @param {PanelToggle} toggle
+ * @param {PanelToggle} item
  * @returns {boolean}
  */
-export function toggleValue(settings, toggle) {
-    return groupOf(settings, toggle.group)[toggle.key] === true;
+export function toggleValue(settings, item) {
+    return groupOf(settings, item.group)[item.key] === true;
 }
 /**
  * Writes the toggle into `settings`, which the caller then saves.
  *
  * @param {TraySettings} settings
- * @param {PanelToggle} toggle
+ * @param {PanelToggle} item
  * @param {boolean} on
  */
-export function setToggle(settings, toggle, on) {
-    groupOf(settings, toggle.group)[toggle.key] = on;
+export function setToggle(settings, item, on) {
+    groupOf(settings, item.group)[item.key] = on;
 }
 /**
  * Whether the switch can be changed: its parent, if any, is on.
  *
  * @param {TraySettings} settings
- * @param {PanelToggle} toggle
+ * @param {PanelToggle} item
  * @returns {boolean}
  */
-export function toggleEnabled(settings, toggle) {
-    return toggle.parent === null || groupOf(settings, toggle.group)[toggle.parent] === true;
+export function toggleEnabled(settings, item) {
+    return item.parent === null || groupOf(settings, item.group)[item.parent] === true;
 }
 /**
  * One line per toggle that differs from its default, with the default, for Reset Page's

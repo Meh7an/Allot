@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { EXTENSION_DIR, REPO_DIR } from "./support.mjs";
 
@@ -96,6 +98,20 @@ test("shipped scripts follow the review practices a pattern can check", () => {
     assert.equal(long, -1, `${name}:${long + 1} is longer than ${MAX_LINE}`);
     const consoleCalls = text.match(/\bconsole\.\w+\(/g)?.length ?? 0;
     assert.ok(consoleCalls <= MAX_CONSOLE_CALLS, `${name} has ${consoleCalls} console calls`);
+  }
+});
+
+test("every shipped script parses, including the ones no test imports", () => {
+  const files = readdirSync(EXTENSION_DIR, { recursive: true, encoding: "utf8" }).filter(
+    (name) => name.endsWith(".js") || name.endsWith(".mjs"),
+  );
+
+  for (const name of files) {
+    const path = fileURLToPath(new URL(name.replaceAll("\\", "/"), EXTENSION_DIR));
+    assert.doesNotThrow(
+      () => execFileSync(process.execPath, ["--check", path], { stdio: "pipe" }),
+      `${name} does not parse`,
+    );
   }
 });
 

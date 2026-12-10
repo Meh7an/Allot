@@ -304,12 +304,12 @@ function describeRow(actor, name, description) {
  */
 
 /**
- * @param {St.Widget} label
+ * @param {St.Widget} name
  * @param {St.Widget} value
  * @param {import("./lib/accessible-text.js").MeterColumns} columns
  */
-function showColumns(label, value, columns) {
-  label.style = `width: ${columns.label}px;`;
+function showColumns(name, value, columns) {
+  name.style = `width: ${columns.label}px;`;
   value.style = `width: ${columns.value}px;`;
 }
 

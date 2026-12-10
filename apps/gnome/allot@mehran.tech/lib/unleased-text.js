@@ -46,11 +46,11 @@ export function details(session, notice, nowMs) {
 /**
  * Why a session's usage may be missing load, or empty when its measurement is complete.
  *
- * @param {MeasurementGap[]} gaps
+ * @param {MeasurementGap[]} missing
  * @returns {string}
  */
-export function gaps(gaps) {
-  const causes = [...new Set(gaps.map(gapText))];
+export function gaps(missing) {
+  const causes = [...new Set(missing.map(gapText))];
   return causes.length === 0 ? "" : GAPS_PREFIX + causes.join("; ");
 }
 

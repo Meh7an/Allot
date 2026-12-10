@@ -400,8 +400,7 @@ export function pinListRows(context, group, pins) {
         row.subtitle = [pin.project, issue]
           .filter((line) => line !== null && line !== "")
           .map((line) => escaped(line ?? ""))
-          .join("
-");
+          .join("\n");
         editor.describe(issue ?? "", issue !== null);
       });
       return row;
@@ -559,9 +558,9 @@ function ruleRow(item, actions) {
    * @param {boolean} [enabled]
    */
   const action = (name, run, enabled = true) => {
-    const item = new Gio.SimpleAction({ name, enabled });
-    item.connect("activate", run);
-    group.add_action(item);
+    const simple = new Gio.SimpleAction({ name, enabled });
+    simple.connect("activate", run);
+    group.add_action(simple);
   };
   action("edit", actions.edit);
   action("up", actions.up, item.canMoveUp);

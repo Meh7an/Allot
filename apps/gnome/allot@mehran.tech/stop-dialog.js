@@ -10,7 +10,8 @@ import { STOP_CONFIRM_TITLE } from "./lib/service-menu.js";
  *
  * @param {string} description
  * @param {() => void} onStop
- * @returns {ModalDialog.ModalDialog} Destroyed once it closes.
+ * @returns {ModalDialog.ModalDialog | null} Destroyed once it closes; `null` when the shell
+ *   would not let it open.
  */
 export function confirmStop(description, onStop) {
   const dialog = new ModalDialog.ModalDialog();
@@ -29,6 +30,9 @@ export function confirmStop(description, onStop) {
       onStop();
     },
   });
-  dialog.open();
+  if (!dialog.open()) {
+    dialog.destroy();
+    return null;
+  }
   return dialog;
 }

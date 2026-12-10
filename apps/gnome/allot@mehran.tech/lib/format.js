@@ -29,11 +29,11 @@ export function project(cwd) {
 /**
  * Live usage as `7.8 cores · 2.9 GB`.
  *
- * @param {ResourceUsage} usage
+ * @param {ResourceUsage} current
  * @returns {string}
  */
-export function usage(usage) {
-  return `${oneDecimal(usage.cores)} cores · ${gigabytes(usage.ram_mb)} GB`;
+export function usage(current) {
+  return `${oneDecimal(current.cores)} cores · ${gigabytes(current.ram_mb)} GB`;
 }
 
 /**

@@ -441,7 +441,7 @@ export class AllotPopup {
       const theme = St.ThemeContext.get_for_stage(global.stage).get_theme();
       theme.unload_stylesheet(this.#contrastSheet);
     }
-    this.#more.menu.destroy();
+    this.#more.destroy();
     this.#resources.destroy();
     Main.layoutManager.removeChrome(this.#actor);
     this.#actor.destroy();

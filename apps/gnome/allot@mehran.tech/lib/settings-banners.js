@@ -105,8 +105,8 @@ export function settingsBanners(session, pageId, reach, number) {
     banners.push({
       severity: "warning",
       message:
-        "config.toml changed outside Settings. Showing the file's values. " +
-        notSaved(session.conflict, number),
+        "config.toml changed outside Settings. " +
+        `Showing the file's values. ${notSaved(session.conflict, number)}`,
       actions: ["apply_mine", "keep_file_values"],
     });
   }

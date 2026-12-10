@@ -1,10 +1,9 @@
-import Gio from "gi://Gio";
-
 import * as Main from "resource:///org/gnome/shell/ui/main.js";
 import * as MessageTray from "resource:///org/gnome/shell/ui/messageTray.js";
 
 import { APP_NAME } from "./lib/indicator-status.js";
 
+/** @import Gio from "gi://Gio" */
 /** @import { NotificationMessage, NotificationButton } from "./lib/notification-text.js" */
 
 const BUTTON_LABELS = {
