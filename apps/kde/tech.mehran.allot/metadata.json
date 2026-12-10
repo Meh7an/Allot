@@ -7,6 +7,7 @@
                 "Name": "Mehran"
             }
         ],
+        "BugReportUrl": "https://github.com/meh7an/allot/issues",
         "Category": "System Information",
         "Description": "Shows the jobs Allot runs and queues for your Claude Code sessions.",
         "Icon": "allot",

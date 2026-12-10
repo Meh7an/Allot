@@ -70,6 +70,17 @@ test("metadata names the plugin id and the Plasma 6.0 API", () => {
   assert.equal(metadata["X-Plasma-API-Minimum-Version"], "6.0");
 });
 
+test("metadata has the fields Add Widgets and the KDE Store show, and no version", () => {
+  const { KPlugin } = JSON.parse(readFileSync(new URL("metadata.json", PACKAGE_DIR), "utf8"));
+
+  assert.equal(KPlugin.Category, "System Information");
+  assert.equal(KPlugin.License, "MIT OR Apache-2.0");
+  assert.equal(KPlugin.Website, "https://github.com/meh7an/allot");
+  assert.equal(KPlugin.BugReportUrl, "https://github.com/meh7an/allot/issues");
+  // Packaging stamps the release's version; kpackage compares it to decide an upgrade.
+  assert.equal(KPlugin.Version, undefined);
+});
+
 test("every panel state, the header mark and the resize arrows have a recolourable icon", () => {
   const icons = new URL("contents/icons/", PACKAGE_DIR);
   const files = [

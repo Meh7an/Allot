@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- The KDE widget's metadata names its bug tracker (`BugReportUrl`).
+
 ## [0.9.2] - 2026-12-10
 
 ### Fixed

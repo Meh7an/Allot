@@ -933,3 +933,19 @@ would be pushed, with no key:
 ```bash
 gh workflow run distribute.yml -f tag=v0.9.0 -f channel=aur -f aur_dry_run=true
 ```
+
+### The KDE Store listing
+
+The KDE widget is listed on store.kde.org in Plasma 6 Monitoring, which Get New Widgets
+shows. The store has no upload API, so each release's `Manual stores` issue lists the
+`.plasmoid`, its checksum and the steps: add it under the listing's Files with the release's
+version, delete the older file, and set the listing's Version.
+
+Get New Widgets installs into the same folder as `allot install`
+(`~/.local/share/plasma/plasmoids/tech.mehran.allot`), through the same KPackage upgrade as
+`kpackagetool6 -u`, so there is only ever one copy. It replaces the files only when the new
+`KPlugin.Version` is higher, and either way records the widget in
+`~/.local/share/knewstuff3/plasmoids.knsregistry`. From then on `allot update` leaves the widget
+to the store, and the store offers an update whenever the listing's version changes. To hand
+the widget back to `allot update`, remove it in Get New Widgets and install the release's
+`.plasmoid` with `kpackagetool6 -t Plasma/Applet -i`.

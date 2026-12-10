@@ -18,7 +18,7 @@ store() {
   if [ -n "$listing" ]; then
     printf 'Not listed yet (%s), so nothing to do for this release.\n\n' "$listing"
   else
-    printf -- '- [ ] Upload the file below\n- [ ] It passed review and is live\n\n'
+    printf -- '- [ ] Upload the file below\n- [ ] It is live on the store\n\n'
   fi
   printf -- '- File: [%s](%s/%s)\n' "$asset" "$downloads" "$asset"
   printf -- '- SHA-256: `%s`\n' "$sha"
@@ -32,4 +32,11 @@ printf 'Upload it on the upload page while signed in, or from a shell with `gnom
 printf "later, which asks for the account's username and password and prints nothing when it worked.\n\n"
 printf '```sh\ncurl -fLO %s/%s && echo "%s  %s" | sha256sum -c && gnome-extensions upload --accept-tos %s\n```\n\n' \
   "$downloads" "$gnome_zip" "$sha" "$gnome_zip" "$gnome_zip"
-store "KDE Store" "allot-$version-kde-widget.plasmoid" https://store.kde.org/ M3.2
+kde_plasmoid=allot-$version-kde-widget.plasmoid
+store "KDE Store" "$kde_plasmoid" https://store.kde.org/
+printf 'The store has no upload API. Download the file and check it:\n\n'
+printf '```sh\ncurl -fLO %s/%s && echo "%s  %s" | sha256sum -c\n```\n\n' \
+  "$downloads" "$kde_plasmoid" "$sha" "$kde_plasmoid"
+printf "Then, signed in, edit the Allot listing: under Files add it with version %s and delete the\n" "$version"
+printf "older file, set the listing's Version to %s, and save. Get New Widgets offers the update to\n" "$version"
+printf 'everyone who installed it from the store once the version changes.\n'
