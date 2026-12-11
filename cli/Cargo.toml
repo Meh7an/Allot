@@ -26,11 +26,11 @@ pkg-url = "{ repo }/releases/download/v{ version }/allot-{ version }-{ target }.
 pkg-fmt = "zip"
 
 [dependencies]
-allot-client = { version = "0.9.2", path = "../client" }
-allot-core = { version = "0.9.2", path = "../core" }
-allot-sampler = { version = "0.9.2", path = "../sampler" }
-allot-shared = { version = "0.9.2", path = "../shared" }
-allot-updater = { version = "0.9.2", path = "../updater" }
+allot-client = { version = "0.10.0", path = "../client" }
+allot-core = { version = "0.10.0", path = "../core" }
+allot-sampler = { version = "0.10.0", path = "../sampler" }
+allot-shared = { version = "0.10.0", path = "../shared" }
+allot-updater = { version = "0.10.0", path = "../updater" }
 anstream = "1.0.0"
 anstyle = "1.0.14"
 anyhow = "1.0.104"

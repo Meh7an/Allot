@@ -4,7 +4,7 @@ members = ["cli","client","core", "daemon", "mcp", "sampler","shared", "updater"
 exclude = ["spikes"]
 
 [workspace.package]
-version = "0.9.2"
+version = "0.10.0"
 edition = "2024"
 rust-version = "1.99"
 authors = ["Mehran <hi@mehran.tech>"]

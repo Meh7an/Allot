@@ -3,7 +3,7 @@
   "name": "io.github.Meh7an/allot",
   "title": "Allot",
   "description": "Lets Claude Code sessions take turns with heavy jobs. Needs the full Allot install, not just this.",
-  "version": "0.9.2",
+  "version": "0.10.0",
   "repository": {
     "url": "https://github.com/meh7an/allot",
     "source": "github"
