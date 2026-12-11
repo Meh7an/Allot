@@ -786,6 +786,30 @@ predates the file (v0.3.0 and older, which publishing could not start), run `mai
 gh workflow run distribute.yml -f tag=v0.5.0 -f channel=homebrew
 ```
 
+The `npm` job packs from the commit the workflow runs at, so a hand run also takes a fix to
+`npm/pack.mjs` on `main` (as v0.10.0's did).
+
+### Checking a release
+
+What each channel serves, without installing anything (a new npm version can take a minute to
+show):
+
+```bash
+npm view @meh7an/allot dist-tags.latest
+cargo search allot-cli --limit 1
+curl -s https://raw.githubusercontent.com/meh7an/homebrew-allot/main/Formula/allot.rb | grep -m1 url
+curl -s https://raw.githubusercontent.com/meh7an/homebrew-allot/main/Casks/allot-app.rb | grep -m1 version
+curl -s "https://registry.modelcontextprotocol.io/v0/servers?search=io.github.Meh7an/allot" | grep -o '"version":"[^"]*"'
+```
+
+The CI run after publishing installs the new release with both install scripts on every OS, into
+throwaway homes (`install-scripts` jobs). On a real machine, `allot update` (or Update in the tray
+or Allot.app) takes an install to it. npm and cargo can install into a throwaway folder beside a
+real setup: `npm i -g --prefix <dir> @meh7an/allot@<version>`, `cargo install --locked --root
+<dir> allot-cli allotd allot-mcp`. Windows Sandbox on Windows 11 build 26300 enforces code
+integrity and blocks every unsigned binary, Allot's included, so it cannot check the Windows
+packages.
+
 ### The tap's deploy key
 
 The key never expires. To create it or replace it, with the old one then removed from the tap's
@@ -856,9 +880,17 @@ before publishing the next release:
 
 ```bash
 while read -r name tarball <&3; do
-  npm trust github "$name" --file distribute.yml --repo meh7an/allot --allow-publish
+  npm trust github "$name" --file distribute.yml --repo Meh7an/Allot --allow-publish
 done 3< npm-v0.3.0/packages.txt
 ```
+
+npm compares the repository with the one in the run's OIDC token, case and all, and GitHub
+gives it as `Meh7an/Allot` (it gave `meh7an/allot` until v0.6.0). So write it in that case in
+two places: the trust setting, and `REPOSITORY` in `npm/pack.mjs`, which becomes each
+package's `repository.url`. A trust setting in the wrong case fails the publish with
+`ENEEDAUTH`; a `repository.url` in the wrong case fails it with E422 "repository.url ... expected
+to match ... from provenance". `npm trust list <package>` shows a package's settings, and adding
+one it already has answers 409 Conflict.
 
 Once a release has gone through, Settings, Publishing access, "Require two-factor authentication
 and disallow tokens" on each package leaves trusted publishing as the only way in.
@@ -893,18 +925,12 @@ cargo publish --locked -p allotd
 Then, on each crate's Settings, Trusted Publishing, add GitHub with owner `meh7an`, repository
 `allot`, workflow `distribute.yml` and no environment, and revoke the token.
 
-`allot-updater` first goes up with 0.7.0, so it is the one crate whose first version has not been
-published. The `crates` job cannot create it, because a trusted publisher needs the crate to
-exist. Before publishing the 0.7.0 draft, publish it by hand with the crate it depends on at that
-version, and give it its trusted publisher; the job then skips both and publishes the rest:
-
-```bash
-cargo login
-cargo publish --locked -p allot-shared -p allot-updater
-```
-
-A crate's name and version are final once published, so do this from the commit the 0.7.0 tag
-will point at, after CI is green on it.
+`allot-updater` came later: its first version, 0.7.0, went up by hand on its own, and its trusted
+publisher was only added at 0.10.0. Until then every release published the crates before it and
+stopped there with 403 "token is not valid for crate". A crate added to the workspace later needs
+the same: its first version by hand, from the commit its tag will point at, then its trusted
+publisher, before the release that would publish it. crates.io compares the owner and repository
+without case, so `meh7an`/`allot` keeps working.
 
 ### The AUR package
 
