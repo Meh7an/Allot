@@ -84,7 +84,7 @@ pub struct ProfileParams {
     #[serde(default)]
     pub est_secs: Option<u64>,
     /// The fewest cores the job can start with, above 0 and at most its cores; goes with any
-    /// form (default: the class or preset's minimum; a custom profile keeps all its cores).
+    /// form (default: the class or preset's minimum; half a custom profile's cores, at least 1).
     #[serde(default)]
     pub min_cores: Option<f32>,
 }

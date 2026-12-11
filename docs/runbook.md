@@ -315,9 +315,9 @@ The minimum is the first of:
 2. `min_cores` of the class or preset in `config.toml`;
 3. half the class or preset's cores, at least 1 core (all of them under 1 core).
 
-A custom profile without `min_cores` keeps all its cores. `allot classes` shows each minimum
-(light 1, cpu_heavy 4, gpu_heavy 1, mixed 3, cpu_small 1, cpu_medium 2, gpu_small 1, quick 2,
-low_impact 0.25 by default).
+A custom profile without `min_cores` takes rule 3 from its own cores: half of them, at least
+1 core. `allot classes` shows each class and preset minimum (light 1, cpu_heavy 4, gpu_heavy 1,
+mixed 3, cpu_small 1, cpu_medium 2, gpu_small 1, quick 2, low_impact 0.25 by default).
 
 ### Learned estimates
 
@@ -377,8 +377,8 @@ reservations.
   asked for. So only a lease shrunk at its grant or lowered before grows. It takes its own
   overrun plus room free now, and never room the queue head is planned to start in; with less
   room it grows to what fits, rounded down to a tenth.
-- **Never resized:** a `benchmark_exclusive` lease; a lease whose minimum equals its cores, such
-  as a custom profile without `min_cores`; and a sample that may be incomplete: another active
+- **Never resized:** a `benchmark_exclusive` lease; a lease whose minimum equals its cores, as
+  when the request set `min_cores` to its cores; and a sample that may be incomplete: another active
   lease in the same session, no bound command still running, a measurement gap (see Stopping a
   job), or the session missing. An incomplete sample empties the window, so a check needs a
   whole clean window again.

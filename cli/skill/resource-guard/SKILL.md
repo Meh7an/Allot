@@ -120,8 +120,8 @@ cores) suits work that spreads over many cores. Set it when this command differs
 - **A single-threaded job** (one script, one compiler or linker process) needs only 1 core:
   ask for a custom profile with `cores: 1` instead of a class whose minimum is higher.
 
-A custom profile keeps all its cores unless you give `min_cores`, which must be above 0 and
-at most the profile's cores. A queued reason such as "cores: 8.0 requested (at least 4.0),
+A custom profile without `min_cores` gets the same default as a class: half its cores, at
+least 1. `min_cores` must be above 0 and at most the profile's cores. A queued reason such as "cores: 8.0 requested (at least 4.0),
 2.4 free" means even the minimum does not fit yet. Keep waiting as usual; do not release and
 acquire again only to lower the minimum.
 
@@ -287,8 +287,8 @@ settles well below its reservation for a whole averaging window, allotd lowers t
 what it used plus a margin, never below its `min_cores`, and queued jobs can start in the room
 it gave back. When a lowered or shrunk lease then keeps more cores busy than it holds, allotd
 raises it again, never past the cores it asked for and only into room free now. Benchmarks are
-never resized, and neither is a lease whose `min_cores` equals its cores (a custom profile
-without `min_cores`), so set `min_cores` to the cores when fewer would spoil the run. Nothing
+never resized, and neither is a lease whose `min_cores` equals its cores, so set `min_cores`
+to the cores when fewer would spoil the run. Nothing
 limits the command either way: it runs all its threads as before.
 
 You hear about a resize once, as a note after a Bash or PowerShell call or with your next turn:

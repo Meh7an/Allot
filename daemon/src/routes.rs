@@ -1149,8 +1149,8 @@ struct Resolved {
 }
 
 /// Resolves a class or preset through the config and checks the values. The minimum is
-/// `min_cores` when the request names one, else the class or preset's own; a custom profile
-/// without one keeps all its cores.
+/// `min_cores` when the request names one, else the class or preset's own, or for a custom
+/// profile the default minimum, so a custom lease can be lowered like a class's.
 fn resolve_profile(
     config: &Config,
     spec: &ProfileSpec,
@@ -1171,7 +1171,7 @@ fn resolve_profile(
         ProfileSpec::Custom(profile) => (
             Sizing {
                 profile: *profile,
-                min_cores: Some(profile.cores),
+                min_cores: None,
             },
             None,
         ),

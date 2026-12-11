@@ -51,7 +51,7 @@ pub struct CanFitRequest {
     /// How the job would share the machine.
     pub kind: LeaseKind,
     /// The fewest cores the job can start with. Without it the class or preset's minimum
-    /// applies, and a custom profile keeps all its cores.
+    /// applies, and a custom profile's is half its cores, at least 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_cores: Option<f32>,
     /// The command, so the daemon can raise the profile from similar past runs.
@@ -127,7 +127,7 @@ pub struct AcquireRequest {
     /// Resources to reserve.
     pub profile: ProfileSpec,
     /// The fewest cores the job can start with. Without it the class or preset's minimum
-    /// applies, and a custom profile keeps all its cores.
+    /// applies, and a custom profile's is half its cores, at least 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_cores: Option<f32>,
     /// How the lease shares the machine.

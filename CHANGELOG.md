@@ -10,6 +10,13 @@ All notable changes to this project are documented in this file. The format foll
 
 - The KDE widget's metadata names its bug tracker (`BugReportUrl`).
 
+### Changed
+
+- A custom profile without `min_cores` gets the default minimum, half its cores and at least
+  1, like a class or preset. Before, its minimum was all its cores, so a custom lease was never
+  lowered however little it used. It may now also start on fewer cores when the machine is
+  busy; set `min_cores` to its cores to keep the old behavior.
+
 ### Fixed
 
 - On Linux, `allot update` brings the KDE widget and GNOME extension Allot installed up to the

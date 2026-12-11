@@ -874,11 +874,11 @@ async fn test_lease_records_asked_cores_and_resolves_its_minimum() {
     });
     let heavy = ProfileSpec::Class(JobClass::CpuHeavy);
     // 13.6 usable cores: the first build takes 8, the second starts on the 5.6 left, and the
-    // custom job, which keeps all its cores, waits with its full request.
+    // custom job, whose default minimum is half its cores, waits with its full request.
     let cases = [
         (alice(), heavy.clone(), Some(2.5), 8.0, 2.5, 8.0),
         (bob(), heavy, None, 8.0, 4.0, 5.6),
-        (alice(), custom, None, 3.0, 3.0, 3.0),
+        (alice(), custom, None, 3.0, 1.5, 3.0),
     ];
     for (holder, profile, min_cores, asked, min, granted) in cases {
         let request = AcquireRequest {
