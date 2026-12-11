@@ -19,6 +19,7 @@
 mod notice;
 mod post_tool;
 mod prompt;
+mod session_start;
 #[cfg(test)]
 mod test_support;
 
@@ -43,6 +44,7 @@ use serde::{Deserialize, Serialize};
 
 pub use post_tool::post_tool;
 pub use prompt::prompt;
+pub use session_start::session_start;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);

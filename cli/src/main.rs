@@ -31,6 +31,7 @@ mod install;
 #[cfg(windows)]
 mod legacy;
 mod output;
+mod plugin;
 mod probe;
 mod registered;
 mod registration;
@@ -239,17 +240,17 @@ Examples:
     /// live machine samples with `--sample`.
     Probe(probe::ProbeArgs),
     /// Copy the built binaries into ~/.allot/bin and link allot into ~/.local/bin, restart
-    /// allotd on them when it runs, copy the resource-guard skill, install the allot icon
-    /// (Linux), register the MCP server, hooks, and CLAUDE.md rule with Claude Code, set up the
-    /// systemd user unit (Linux) or LaunchAgent (macOS) that starts allotd at login, and print
-    /// what is left.
+    /// allotd on them when it runs, install the allot icon (Linux), install the Claude Code
+    /// plugin (without `claude plugin`: the skill, MCP server, hooks, and CLAUDE.md rule), set
+    /// up the systemd user unit (Linux) or LaunchAgent (macOS) that starts allotd at login, and
+    /// print what is left.
     #[cfg(not(windows))]
     Install {
         /// Directory holding the built allot, allotd, and allot-mcp (default: this
         /// executable's directory, such as target/release).
         #[arg(long, value_name = "DIR")]
         from: Option<PathBuf>,
-        /// Leave Claude Code alone: no skill, MCP server, hooks, or CLAUDE.md rule.
+        /// Leave Claude Code alone: no plugin, skill, MCP server, hooks, or CLAUDE.md rule.
         #[arg(long)]
         no_claude: bool,
         /// Do not set up the systemd user unit (Linux) or LaunchAgent (macOS) that starts
@@ -265,9 +266,9 @@ Examples:
         allow_downgrade: bool,
     },
     /// Copy the built binaries into %USERPROFILE%\.allot\bin, restart allotd on them
-    /// when it runs, install and start the tray app, copy the resource-guard skill, register
-    /// the MCP server, hooks, and CLAUDE.md rule with Claude Code, register the logon task,
-    /// and print what is left.
+    /// when it runs, install and start the tray app, install the Claude Code plugin (without
+    /// `claude plugin`: the skill, MCP server, hooks, and CLAUDE.md rule), register the logon
+    /// task, and print what is left.
     #[cfg(windows)]
     Install {
         /// Directory holding the built allot.exe, allotd.exe, and allot-mcp.exe (default: this
@@ -282,7 +283,7 @@ Examples:
         /// app is installed, unchanged after that).
         #[arg(long, value_name = "STATE")]
         launch_at_logon: Option<Switch>,
-        /// Leave Claude Code alone: no skill, MCP server, hooks, or CLAUDE.md rule.
+        /// Leave Claude Code alone: no plugin, skill, MCP server, hooks, or CLAUDE.md rule.
         #[arg(long)]
         no_claude: bool,
         /// Do not register the scheduled task that starts allotd at logon.
@@ -361,6 +362,8 @@ enum HookEvent {
     PostTool,
     /// UserPromptSubmit: tells Claude the same notices, once, with its next turn.
     Prompt,
+    /// SessionStart, for the plugin: prints the rule into the session's context.
+    SessionStart,
 }
 
 #[cfg(windows)]
@@ -511,6 +514,7 @@ fn main() -> ExitCode {
             HookEvent::PreTool => return hook::pre_tool(),
             HookEvent::PostTool => return hook::post_tool(),
             HookEvent::Prompt => return hook::prompt(),
+            HookEvent::SessionStart => return hook::session_start(),
         },
     };
     match result {

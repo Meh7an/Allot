@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "allot": {
+      "command": "${user_config.bin}/allot-mcp"
+    }
+  }
+}

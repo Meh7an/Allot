@@ -1,7 +1,9 @@
-//! The parts of the setup that live in Claude Code's and the OS's own configuration: the MCP
-//! server, the hooks, the CLAUDE.md rule, and what starts allotd at login. `allot install` sets
-//! them up and `allot uninstall` removes them again. A file is only written when something in it
-//! changes, after a copy of the old one is kept beside it.
+//! The parts of the setup that live in Claude Code's and the OS's own configuration: the
+//! Claude Code plugin, and what starts allotd at login. Where the plugin cannot be installed
+//! (no `claude`, or one too old for `claude plugin`), the setup without it: the MCP server, the
+//! hooks, the CLAUDE.md rule and the skill copy. `allot install` sets them up and `allot
+//! uninstall` removes them again. A file is only written when something in it changes, after a
+//! copy of the old one is kept beside it.
 
 mod autostart;
 mod claude_json;
@@ -10,6 +12,7 @@ mod json;
 #[cfg(target_os = "macos")]
 mod launchd;
 mod mcp;
+mod plugin;
 mod settings;
 #[cfg(target_os = "linux")]
 mod systemd;
@@ -29,7 +32,7 @@ use allot_shared::{
 use anyhow::{Context, bail};
 use serde_json::Value;
 
-use self::claude_md::Added;
+use self::{claude_md::Added, plugin::PluginState};
 use crate::registered::{HOOKS, HookSpec, MCP_NAME, is_allot_hook, mcp_registered, missing_hooks};
 #[cfg(windows)]
 use crate::{legacy, registered::same_path};
@@ -116,28 +119,89 @@ pub struct Inspection {
     pub detail: String,
 }
 
-/// Reads the MCP server, the hooks, the CLAUDE.md rule, the skill copy, and allotd's autostart,
-/// in that order.
-pub fn inspect(paths: &Paths) -> [Inspection; 5] {
-    [
-        inspect_mcp(paths),
-        inspect_hooks(paths),
-        inspect_rule(paths),
-        inspect_skill(paths),
-        inspect_autostart(paths),
-    ]
+/// Reads the plugin, or without it the MCP server, the hooks, the CLAUDE.md rule and the skill
+/// copy, then allotd's autostart, in that order.
+pub fn inspect(paths: &Paths) -> Vec<Inspection> {
+    let mut inspections = match plugin_state(paths) {
+        Some(PluginState::Missing) => vec![
+            inspect_mcp(paths),
+            inspect_hooks(paths),
+            inspect_rule(paths),
+            inspect_skill(paths),
+        ],
+        state => vec![inspect_plugin(paths, state)],
+    };
+    inspections.push(inspect_autostart(paths));
+    inspections
 }
 
-/// What this install has set up, as `allot update` keeps it: Claude Code when any of its steps is
-/// in place, and the autostart when it starts this install's allotd. A step that cannot be read
-/// counts as absent, which only means the update does not set it up again.
+/// What this install has set up, as `allot update` keeps it: Claude Code when the plugin is
+/// enabled or any step of the setup without it is in place, and the autostart when it starts
+/// this install's allotd. A step that cannot be read counts as absent, which only means the
+/// update does not set it up again.
 pub fn current_setup(paths: &Paths) -> Setup {
-    let [mcp, hooks, rule, _skill, autostart] = inspect(paths);
+    let claude = match plugin_state(paths) {
+        Some(PluginState::Ready | PluginState::OtherBin(_)) => true,
+        Some(PluginState::Missing) => [
+            inspect_mcp(paths),
+            inspect_hooks(paths),
+            inspect_rule(paths),
+        ]
+        .iter()
+        .any(|step| step.state == State::Done),
+        Some(PluginState::Disabled) | None => false,
+    };
     Setup {
-        claude: [mcp, hooks, rule]
-            .iter()
-            .any(|step| step.state == State::Done),
-        autostart: autostart.state == State::Done,
+        claude,
+        autostart: inspect_autostart(paths).state == State::Done,
+    }
+}
+
+/// The plugin as `settings.json` has it; `None` when the file cannot be read.
+fn plugin_state(paths: &Paths) -> Option<PluginState> {
+    let settings = read_json(&settings_json(paths))?.unwrap_or_default();
+    Some(plugin::state(&settings, &paths.bin_dir()))
+}
+
+/// The plugin step for `allot doctor`, from its `state` (`None`: unreadable settings).
+fn inspect_plugin(paths: &Paths, state: Option<PluginState>) -> Inspection {
+    let file = settings_json(paths);
+    let bin = paths.bin_dir();
+    let (state, detail) = match state {
+        Some(PluginState::Ready) => (
+            State::Done,
+            format!("plugin {} runs {}", crate::plugin::ID, bin.display()),
+        ),
+        Some(PluginState::Disabled) => (
+            State::Missing,
+            format!(
+                "plugin {} is turned off (claude plugin enable {})",
+                crate::plugin::ID,
+                crate::plugin::ID
+            ),
+        ),
+        Some(PluginState::OtherBin(found)) => (
+            State::Missing,
+            format!(
+                "plugin {}'s bin option is {}, not {}",
+                crate::plugin::ID,
+                found.as_deref().unwrap_or("unset"),
+                bin.display()
+            ),
+        ),
+        Some(PluginState::Missing) => (
+            State::Missing,
+            format!("plugin {} is not installed", crate::plugin::ID),
+        ),
+        None => (
+            State::Unknown,
+            format!("{} cannot be read as JSON", file.display()),
+        ),
+    };
+    Inspection {
+        name: "plugin",
+        state,
+        detail,
     }
 }
 
@@ -176,7 +240,7 @@ fn inspect_hooks(paths: &Paths) -> Inspection {
     let (state, detail) = match missing {
         Ok(missing) if missing.is_empty() => (State::Done, format!("hooks in {}", file.display())),
         Ok(missing) => {
-            let events: Vec<&str> = missing.iter().map(|(event, _)| *event).collect();
+            let events: Vec<&str> = missing.iter().map(|hook| hook.event).collect();
             (
                 State::Missing,
                 format!("{} lacks {}", file.display(), events.join(", ")),
@@ -222,9 +286,9 @@ fn inspect_rule(paths: &Paths) -> Inspection {
 }
 
 fn inspect_skill(paths: &Paths) -> Inspection {
-    let file = skill_dir(paths).join(crate::install::SKILL_FILE);
+    let file = skill_dir(paths).join(SKILL_FILE);
     let (state, detail) = match read_text(&file) {
-        Ok(Some(text)) if text == crate::install::SKILL => {
+        Ok(Some(text)) if text == crate::plugin::SKILL => {
             (State::Done, format!("skill {}", file.display()))
         }
         Ok(Some(_)) => (
@@ -257,8 +321,11 @@ fn inspect_autostart(paths: &Paths) -> Inspection {
     }
 }
 
+/// The skill copy's file name in [`skill_dir`].
+const SKILL_FILE: &str = "SKILL.md";
+
 /// The per-user `resource-guard` skill directory Claude Code loads skills from.
-pub fn skill_dir(paths: &Paths) -> PathBuf {
+fn skill_dir(paths: &Paths) -> PathBuf {
     claude_dir(paths).join("skills").join("resource-guard")
 }
 
@@ -310,7 +377,7 @@ pub struct Setup {
 pub fn register(paths: &Paths, setup: Setup) -> bool {
     let mut steps = Vec::new();
     if setup.claude {
-        steps.extend([register_mcp(paths), add_hooks(paths), import_rule(paths)]);
+        steps.extend(register_claude(paths));
     }
     let claude_changed = steps
         .iter()
@@ -331,12 +398,130 @@ pub fn register(paths: &Paths, setup: Setup) -> bool {
     }
     if claude_changed {
         println!();
-        println!(
-            "Open Claude Code sessions load the MCP server and CLAUDE.md when they start; \
-             restart them. The hooks apply at once."
-        );
+        println!("Open Claude Code sessions load Allot's setup when they start; restart them.");
     }
     autostarted
+}
+
+/// Installs the plugin and removes the setup from before it. Where the plugin cannot be
+/// installed, sets up the MCP server, the hooks, the CLAUDE.md rule and the skill copy instead.
+fn register_claude(paths: &Paths) -> Vec<Step> {
+    let bin = paths.bin_dir();
+    let title = format!("Claude Code plugin {}", crate::plugin::ID);
+    let before = plugin_state(paths);
+    let failure = match plugin::install(&bin) {
+        Ok(true) => None,
+        // Without `claude`, such as under the menu bar app, a plugin in place stays as it is:
+        // the setup without it beside the plugin would run every hook twice.
+        Ok(false) => {
+            return match before {
+                Some(PluginState::Missing) | None => setup_without_plugin(paths, None),
+                Some(PluginState::Ready) => vec![Step::done(title)],
+                Some(PluginState::Disabled) => vec![Step::manual(
+                    State::Missing,
+                    title,
+                    Some("it is turned off".to_owned()),
+                    vec![format!("claude plugin enable {}", crate::plugin::ID)],
+                )],
+                Some(PluginState::OtherBin(_)) => vec![Step::manual(
+                    State::Missing,
+                    title,
+                    Some("claude was not found to point it at this install".to_owned()),
+                    plugin::manual_install(&bin),
+                )],
+            };
+        }
+        Err(error) => Some(error),
+    };
+    let after = plugin_state(paths);
+    let step = match (&after, failure) {
+        (Some(PluginState::Ready), None) if before == after => Step::done(title),
+        (Some(PluginState::Ready), None) => {
+            Step::changed(title, "installed with claude plugin".to_owned())
+        }
+        // A later command failed, such as the update without a network; the plugin works.
+        (Some(PluginState::Ready), Some(error)) => Step::changed(title, format!("{error:#}")),
+        (Some(PluginState::Disabled), _) => Step::manual(
+            State::Missing,
+            title,
+            Some("it is turned off".to_owned()),
+            vec![format!("claude plugin enable {}", crate::plugin::ID)],
+        ),
+        (_, Some(error)) => {
+            // No half-set-up plugin is left beside the setup without it.
+            if after != Some(PluginState::Missing) {
+                let _ = plugin::uninstall();
+            }
+            return setup_without_plugin(paths, Some(error));
+        }
+        (_, None) => Step::manual(
+            State::Unknown,
+            title,
+            Some(format!(
+                "claude plugin succeeded, but {} does not show it enabled for {}",
+                settings_json(paths).display(),
+                bin.display()
+            )),
+            plugin::manual_install(&bin),
+        ),
+    };
+    let ready = step.state == State::Done;
+    let mut steps = vec![step];
+    if ready {
+        steps.extend(remove_setup_without_plugin(paths));
+    }
+    steps
+}
+
+/// The MCP server, the hooks, the CLAUDE.md rule and the skill copy, for a Claude Code without
+/// `claude plugin`; `error` says why the plugin failed when `claude` was found.
+fn setup_without_plugin(paths: &Paths, error: Option<anyhow::Error>) -> Vec<Step> {
+    let mut steps = Vec::new();
+    if let Some(error) = error {
+        steps.push(Step::changed(
+            "Claude Code setup without the plugin".to_owned(),
+            format!("the plugin could not be installed: {error:#}"),
+        ));
+    }
+    steps.extend([
+        register_mcp(paths),
+        add_hooks(paths),
+        import_rule(paths),
+        copy_skill(paths),
+    ]);
+    steps
+}
+
+/// Removes the setup without the plugin, which the plugin replaces; `None` when there was none.
+fn remove_setup_without_plugin(paths: &Paths) -> Option<Step> {
+    let mut undone = Undone::default();
+    undone.setup_without_plugin(paths);
+    let title = "Setup from before the plugin".to_owned();
+    let done = (!undone.done.is_empty()).then(|| undone.done.join("; "));
+    match (done, undone.manual.is_empty()) {
+        (None, true) => None,
+        (Some(done), true) => Some(Step::changed(title, done)),
+        (done, false) => Some(Step::manual(State::Missing, title, done, undone.manual)),
+    }
+}
+
+/// Writes this version's skill to the skill copy.
+fn copy_skill(paths: &Paths) -> Step {
+    let file = skill_dir(paths).join(SKILL_FILE);
+    let title = format!("Skill {}", file.display());
+    match write_if_changed(&file, crate::plugin::SKILL) {
+        Ok(true) => Step::changed(title, "copied the resource-guard skill".to_owned()),
+        Ok(false) => Step::done(title),
+        Err(error) => Step::manual(
+            State::Missing,
+            title,
+            Some(format!("{error:#}")),
+            vec![format!(
+                "Run allot install again once {} can be written.",
+                file.display()
+            )],
+        ),
+    }
 }
 
 fn register_mcp(paths: &Paths) -> Step {
@@ -435,7 +620,7 @@ fn add_hooks(paths: &Paths) -> Step {
         Ok(backup) => {
             let events = missing
                 .iter()
-                .map(|(event, _)| *event)
+                .map(|hook| hook.event)
                 .collect::<Vec<_>>()
                 .join(", ");
             Step::changed(title, format!("added {events}{}", backup_note(backup)))
@@ -453,10 +638,10 @@ fn add_hooks(paths: &Paths) -> Step {
 fn manual_hooks(paths: &Paths, missing: &[HookSpec]) -> Vec<String> {
     let mut lines =
         vec!["Add each entry to the array of its event under \"hooks\" (they load live):".into()];
-    for (event, args) in missing {
-        lines.push(format!("\"{event}\":"));
+    for hook in missing {
+        lines.push(format!("\"{}\":", hook.event));
         lines.extend(
-            settings::hook_entry_text(event, &hook_command(paths), *args)
+            settings::hook_entry_text(hook, &hook_command(paths))
                 .lines()
                 .map(|line| format!("  {line}")),
         );
@@ -546,106 +731,169 @@ fn register_autostart(paths: &Paths) -> Step {
     }
 }
 
-/// Removes the MCP server, the hooks, and the CLAUDE.md import, prints what it removed, and
-/// returns what is left to undo by hand, for [`print_manual_steps`].
+/// Uninstalls the plugin, removes the MCP server, the hooks, the CLAUDE.md import, the skill
+/// copy and allotd's autostart, prints what it removed, and returns what is left to undo by
+/// hand, for [`print_manual_steps`].
 pub fn unregister(paths: &Paths) -> Vec<String> {
-    let mut done = Vec::new();
-    let mut manual = Vec::new();
-
-    match read_json(&claude_json(paths)) {
-        Some(Some(config)) if config["mcpServers"][MCP_NAME].is_null() => {}
-        Some(None) => {}
-        _ => match mcp::remove(MCP_NAME) {
-            Ok(true) => done.push("removed the MCP server".to_owned()),
-            Ok(false) => {
-                let path = claude_json(paths);
-                let removed = read_text(&path).and_then(|text| {
-                    let text = text.unwrap_or_default();
-                    match claude_json::remove_server(&text, MCP_NAME)? {
-                        Some(new) => rewrite(&path, Some(&text), &new).map(|_| true),
-                        None => Ok(false),
-                    }
-                });
-                match removed {
-                    Ok(true) => {
-                        done.push(format!("removed the MCP server from {}", path.display()))
-                    }
-                    Ok(false) => {}
-                    Err(error) => manual.push(format!(
-                        "claude mcp remove --scope user {MCP_NAME} ({error:#})"
-                    )),
-                }
-            }
-            Err(error) => manual.push(format!(
-                "claude mcp remove --scope user {MCP_NAME} ({error:#})"
-            )),
-        },
-    }
-
-    let path = settings_json(paths);
-    let removed = read_text(&path).and_then(|text| {
-        let Some(text) = text else {
-            return Ok(false);
-        };
-        let Some(new) = settings::remove_hooks(&text, &allot_exe(paths))? else {
-            return Ok(false);
-        };
-        rewrite(&path, Some(&text), &new).map(|_| true)
-    });
-    match removed {
-        Ok(true) => done.push(format!("removed the hooks from {}", path.display())),
-        Ok(false) => {}
-        Err(error) => manual.push(format!(
-            "Remove the hook entries that run {} from {} ({error:#})",
-            hook_command(paths),
-            path.display()
-        )),
-    }
-
-    let path = claude_md(paths);
-    let removed = read_text(&path).and_then(|text| {
-        let text = text.unwrap_or_default();
-        match claude_md::remove_import(&text) {
-            Some(new) => rewrite(&path, Some(&text), &new).map(|_| (true, new)),
-            None => Ok((false, text)),
-        }
-    });
-    match removed {
-        Ok((removed, text)) => {
-            if removed {
-                done.push(format!("removed the rule import from {}", path.display()));
-            }
-            if claude_md::has_pasted_rule(&text) {
-                manual.push(format!(
-                    "Remove the allot rule (the \"Shared Machine Resources\" \
-                     section) from {}",
-                    path.display()
-                ));
-            }
-        }
-        Err(error) => manual.push(format!(
-            "Remove the line @{} from {} ({error:#})",
-            claude_md::FILE_NAME,
-            path.display()
-        )),
-    }
-    let rule = rule_file(paths);
-    if let Err(error) = fs::remove_file(&rule)
-        && error.kind() != io::ErrorKind::NotFound
-    {
-        manual.push(format!("Delete {} ({error})", rule.display()));
-    }
-
+    let mut undone = Undone::default();
+    undone.plugin(paths);
+    undone.setup_without_plugin(paths);
     match autostart::remove(paths, &allotd_exe(paths)) {
-        Ok(Some(line)) => done.push(line),
+        Ok(Some(line)) => undone.done.push(line),
         Ok(None) => {}
-        Err(error) => manual.push(format!("{} ({error:#})", autostart::manual_remove(paths))),
+        Err(error) => undone
+            .manual
+            .push(format!("{} ({error:#})", autostart::manual_remove(paths))),
     }
-
-    for line in &done {
+    for line in &undone.done {
         println!("{line}");
     }
-    manual
+    undone.manual
+}
+
+/// What a removal did, and what it left to do by hand.
+#[derive(Debug, Default)]
+struct Undone {
+    done: Vec<String>,
+    manual: Vec<String>,
+}
+
+impl Undone {
+    /// Uninstalls the plugin and its marketplace, when the settings show the plugin.
+    fn plugin(&mut self, paths: &Paths) {
+        if matches!(plugin_state(paths), Some(PluginState::Missing) | None) {
+            return;
+        }
+        let manual = format!("claude plugin uninstall {}", crate::plugin::ID);
+        match plugin::uninstall() {
+            Ok(true) => self
+                .done
+                .push(format!("uninstalled the plugin {}", crate::plugin::ID)),
+            Ok(false) => self
+                .manual
+                .push(format!("{manual} (the claude command was not found)")),
+            Err(error) => self.manual.push(format!("{manual} ({error:#})")),
+        }
+    }
+
+    /// Removes the MCP server, the hooks, the CLAUDE.md import with its rule file, and the
+    /// skill copy.
+    fn setup_without_plugin(&mut self, paths: &Paths) {
+        self.mcp_server(paths);
+        self.hooks(paths);
+        self.rule(paths);
+        self.skill(paths);
+    }
+
+    fn skill(&mut self, paths: &Paths) {
+        let dir = skill_dir(paths);
+        let file = dir.join(SKILL_FILE);
+        match fs::remove_file(&file) {
+            Ok(()) => self
+                .done
+                .push(format!("removed the skill copy {}", file.display())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => self
+                .manual
+                .push(format!("Delete {} ({error})", file.display())),
+        }
+        // Only an empty directory is removed: anything else in it is not ours.
+        let _ = fs::remove_dir(&dir);
+    }
+
+    fn mcp_server(&mut self, paths: &Paths) {
+        match read_json(&claude_json(paths)) {
+            Some(Some(config)) if config["mcpServers"][MCP_NAME].is_null() => {}
+            Some(None) => {}
+            _ => match mcp::remove(MCP_NAME) {
+                Ok(true) => self.done.push("removed the MCP server".to_owned()),
+                Ok(false) => {
+                    let path = claude_json(paths);
+                    let removed = read_text(&path).and_then(|text| {
+                        let text = text.unwrap_or_default();
+                        match claude_json::remove_server(&text, MCP_NAME)? {
+                            Some(new) => rewrite(&path, Some(&text), &new).map(|_| true),
+                            None => Ok(false),
+                        }
+                    });
+                    match removed {
+                        Ok(true) => self
+                            .done
+                            .push(format!("removed the MCP server from {}", path.display())),
+                        Ok(false) => {}
+                        Err(error) => self.manual.push(format!(
+                            "claude mcp remove --scope user {MCP_NAME} ({error:#})"
+                        )),
+                    }
+                }
+                Err(error) => self.manual.push(format!(
+                    "claude mcp remove --scope user {MCP_NAME} ({error:#})"
+                )),
+            },
+        }
+    }
+
+    fn hooks(&mut self, paths: &Paths) {
+        let path = settings_json(paths);
+        let removed = read_text(&path).and_then(|text| {
+            let Some(text) = text else {
+                return Ok(false);
+            };
+            let Some(new) = settings::remove_hooks(&text, &allot_exe(paths))? else {
+                return Ok(false);
+            };
+            rewrite(&path, Some(&text), &new).map(|_| true)
+        });
+        match removed {
+            Ok(true) => self
+                .done
+                .push(format!("removed the hooks from {}", path.display())),
+            Ok(false) => {}
+            Err(error) => self.manual.push(format!(
+                "Remove the hook entries that run {} from {} ({error:#})",
+                hook_command(paths),
+                path.display()
+            )),
+        }
+    }
+
+    fn rule(&mut self, paths: &Paths) {
+        let path = claude_md(paths);
+        let removed = read_text(&path).and_then(|text| {
+            let text = text.unwrap_or_default();
+            match claude_md::remove_import(&text) {
+                Some(new) => rewrite(&path, Some(&text), &new).map(|_| (true, new)),
+                None => Ok((false, text)),
+            }
+        });
+        match removed {
+            Ok((removed, text)) => {
+                if removed {
+                    self.done
+                        .push(format!("removed the rule import from {}", path.display()));
+                }
+                if claude_md::has_pasted_rule(&text) {
+                    self.manual.push(format!(
+                        "Remove the allot rule (the \"Shared Machine Resources\" \
+                     section) from {}",
+                        path.display()
+                    ));
+                }
+            }
+            Err(error) => self.manual.push(format!(
+                "Remove the line @{} from {} ({error:#})",
+                claude_md::FILE_NAME,
+                path.display()
+            )),
+        }
+        let rule = rule_file(paths);
+        if let Err(error) = fs::remove_file(&rule)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            self.manual
+                .push(format!("Delete {} ({error})", rule.display()));
+        }
+    }
 }
 
 /// Removes what Claude Code and Task Scheduler have of the install from before the rename,
@@ -939,13 +1187,13 @@ mod tests {
     const PRE_TOOL: [&str; 2] = ["hook", "pre-tool"];
     const POST_TOOL: [&str; 2] = ["hook", "post-tool"];
 
-    fn entry(event: &str, args: [&str; 2]) -> Value {
-        serde_json::from_str(&settings::hook_entry_text(
-            event,
-            &hook_command(&paths()),
-            args,
-        ))
-        .unwrap()
+    fn entry(event: &str, args: [&'static str; 2]) -> Value {
+        let hook = HOOKS
+            .iter()
+            .find(|hook| hook.event == event)
+            .expect("an event of the plugin");
+        let hook = HookSpec { args, ..*hook };
+        serde_json::from_str(&settings::hook_entry_text(&hook, &hook_command(&paths()))).unwrap()
     }
 
     #[test]
@@ -999,7 +1247,7 @@ mod tests {
     fn test_hooks_cover_both_post_tool_events_and_the_prompt() {
         let events: Vec<_> = HOOKS
             .iter()
-            .map(|(event, args)| (*event, args[1]))
+            .map(|hook| (hook.event, hook.args[1]))
             .collect();
         assert_eq!(
             events,
@@ -1015,8 +1263,8 @@ mod tests {
     #[test]
     fn test_missing_hooks_of_a_missing_file_is_every_hook() {
         let exe = allot_exe(&paths());
-        assert_eq!(missing_hooks(None, &exe).unwrap(), HOOKS);
-        assert_eq!(missing_hooks(Some(""), &exe).unwrap(), HOOKS);
+        assert_eq!(missing_hooks(None, &exe).unwrap(), *HOOKS);
+        assert_eq!(missing_hooks(Some(""), &exe).unwrap(), *HOOKS);
         assert!(missing_hooks(Some("{"), &exe).is_err());
     }
 

@@ -82,7 +82,7 @@ fn push_row(out: &mut String, name: &str, sizing: &Sizing) {
 mod tests {
     use super::*;
 
-    const SKILL: &str = include_str!("../skill/resource-guard/SKILL.md");
+    use crate::plugin::SKILL;
     const BEGIN: &str = "<!-- allot classes: begin -->";
     const END: &str = "<!-- allot classes: end -->";
 
@@ -95,7 +95,7 @@ mod tests {
         assert_eq!(
             skill[start..end].trim(),
             expected.trim(),
-            "cli/skill/resource-guard/SKILL.md is out of date; replace its classes block with:\n\n\
+            "cli/plugin/skills/resource-guard/SKILL.md is out of date; replace its classes block with:\n\n\
              {expected}"
         );
     }

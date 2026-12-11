@@ -9,32 +9,31 @@ use super::{
     HOOKS, HookSpec, is_allot_hook,
     json::{Json, parse, text},
 };
-use crate::registered::tool_matcher;
 
-/// An `event` entry that runs `command` with `args`, keys in the order of Claude Code's
-/// examples; tool events match the Bash and PowerShell tools. Exec form (`args`, no shell), so
-/// the hook's parent is the session's `claude.exe`.
-fn hook_entry(event: &str, command: &str, args: [&str; 2]) -> Json {
-    let hook = Json::object(vec![
+/// The plugin's entry for `hook` with `command` in place of the plugin's, keys in the order of
+/// Claude Code's examples. Exec form (`args`, no shell), so the hook's parent is the session's
+/// `claude.exe`.
+fn hook_entry(hook: &HookSpec, command: &str) -> Json {
+    let handler = Json::object(vec![
         ("type", Json::String("command".to_owned())),
         ("command", Json::String(command.to_owned())),
         (
             "args",
-            Json::Array(args.map(|arg| Json::String(arg.to_owned())).to_vec()),
+            Json::Array(hook.args.map(|arg| Json::String(arg.to_owned())).to_vec()),
         ),
-        ("timeout", Json::Number(10.into())),
+        ("timeout", Json::Number(hook.timeout.into())),
     ]);
     let mut fields = Vec::with_capacity(2);
-    if let Some(matcher) = tool_matcher(event) {
+    if let Some(matcher) = hook.matcher {
         fields.push(("matcher", Json::String(matcher.to_owned())));
     }
-    fields.push(("hooks", Json::Array(vec![hook])));
+    fields.push(("hooks", Json::Array(vec![handler])));
     Json::object(fields)
 }
 
 /// [`hook_entry`] as pretty JSON, for printing.
-pub(super) fn hook_entry_text(event: &str, command: &str, args: [&str; 2]) -> String {
-    serde_json::to_string_pretty(&hook_entry(event, command, args)).unwrap_or_default()
+pub(super) fn hook_entry_text(hook: &HookSpec, command: &str) -> String {
+    serde_json::to_string_pretty(&hook_entry(hook, command)).unwrap_or_default()
 }
 
 /// `settings` (the file's text, empty when it does not exist) with an entry for each of
@@ -52,12 +51,13 @@ pub(super) fn add_hooks(
     let hooks = tree
         .entry("hooks", Json::Object(Vec::new()))
         .context("the file is not a JSON object")?;
-    for &(event, args) in missing {
+    for hook in missing {
+        let event = hook.event;
         hooks
             .entry(event, Json::Array(Vec::new()))
             .and_then(Json::array_mut)
             .with_context(|| format!("\"hooks\" or \"hooks.{event}\" has an unexpected type"))?
-            .push(hook_entry(event, command, args));
+            .push(hook_entry(hook, command));
     }
     text(&tree, settings)
 }
@@ -74,7 +74,7 @@ pub(super) fn remove_hooks(settings: &str, exe: &Path) -> anyhow::Result<Option<
         return Ok(None);
     };
     let mut changed = false;
-    for (event, args) in HOOKS {
+    for &HookSpec { event, args, .. } in HOOKS.iter() {
         let Some(index) = hooks.iter().position(|(name, _)| name == event) else {
             continue;
         };
@@ -167,10 +167,11 @@ mod tests {
         let pre_tool = tree["hooks"]["PreToolUse"].as_array().unwrap();
         assert_eq!(pre_tool.len(), 2);
         assert_eq!(pre_tool[0]["hooks"][0]["command"], "rtk hook");
-        for (event, args) in HOOKS {
+        for hook in HOOKS.iter() {
             assert!(
-                crate::registered::hook_registered(&tree, event, args, &exe()),
-                "{event}"
+                crate::registered::hook_registered(&tree, hook.event, hook.args, &exe()),
+                "{}",
+                hook.event
             );
         }
     }

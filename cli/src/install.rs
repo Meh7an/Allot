@@ -1,7 +1,7 @@
 //! `allot install` and `allot uninstall`: the binaries in `~/.allot/bin`
 //! (`%USERPROFILE%\.allot\bin` on Windows), the tray app in `bin\tray` on Windows, the link
-//! on `PATH` elsewhere, the skill copy, restarting allotd on the new build, and the
-//! registrations with Claude Code and the OS.
+//! on `PATH` elsewhere, restarting allotd on the new build, and the registrations with Claude
+//! Code (the plugin, or the setup without it) and the OS.
 
 use std::{
     fs::{self, OpenOptions},
@@ -35,10 +35,8 @@ const RELEASE_DIR: &str = if cfg!(windows) {
 } else {
     "target/release"
 };
-pub(crate) const SKILL: &str = include_str!("../skill/resource-guard/SKILL.md");
 /// The rule copy older installs left for pasting; the rule is imported into CLAUDE.md now.
 const OLD_RULE_FILE: &str = "claude-md-rule.md";
-pub(crate) const SKILL_FILE: &str = "SKILL.md";
 /// How long to wait for a stopped allotd to exit. Older builds finish open acquire waits first,
 /// which can take a minute.
 const EXIT_WAIT: Duration = Duration::from_secs(90);
@@ -71,7 +69,7 @@ pub struct Options<'a> {
 }
 
 /// Takes over an install from before the rename (Windows), copies the built binaries into the
-/// bin directory, copies the skill, restarts allotd on the new build when it was running,
+/// bin directory, restarts allotd on the new build when it was running,
 /// installs and starts the tray app (Windows), and registers the rest with Claude Code and the
 /// OS, as `options` ask. A failed restart or tray start is reported, not returned: the install
 /// itself is complete by then. An install that fails after it quit the tray app starts the
@@ -130,9 +128,6 @@ pub fn install(options: Options) -> anyhow::Result<()> {
     {
         copy_binaries(&source, &bin)?;
         link_on_path(&paths);
-        if options.setup.claude {
-            copy_skill(&paths)?;
-        }
         #[cfg(target_os = "linux")]
         desktop::install(&paths);
         completions::install(&paths);
@@ -236,13 +231,6 @@ fn unlink_from_path(paths: &Paths) {
     }
 }
 
-fn copy_skill(paths: &Paths) -> anyhow::Result<()> {
-    let skill = registration::skill_dir(paths).join(SKILL_FILE);
-    write_file(&skill, SKILL)?;
-    println!("copied the resource-guard skill to {}", skill.display());
-    Ok(())
-}
-
 /// The folder of a tray app this run quit. Dropped while it still holds one, which a failed
 /// install does, it starts that app again: otherwise no icon is left until the next sign-in,
 /// and no panel to show the failure.
@@ -292,9 +280,6 @@ fn install_on_windows(
     }
 
     copy_binaries(&source, &bin)?;
-    if options.setup.claude {
-        copy_skill(&paths)?;
-    }
     remove_if_present(&paths.root().join(OLD_RULE_FILE))?;
     completions::install();
 
@@ -359,8 +344,8 @@ fn install_tray(
 }
 
 /// Quits and removes the tray app and its Launch at logon entry (Windows), stops allotd,
-/// removes the binaries, the link on `PATH` (Unix), and the skill copy, unregisters what Claude
-/// Code and the OS have, and prints what is left to undo by hand. The database, token, config,
+/// removes the binaries and the link on `PATH` (Unix), unregisters what Claude Code and the OS
+/// have (the skill copy included), and prints what is left to undo by hand. The database, token, config,
 /// settings, and logs stay unless `purge`.
 ///
 /// # Errors
@@ -414,10 +399,6 @@ pub fn uninstall(purge: bool) -> anyhow::Result<()> {
         completions::uninstall(&paths)?;
     }
     in_use.extend(remove_binaries(&bin)?);
-    let skill_dir = registration::skill_dir(&paths);
-    remove_if_present(&skill_dir.join(SKILL_FILE))?;
-    // Only an empty directory is removed: anything else in it is not ours.
-    let _ = fs::remove_dir(&skill_dir);
     remove_if_present(&paths.root().join(OLD_RULE_FILE))?;
     #[cfg(windows)]
     in_use.extend(legacy::clean_up(&paths));
@@ -438,7 +419,7 @@ pub fn uninstall(purge: bool) -> anyhow::Result<()> {
     } else {
         let _ = fs::remove_dir(&bin);
         println!(
-            "removed the binaries and the skill copy; kept the database, token, config, and \
+            "removed the binaries; kept the database, token, config, and \
              logs in {} (`allot uninstall --purge` removes them)",
             paths.root().display()
         );
@@ -646,13 +627,6 @@ pub(crate) fn remove_if_present(path: &Path) -> anyhow::Result<()> {
         }
         _ => Ok(()),
     }
-}
-
-fn write_file(path: &Path, contents: &str) -> anyhow::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    }
-    fs::write(path, contents).with_context(|| format!("writing {}", path.display()))
 }
 
 /// Client options for the install at `paths` that never start allotd. A broken config cannot

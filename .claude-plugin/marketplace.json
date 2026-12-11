@@ -1,0 +1,12 @@
+{
+  "name": "allot",
+  "owner": { "name": "Mehran", "email": "hi@mehran.tech" },
+  "description": "The Allot plugin, which connects Claude Code to an Allot installed on the same machine.",
+  "plugins": [
+    {
+      "name": "allot",
+      "source": "./cli/plugin",
+      "description": "Lets the Claude Code sessions on one machine take turns with heavy jobs through Allot's local daemon. Needs Allot installed (allot install)."
+    }
+  ]
+}

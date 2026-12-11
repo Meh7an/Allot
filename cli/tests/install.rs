@@ -15,9 +15,55 @@ use std::{
     time::Duration,
 };
 
-const SKILL: &str = include_str!("../skill/resource-guard/SKILL.md");
-const RULE: &str = include_str!("../skill/claude-md-rule.md");
+const SKILL: &str = include_str!("../plugin/skills/resource-guard/SKILL.md");
+const RULE: &str = include_str!("../plugin/claude-md-rule.md");
 const BINARIES: [&str; 3] = ["allot.exe", "allotd.exe", "allot-mcp.exe"];
+/// The rule copy older installs left in `.allot`, which an install removes.
+const OLD_RULE_FILE: &str = "claude-md-rule.md";
+/// A stand-in for `claude`, run through `claude.cmd`: logs each call to `claude.log` beside
+/// it, and acts out what Claude Code would write: `plugin configure` enables the plugin in
+/// `~/.claude/settings.json` with the `bin` it reads from stdin, `plugin uninstall` removes it
+/// there, and `mcp remove` drops the server from `~/.claude.json`. Every other call only
+/// succeeds.
+const FAKE_CLAUDE: &str = r#"
+$call = "$($args[0]) $($args[1])"
+$values = if ($call -eq 'plugin configure') { [Console]::In.ReadToEnd().Trim() } else { '' }
+Add-Content -Path (Join-Path $PSScriptRoot 'claude.log') -Value ("$args $values".TrimEnd())
+function Edit-Json($path, $change) {
+    if (Test-Path $path) {
+        $tree = Get-Content $path -Raw | ConvertFrom-Json
+    } else {
+        $tree = New-Object PSObject
+    }
+    & $change $tree
+    New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+    [IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject $tree -Depth 20))
+}
+$settings = Join-Path $env:USERPROFILE '.claude\settings.json'
+switch ($call) {
+    'plugin configure' {
+        $bin = ($values | ConvertFrom-Json).bin
+        Edit-Json $settings {
+            param($tree)
+            $tree | Add-Member -Force enabledPlugins @{ 'allot@allot' = $true }
+            $tree | Add-Member -Force pluginConfigs @{ 'allot@allot' = @{ options = @{ bin = $bin } } }
+        }
+    }
+    'plugin uninstall' {
+        Edit-Json $settings {
+            param($tree)
+            $tree.PSObject.Properties.Remove('enabledPlugins')
+            $tree.PSObject.Properties.Remove('pluginConfigs')
+        }
+    }
+    'mcp remove' {
+        Edit-Json (Join-Path $env:USERPROFILE '.claude.json') {
+            param($tree)
+            if ($tree.mcpServers) { $tree.mcpServers.PSObject.Properties.Remove('allot') }
+        }
+    }
+}
+"#;
 
 /// A home directory with a build output to install from and a config that points at a port
 /// nothing listens on, so no test reaches a real daemon.
@@ -99,11 +145,40 @@ impl Home {
         self.command(args).output().unwrap()
     }
 
-    /// Puts a directory where the installed skill file goes, so a later install fails when it
-    /// copies the skill, after it replaced the binaries.
-    fn block_the_skill_copy(&self) {
-        fs::remove_file(self.skill()).unwrap();
-        fs::create_dir(self.skill()).unwrap();
+    /// Writes [`FAKE_CLAUDE`] and its `claude.cmd`, which exits 1 after each call with `fail`,
+    /// and returns the `.cmd`.
+    fn fake_claude(&self, fail: bool) -> PathBuf {
+        fs::write(self.0.join("fake-claude.ps1"), FAKE_CLAUDE).unwrap();
+        let cmd = self.0.join("claude.cmd");
+        let exit = if fail { "1" } else { "%ERRORLEVEL%" };
+        fs::write(
+            &cmd,
+            format!(
+                "@powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0fake-claude.ps1\" \
+                 %*\r\n@exit /b {exit}\r\n"
+            ),
+        )
+        .unwrap();
+        cmd
+    }
+
+    /// The calls [`FAKE_CLAUDE`] logged, one per line.
+    fn claude_log(&self) -> String {
+        fs::read_to_string(self.0.join("claude.log")).unwrap_or_default()
+    }
+
+    /// Runs `allot` with `args` and `claude` as the claude command.
+    fn allot_with(&self, claude: &Path, args: &[&str]) -> Output {
+        self.command(args)
+            .env("ALLOT_CLAUDE", claude)
+            .output()
+            .unwrap()
+    }
+
+    /// Puts a directory where older installs left a rule copy, so a later install fails when it
+    /// removes that copy, after it replaced the binaries.
+    fn block_the_old_rule_removal(&self) {
+        fs::create_dir(self.app().join(OLD_RULE_FILE)).unwrap();
     }
 
     /// Installs from the build output. The logon task is left out: it is one per user, so a
@@ -241,7 +316,7 @@ fn test_install_copies_binaries_and_skill_and_registers_hooks_and_rule() {
         );
     }
     assert_eq!(fs::read_to_string(home.skill()).unwrap(), SKILL);
-    assert!(!home.app().join("claude-md-rule.md").exists());
+    assert!(!home.app().join(OLD_RULE_FILE).exists());
     assert!(stdout.contains("allotd is not running"), "{stdout}");
     assert!(stdout.contains("no tray app in"), "{stdout}");
     assert!(!home.tray().exists());
@@ -490,7 +565,7 @@ fn test_failed_install_starts_the_tray_app_it_quit_again() {
     let home = Home::new("tray-restart");
     home.add_tray_build();
     home.install();
-    home.block_the_skill_copy();
+    home.block_the_old_rule_removal();
     let running = home.run_held(&home.tray().join("allot-tray.exe"));
 
     let build = home.build();
@@ -518,7 +593,7 @@ fn test_failed_install_starts_the_tray_app_it_quit_again() {
 
     assert_eq!(output.status.code(), Some(1), "{printed}");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("SKILL.md"), "{stderr}");
+    assert!(stderr.contains(OLD_RULE_FILE), "{stderr}");
     assert!(!printed.contains("did not quit"), "{printed}");
     // Only a started stand-in reports this: it exits at once, and that stays a warning.
     assert!(
@@ -532,7 +607,7 @@ fn test_failed_install_leaves_a_tray_app_that_was_not_running_stopped() {
     let home = Home::new("tray-stopped");
     home.add_tray_build();
     home.install();
-    home.block_the_skill_copy();
+    home.block_the_old_rule_removal();
 
     let build = home.build();
     let output = home.allot(&[
@@ -544,7 +619,7 @@ fn test_failed_install_leaves_a_tray_app_that_was_not_running_stopped() {
 
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("SKILL.md"), "{stderr}");
+    assert!(stderr.contains(OLD_RULE_FILE), "{stderr}");
     // Both a start and a failed start say "tray app".
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(!stdout.contains("tray app"), "{stdout}");
@@ -738,4 +813,135 @@ fn test_uninstall_sets_a_running_allot_aside() {
     assert!(!home.bin().join("allotd.exe").exists());
     assert_eq!(old_copies(&home.bin()).len(), 1);
     finish(running);
+}
+
+#[test]
+fn test_install_switches_to_the_plugin_and_uninstall_removes_it() {
+    let home = Home::new("plugin");
+    // No claude: the setup without the plugin.
+    home.install();
+    assert!(home.skill().is_file());
+    let claude = home.fake_claude(false);
+    let build = home.build();
+    let install = [
+        "install",
+        "--from",
+        build.to_str().unwrap(),
+        "--no-logon-task",
+    ];
+
+    let output = home.allot_with(&claude, &install);
+
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("1. [done] Claude Code plugin allot@allot (installed with claude plugin)"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("2. [done] Setup from before the plugin (removed the MCP server"),
+        "{stdout}"
+    );
+    let bin = home.bin();
+    let log = home.claude_log();
+    for call in [
+        "plugin marketplace add meh7an/allot".to_owned(),
+        format!(
+            "plugin install allot@allot --scope user --config bin={}",
+            bin.display()
+        ),
+        "plugin configure allot@allot --values-stdin {\"bin\":".to_owned(),
+        "plugin update allot@allot".to_owned(),
+        "mcp remove --scope user allot".to_owned(),
+    ] {
+        assert!(log.contains(&call), "{call} not in {log}");
+    }
+    let settings = fs::read_to_string(home.claude("settings.json")).unwrap();
+    assert!(!settings.contains("allot.exe"), "{settings}");
+    assert!(settings.contains("allot@allot"), "{settings}");
+    assert!(!home.skill().exists());
+    assert!(!home.claude("allot.md").exists());
+    let claude_md = fs::read_to_string(home.claude("CLAUDE.md")).unwrap_or_default();
+    assert!(!claude_md.contains("@allot.md"), "{claude_md}");
+
+    // A second install finds the plugin in place and has nothing to remove.
+    let output = home.allot_with(&claude, &install);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("1. [done] Claude Code plugin allot@allot\n"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("Setup from before the plugin"), "{stdout}");
+
+    let output = home.allot_with(&claude, &["uninstall"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("uninstalled the plugin allot@allot"),
+        "{stdout}"
+    );
+    let log = home.claude_log();
+    assert!(log.contains("plugin uninstall allot@allot"), "{log}");
+    assert!(log.contains("plugin marketplace remove allot"), "{log}");
+    let settings = fs::read_to_string(home.claude("settings.json")).unwrap();
+    assert!(!settings.contains("allot@allot"), "{settings}");
+}
+
+#[test]
+fn test_install_without_a_working_claude_plugin_writes_the_setup_without_it() {
+    let home = Home::new("plugin-fails");
+    let claude = home.fake_claude(true);
+    let build = home.build();
+
+    let output = home.allot_with(
+        &claude,
+        &[
+            "install",
+            "--from",
+            build.to_str().unwrap(),
+            "--no-logon-task",
+        ],
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("1. [done] Claude Code setup without the plugin (the plugin could not be"),
+        "{stdout}"
+    );
+    // The stand-in fails every call, `claude mcp add` too.
+    assert!(stdout.contains("[todo] MCP server, user scope"), "{stdout}");
+    assert!(stdout.contains("[done] Hooks in"), "{stdout}");
+    assert_eq!(fs::read_to_string(home.skill()).unwrap(), SKILL);
+    assert_eq!(fs::read_to_string(home.claude("allot.md")).unwrap(), RULE);
+    let log = home.claude_log();
+    assert!(log.contains("plugin marketplace add"), "{log}");
+    assert!(!log.contains("plugin install"), "{log}");
+}
+
+#[test]
+fn test_install_without_claude_keeps_a_plugin_in_place_and_adds_no_hooks() {
+    let home = Home::new("plugin-no-claude");
+    let bin = home.bin().display().to_string().replace('\\', "/");
+    fs::create_dir_all(home.claude("")).unwrap();
+    fs::write(
+        home.claude("settings.json"),
+        format!(
+            "{{\"enabledPlugins\": {{\"allot@allot\": true}}, \"pluginConfigs\": \
+             {{\"allot@allot\": {{\"options\": {{\"bin\": \"{bin}\"}}}}}}}}"
+        ),
+    )
+    .unwrap();
+
+    let stdout = home.install();
+
+    assert!(
+        stdout.contains("1. [done] Claude Code plugin allot@allot\n"),
+        "{stdout}"
+    );
+    let settings = fs::read_to_string(home.claude("settings.json")).unwrap();
+    assert!(!settings.contains("\"hooks\""), "{settings}");
+    assert!(!home.skill().exists());
+    assert!(!home.claude("allot.md").exists());
+    assert!(!home.0.join(".claude.json").exists());
 }

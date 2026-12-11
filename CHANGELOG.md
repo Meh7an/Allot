@@ -9,8 +9,21 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - The KDE widget's metadata names its bug tracker (`BugReportUrl`).
+- A Claude Code plugin, `allot@allot`, from this repository's marketplace
+  (`claude plugin install allot@allot --marketplace meh7an/allot`). It carries the skill, the
+  hooks, the MCP server and the rule, and runs the binaries in `~/.allot/bin` through its `bin`
+  option; it carries no binaries of its own.
+- `allot hook session-start`, the plugin's SessionStart hook, which prints the rule into the
+  session.
 
 ### Changed
+
+- `allot install` sets up Claude Code through the plugin: it installs or updates `allot@allot`
+  with `bin` set to its bin folder, and removes the hooks, the user-scope MCP server, the skill
+  copy and the CLAUDE.md import it wrote before. Where `claude plugin` is missing or fails, it
+  writes that setup as before. `allot update` keeps whichever is in place, and
+  `allot uninstall` uninstalls the plugin. The MCP tools are now named
+  `mcp__plugin_allot_allot__*`, so permission rules on `mcp__allot__*` need the new name.
 
 - A custom profile without `min_cores` gets the default minimum, half its cores and at least
   1, like a class or preset. Before, its minimum was all its cores, so a custom lease was never

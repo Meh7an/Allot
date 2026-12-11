@@ -117,7 +117,8 @@ PATH is updated by its own tool, and `allot update` names the command.
 
 ## What a session looks like
 
-Once installed, there is nothing to call by hand. The skill and the CLAUDE.md rule make each session
+Once installed, there is nothing to call by hand. The skill and the rule, which `allot install`
+brings through the [Claude Code plugin](docs/install.md#the-claude-code-plugin), make each session
 lease before a heavy command, and a hook stops the ones that forget. While a session holds a lease,
 every command it runs is tied to the lease, so a script the rules do not recognize keeps its lease
 as long as it runs and can be stopped from the panel. A session that keeps the machine busy with no

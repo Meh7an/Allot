@@ -83,6 +83,15 @@ const PINS: &[Pin] = &[
         stable_only: false,
     },
     install_snippet("docs/install.md"),
+    // The plugin's version tells Claude Code when to update installed copies, so a
+    // pre-release leaves it at the last release.
+    Pin {
+        path: "cli/plugin/.claude-plugin/plugin.json",
+        line_start: "\"version\": \"",
+        open: "\"version\": \"",
+        close: "\"",
+        stable_only: true,
+    },
 ];
 
 /// Sets `new` in every pinned file and refreshes `Cargo.lock`, which the release builds read
@@ -536,6 +545,16 @@ mod tests {
         let text = "version=0.3.0\r\nallotd 0.3.0 (pid 1)\r\n";
         let rewritten = rewrite(pin_for("docs/install.md"), text, "0.4.0").unwrap();
         assert_eq!(rewritten, "version=0.4.0\r\nallotd 0.3.0 (pid 1)\r\n");
+    }
+
+    #[test]
+    fn test_rewrite_plugin_manifest_leaves_other_fields() {
+        let text = "  \"name\": \"allot\",\n  \"version\": \"0.9.2\",\n  \"license\": \"MIT\"\n";
+        let pin = pin_for("cli/plugin/.claude-plugin/plugin.json");
+        assert_eq!(
+            rewrite(pin, text, "0.10.0").unwrap(),
+            "  \"name\": \"allot\",\n  \"version\": \"0.10.0\",\n  \"license\": \"MIT\"\n"
+        );
     }
 
     #[test]

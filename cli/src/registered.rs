@@ -2,32 +2,119 @@
 //! `~/.claude.json` and the hooks in `~/.claude/settings.json`. Paths in those files are
 //! compared the way the OS compares them.
 
-use std::path::Path;
+use std::{fmt, marker::PhantomData, path::Path, sync::LazyLock};
 
 use allot_shared::platform::{PATH_STYLE, PathStyle};
 use anyhow::Context;
+use serde::{
+    Deserialize, Deserializer,
+    de::{MapAccess, Visitor},
+};
 use serde_json::Value;
+
+use crate::plugin;
 
 /// The name the MCP server is registered under.
 pub const MCP_NAME: &str = "allot";
 
-/// A hook entry `settings.json` needs: the event and the `allot` arguments it runs.
-pub type HookSpec = (&'static str, [&'static str; 2]);
+/// The event the plugin prints the rule from. The setup without the plugin imports the rule
+/// into CLAUDE.md instead, so it leaves this hook out.
+const SESSION_START: &str = "SessionStart";
 
-/// Every hook entry: the lease check before a call, the notices after one, and the notices
-/// before a turn.
-pub const HOOKS: [HookSpec; 4] = [
-    ("PreToolUse", ["hook", "pre-tool"]),
-    ("PostToolUse", ["hook", "post-tool"]),
-    ("PostToolUseFailure", ["hook", "post-tool"]),
-    ("UserPromptSubmit", ["hook", "prompt"]),
-];
+/// A hook entry `settings.json` needs: the event, the tools it matches, the `allot` arguments
+/// it runs, and its timeout in seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HookSpec {
+    pub event: &'static str,
+    pub matcher: Option<&'static str>,
+    pub args: [&'static str; 2],
+    pub timeout: u64,
+}
 
-/// The tools an `event` entry matches, or `None` for an event that is not about a tool call
-/// and takes no matcher.
-pub fn tool_matcher(event: &str) -> Option<&'static str> {
-    matches!(event, "PreToolUse" | "PostToolUse" | "PostToolUseFailure")
-        .then_some("Bash|PowerShell")
+/// Every hook entry of the setup without the plugin, in the plugin's order: the lease check
+/// before a call, the notices after one, and the notices before a turn.
+pub static HOOKS: LazyLock<Vec<HookSpec>> = LazyLock::new(|| {
+    plugin_hooks(plugin::HOOKS)
+        .expect("a test checks cli/plugin/hooks/hooks.json")
+        .into_iter()
+        .filter(|hook| hook.event != SESSION_START)
+        .collect()
+});
+
+/// The plugin's hooks file, in its shape.
+#[derive(Deserialize)]
+struct HooksFile<'a> {
+    #[serde(borrow, deserialize_with = "in_file_order")]
+    hooks: Vec<(&'a str, Vec<HookGroup<'a>>)>,
+}
+
+#[derive(Deserialize)]
+struct HookGroup<'a> {
+    #[serde(borrow)]
+    matcher: Option<&'a str>,
+    #[serde(borrow)]
+    hooks: Vec<Handler<'a>>,
+}
+
+#[derive(Deserialize)]
+struct Handler<'a> {
+    #[serde(borrow)]
+    command: &'a str,
+    #[serde(borrow)]
+    args: [&'a str; 2],
+    timeout: u64,
+}
+
+/// Every hook of a hooks file in the file's order, each checked to run the plugin's command.
+fn plugin_hooks(text: &'static str) -> anyhow::Result<Vec<HookSpec>> {
+    let file: HooksFile<'static> = serde_json::from_str(text).context("parsing hooks.json")?;
+    let mut hooks = Vec::new();
+    for (event, groups) in file.hooks {
+        for group in groups {
+            for handler in group.hooks {
+                anyhow::ensure!(
+                    handler.command == plugin::HOOK_COMMAND,
+                    "the {event} hook runs {}, not {}",
+                    handler.command,
+                    plugin::HOOK_COMMAND
+                );
+                hooks.push(HookSpec {
+                    event,
+                    matcher: group.matcher,
+                    args: handler.args,
+                    timeout: handler.timeout,
+                });
+            }
+        }
+    }
+    Ok(hooks)
+}
+
+/// A JSON object as its entries in file order (a map type would sort them).
+fn in_file_order<'de, D, V>(deserializer: D) -> Result<Vec<(&'de str, V)>, D::Error>
+where
+    D: Deserializer<'de>,
+    V: Deserialize<'de>,
+{
+    struct Entries<V>(PhantomData<V>);
+
+    impl<'de, V: Deserialize<'de>> Visitor<'de> for Entries<V> {
+        type Value = Vec<(&'de str, V)>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            formatter.write_str("an object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut entries = Vec::new();
+            while let Some(entry) = map.next_entry()? {
+                entries.push(entry);
+            }
+            Ok(entries)
+        }
+    }
+
+    deserializer.deserialize_map(Entries(PhantomData))
 }
 
 /// Whether `~/.claude.json` registers the MCP server, at user scope, to run `exe`.
@@ -73,8 +160,9 @@ pub fn missing_hooks(settings: Option<&str>, exe: &Path) -> anyhow::Result<Vec<H
         _ => Value::Null,
     };
     Ok(HOOKS
-        .into_iter()
-        .filter(|&(event, args)| !hook_registered(&settings, event, args, exe))
+        .iter()
+        .filter(|hook| !hook_registered(&settings, hook.event, hook.args, exe))
+        .copied()
         .collect())
 }
 
@@ -193,7 +281,41 @@ mod tests {
         });
         let missing = missing_hooks(Some(&settings.to_string()), &exe).unwrap();
         assert_eq!(missing, HOOKS[1..]);
-        assert_eq!(missing_hooks(None, &exe).unwrap(), HOOKS);
+        assert_eq!(missing_hooks(None, &exe).unwrap(), *HOOKS);
         assert!(missing_hooks(Some("{"), &exe).is_err());
+    }
+
+    #[test]
+    fn test_plugin_hooks_file_parses_in_order_and_runs_the_plugin_command() {
+        let events: Vec<_> = plugin_hooks(plugin::HOOKS)
+            .unwrap()
+            .iter()
+            .map(|hook| (hook.event, hook.matcher, hook.args[1]))
+            .collect();
+        let tools = Some("Bash|PowerShell");
+        assert_eq!(
+            events,
+            [
+                ("SessionStart", None, "session-start"),
+                ("PreToolUse", tools, "pre-tool"),
+                ("PostToolUse", tools, "post-tool"),
+                ("PostToolUseFailure", tools, "post-tool"),
+                ("UserPromptSubmit", None, "prompt"),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_setup_without_the_plugin_leaves_out_session_start() {
+        assert_eq!(HOOKS.len(), 4);
+        assert!(HOOKS.iter().all(|hook| hook.event != SESSION_START));
+    }
+
+    #[test]
+    fn test_plugin_hooks_refuses_another_command() {
+        let text = r#"{ "hooks": { "PreToolUse": [ { "hooks": [
+            { "type": "command", "command": "/usr/bin/allot", "args": ["hook", "pre-tool"],
+              "timeout": 10 } ] } ] } }"#;
+        assert!(plugin_hooks(text).is_err());
     }
 }

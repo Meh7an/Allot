@@ -1,12 +1,13 @@
 //! Registers the MCP server through Claude Code's own `claude mcp` commands rather than by
-//! editing `~/.claude.json`, which running sessions rewrite all the time.
+//! editing `~/.claude.json`, which running sessions rewrite all the time. Its [`claude`] runs
+//! the `claude plugin` commands too.
 
 use std::{
     env,
     ffi::{OsStr, OsString},
-    io,
+    io::{self, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
 };
 
 use anyhow::{Context, bail};
@@ -26,15 +27,18 @@ pub(super) fn add(exe: &Path, replace: bool) -> anyhow::Result<bool> {
     if replace && !remove(MCP_NAME)? {
         return Ok(false);
     }
-    claude(&[
-        "mcp".as_ref(),
-        "add".as_ref(),
-        "--scope".as_ref(),
-        "user".as_ref(),
-        MCP_NAME.as_ref(),
-        "--".as_ref(),
-        exe.as_os_str(),
-    ])
+    claude(
+        &[
+            "mcp".as_ref(),
+            "add".as_ref(),
+            "--scope".as_ref(),
+            "user".as_ref(),
+            MCP_NAME.as_ref(),
+            "--".as_ref(),
+            exe.as_os_str(),
+        ],
+        None,
+    )
 }
 
 /// `claude mcp remove` at user scope for the server called `name`. Returns false when `claude`
@@ -44,18 +48,25 @@ pub(super) fn add(exe: &Path, replace: bool) -> anyhow::Result<bool> {
 ///
 /// Fails when the command fails.
 pub(super) fn remove(name: &str) -> anyhow::Result<bool> {
-    claude(&[
-        "mcp".as_ref(),
-        "remove".as_ref(),
-        "--scope".as_ref(),
-        "user".as_ref(),
-        name.as_ref(),
-    ])
+    claude(
+        &[
+            "mcp".as_ref(),
+            "remove".as_ref(),
+            "--scope".as_ref(),
+            "user".as_ref(),
+            name.as_ref(),
+        ],
+        None,
+    )
 }
 
-/// Runs `claude` with `args`: the native install (`claude.exe`), then the npm one
-/// (`claude.cmd`), unless [`CLAUDE_VAR`] names one. Returns false when none is found.
-fn claude(args: &[&OsStr]) -> anyhow::Result<bool> {
+/// Runs `claude` with `args` and `input` on stdin: the native install (`claude.exe`), then the
+/// npm one (`claude.cmd`), unless [`CLAUDE_VAR`] names one. Returns false when none is found.
+///
+/// # Errors
+///
+/// Fails when the command cannot run or exits with an error.
+pub(super) fn claude(args: &[&OsStr], input: Option<&str>) -> anyhow::Result<bool> {
     let programs: Vec<OsString> = match env::var_os(CLAUDE_VAR) {
         Some(program) => vec![program],
         None => vec!["claude".into(), "claude.cmd".into()],
@@ -66,11 +77,7 @@ fn claude(args: &[&OsStr]) -> anyhow::Result<bool> {
         .collect::<Vec<_>>()
         .join(" ");
     for program in programs {
-        let output = match Command::new(&program)
-            .args(args)
-            .stdin(Stdio::null())
-            .output()
-        {
+        let output = match run(&program, args, input) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             result => result.with_context(|| format!("running claude {shown}"))?,
         };
@@ -87,4 +94,27 @@ fn claude(args: &[&OsStr]) -> anyhow::Result<bool> {
         return Ok(true);
     }
     Ok(false)
+}
+
+/// `program` with `args`, writing `input` to its stdin (closed at once without one), and its
+/// output once it exits. A program that exits before reading its input breaks the pipe; its
+/// exit status then tells what happened.
+fn run(program: &OsStr, args: &[&OsStr], input: Option<&str>) -> io::Result<Output> {
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take())
+        && let Err(error) = stdin.write_all(input.as_bytes())
+        && error.kind() != io::ErrorKind::BrokenPipe
+    {
+        return Err(error);
+    }
+    child.wait_with_output()
 }

@@ -54,7 +54,7 @@ SolidCompression=yes
 LicenseFile=..\LICENSE-MIT
 
 [Tasks]
-Name: claude; Description: "Set up Claude Code: the MCP server, hooks, resource-guard skill, and CLAUDE.md rule"
+Name: claude; Description: "Set up Claude Code: the Allot plugin with its skill, hooks, MCP server and rule"
 Name: launchatlogon; Description: "Start the tray app when I sign in"
 
 [Files]

@@ -101,14 +101,14 @@ pub fn doctor(json: bool) -> anyhow::Result<()> {
     ];
     checks.extend(check_config_and_daemon(&paths));
     // Warnings, not failures: `--no-claude` and `--no-autostart` leave these out on purpose.
-    checks.extend(
-        registration::inspect(&paths).map(|inspection| match inspection.state {
+    checks.extend(registration::inspect(&paths).into_iter().map(
+        |inspection| match inspection.state {
             State::Done => Check::ok(inspection.name, inspection.detail),
             State::Missing | State::Unknown => {
                 Check::problem(inspection.name, Outcome::Warn, inspection.detail, REINSTALL)
             }
-        }),
-    );
+        },
+    ));
     if json {
         print_json(&checks)?;
     } else {

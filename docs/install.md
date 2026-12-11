@@ -110,14 +110,17 @@ The setup:
   allotd at another priority is registered again at normal priority;
 - puts the tray app in `bin\tray`, starts it, sets its Launch at logon, and adds it to the
   Start menu;
-- copies the `resource-guard` skill to `~/.claude/skills/resource-guard/`;
-- registers the MCP server at user scope, with `claude mcp add` when `claude` is on `PATH` and
-  otherwise in `~/.claude.json` directly;
-- adds the PreToolUse, PostToolUse, PostToolUseFailure, and UserPromptSubmit hooks to
-  `~/.claude/settings.json`;
-- writes the rule to `~/.claude/allot.md` and imports it into `~/.claude/CLAUDE.md`
-  with the line `@allot.md`. A copy of the rule pasted by hand before is replaced
-  by that line;
+- installs the [Claude Code plugin](#the-claude-code-plugin) `allot@allot` at user scope with
+  `claude plugin`, or updates it, with its `bin` option set to `%USERPROFILE%\.allot\bin`. It
+  brings the `resource-guard` skill, the MCP server, the hooks, and the rule. The hooks, MCP
+  server, skill copy and CLAUDE.md import that earlier installs wrote are removed;
+- where `claude plugin` is missing or fails (no `claude` on `PATH`, or one too old), writes that
+  setup instead: copies the skill to `~/.claude/skills/resource-guard/`, registers the MCP
+  server at user scope (with `claude mcp add`, or in `~/.claude.json` directly), adds the
+  PreToolUse, PostToolUse, PostToolUseFailure, and UserPromptSubmit hooks to
+  `~/.claude/settings.json`, and writes the rule to `~/.claude/allot.md`, imported into
+  `~/.claude/CLAUDE.md` with the line `@allot.md` (a copy of the rule pasted by hand before is
+  replaced by that line);
 - puts `%USERPROFILE%\.allot\bin` on your user `PATH` (setups after 0.3.0), so `allot` runs in
   any terminal opened afterwards; uninstalling takes it off again;
 - adds Allot to Apps & features, for uninstalling.
@@ -129,7 +132,7 @@ Check it with:
 
 ```powershell
 ~\.allot\bin\allot.exe status
-claude mcp get allot
+~\.allot\bin\allot.exe doctor
 ```
 
 The 0.3.0 setup leaves `PATH` alone: to type `allot` anywhere with it, add
@@ -185,7 +188,8 @@ Then start a new Claude session. The folder can be deleted afterwards. The insta
   `~/.local/bin` when that folder exists and has no other `allot`;
 - sets up the systemd user unit `allotd.service`, which starts allotd when you log in;
 - installs the `allot` icon into `~/.local/share/icons/hicolor`;
-- sets up Claude Code the way the Windows setup does (skill, MCP server, hooks, and the rule).
+- sets up Claude Code the way the Windows setup does (the plugin, or without `claude plugin`
+  the skill, MCP server, hooks, and rule).
 
 `allot install --help` lists its options (`--no-claude`, `--no-autostart`), and it prints `[done]`
 for each step, or `[todo]` with what to do by hand. Run a newer package's `allot install` the same
@@ -263,7 +267,8 @@ Claude session. The install:
   `~/.local/bin` when that folder exists and has no other `allot`;
 - sets up the LaunchAgent `tech.mehran.allotd`, which starts allotd when you log in, and
   restarts allotd on the new build;
-- sets up Claude Code the way the Windows setup does (skill, MCP server, hooks, and the rule).
+- sets up Claude Code the way the Windows setup does (the plugin, or without `claude plugin`
+  the skill, MCP server, hooks, and rule).
 
 Its output is in `~/.allot/logs/app-update.log`. The app never replaces a newer allotd. When a
 later start finds an older one, such as after an `allot install` from an older release, the
@@ -305,6 +310,26 @@ target/release/allot install
 cd apps/macos && xcodegen generate
 xcodebuild -project Allot.xcodeproj -scheme Allot -configuration Release -derivedDataPath build build
 ```
+
+## The Claude Code plugin
+
+Claude Code gets Allot through the plugin `allot@allot`, from the marketplace in this repository.
+It carries the `resource-guard` skill, the `allot` MCP server, the hooks for the Bash and
+PowerShell tools, and a SessionStart hook that prints the rule into each session. It carries no
+binaries: its hooks and MCP server run the programs in the folder its `bin` option names, so
+Allot has to be installed first. `allot install` installs the plugin and sets `bin`; to do it
+by hand:
+
+```bash
+claude plugin install allot@allot --marketplace meh7an/allot --config bin=$HOME/.allot/bin
+```
+
+On Windows, `bin` is `%USERPROFILE%\.allot\bin`. `allot install` and `allot update` also run
+`claude plugin update allot@allot`, since Claude Code does not update plugins from other
+marketplaces by itself. The plugin's MCP tools are named `mcp__plugin_allot_allot__*`, so a
+permission rule for them reads `mcp__plugin_allot_allot__*`. It runs only on a machine with
+Allot installed, so it is not listed in Anthropic's plugin directory, and claude.ai and Cowork
+cannot use it.
 
 ## Shell completions and the man page
 
@@ -471,7 +496,8 @@ after a downgrade.
 ### Keeping your choices
 
 Over an install that is already there, `allot install --keep-setup` sets up only what that install
-had: the Claude Code integration (skill, MCP server, hooks and rule) and allotd's autostart (the
+had: the Claude Code integration (the plugin, or the skill, MCP server, hooks and rule) and
+allotd's autostart (the
 systemd unit, the LaunchAgent, or the logon task). A first install sets up both, unless you pass
 `--no-claude` or `--no-autostart`, which still win. The menu bar app passes `--keep-setup` for
 every update, and `allot update` does the same job its own way, so an update never brings back
@@ -530,8 +556,9 @@ it, as above, upgrades it.
 
 On Windows, uninstall Allot in Settings > Apps > Installed apps. It asks whether to delete your
 data too, then quits and removes the tray app with its Launch at logon entry and Start menu
-shortcut, removes the MCP server, the hooks, the CLAUDE.md import, and the scheduled task,
-stops allotd, and removes the binaries and the skill copy. A copy of the rule pasted into
+shortcut, uninstalls the plugin and its marketplace, removes the MCP server, the hooks, the
+CLAUDE.md import, the skill copy and the scheduled task, stops allotd, and removes the
+binaries. A copy of the rule pasted into
 CLAUDE.md by hand is left for you to delete.
 
 Without the setup, run `allot.exe uninstall` from the extracted release or the build output, not
