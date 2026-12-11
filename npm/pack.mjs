@@ -21,7 +21,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const NAME = "@meh7an/allot";
-const REPOSITORY = "meh7an/allot";
+// In GitHub's own case: npm compares it, case and all, with the repository in the provenance.
+const REPOSITORY = "Meh7an/Allot";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LICENSES = ["LICENSE-MIT", "LICENSE-APACHE"];
 const BINARIES = ["allot", "allotd", "allot-mcp"];
