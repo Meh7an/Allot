@@ -10,6 +10,13 @@ All notable changes to this project are documented in this file. The format foll
 
 - The KDE widget's metadata names its bug tracker (`BugReportUrl`).
 
+### Fixed
+
+- On Linux, `allot update` brings the KDE widget and GNOME extension Allot installed up to the
+  installed version even when allot itself is current, so a panel that re-running `install.sh`
+  left behind no longer stays old. `allot install` names such a panel and points at
+  `allot update`; copies a store installed are still left to their store.
+
 ## [0.9.2] - 2026-12-10
 
 ### Fixed

@@ -2,7 +2,8 @@
 //! installs it over `~/.allot/bin` (through the release's own `allot install` on Linux and macOS,
 //! through its setup on Windows), the panels Allot owns on Linux, and through Allot.app on a Mac
 //! that has an app which takes the hand-off. What a run does is recorded in
-//! `~/.allot/update-install.json` for allotd.
+//! `~/.allot/update-install.json` for allotd. On Linux, a current install whose panels Allot owns
+//! are older (a reinstall of the same version brings no panel files) gets only its panels.
 
 use std::{cmp::Ordering, fs, io::ErrorKind, path::Path};
 
@@ -35,7 +36,7 @@ mod outcome;
     not(target_os = "linux"),
     allow(dead_code, reason = "tested on every OS, used on Linux")
 )]
-mod panels;
+pub(crate) mod panels;
 #[cfg(any(windows, test))]
 #[cfg_attr(
     not(windows),
@@ -47,7 +48,7 @@ mod setup;
     not(unix),
     allow(dead_code, reason = "tested on every OS, used on Linux and macOS")
 )]
-mod unix;
+pub(crate) mod unix;
 
 use lock::RunLock;
 use outcome::Record;
@@ -80,6 +81,9 @@ struct Job<'a> {
 /// What the request comes to.
 enum Choice {
     Install(Release),
+    /// The installed release, for the panels Allot owns that are older than it.
+    #[cfg(target_os = "linux")]
+    Panels(Release),
     /// Nothing to install; the line says why.
     Nothing(String),
 }
@@ -101,6 +105,8 @@ pub fn update(options: Options) -> anyhow::Result<()> {
     }
     let release = match choose(&paths, &updater, &installed, &options)? {
         Choice::Install(release) => release,
+        #[cfg(target_os = "linux")]
+        Choice::Panels(release) => return catch_up_panels(&paths, &updater, &release),
         Choice::Nothing(line) => {
             println!("{line}");
             print_path_notice(&paths);
@@ -152,15 +158,40 @@ fn choose(
             if pin_changes(installed, pin, options.allow_downgrade, &bin)? {
                 Choice::Install(updater.release(pin.clone()))
             } else {
-                Choice::Nothing(format!("allot {installed} is already installed"))
+                nothing_new(
+                    paths,
+                    Some(updater.release(pin.clone())),
+                    format!("allot {installed} is already installed"),
+                )
             },
         );
     }
     match updater.check(installed)? {
         Check::Newer(release) => Ok(Choice::Install(release)),
-        Check::NotNewer { latest } => Ok(Choice::Nothing(up_to_date(installed, latest.as_ref()))),
+        Check::NotNewer { latest } => {
+            let line = up_to_date(installed, latest.as_ref());
+            // A build newer than the latest release has no release to take panels from.
+            let current = latest.filter(|release| release.version == *installed);
+            Ok(nothing_new(paths, current, line))
+        }
         other => bail!("the lookup found something this allot does not know: {other:?}"),
     }
+}
+
+/// Nothing to install, with `line` saying so; on Linux, the panels Allot owns when they are
+/// older than `current`, the release of the installed version.
+#[cfg(target_os = "linux")]
+fn nothing_new(paths: &Paths, current: Option<Release>, line: String) -> Choice {
+    match current {
+        Some(release) if panels::any_behind(paths, &release.version) => Choice::Panels(release),
+        _ => Choice::Nothing(line),
+    }
+}
+
+/// Nothing to install, with `line` saying so: only Linux has panels to catch up.
+#[cfg(not(target_os = "linux"))]
+fn nothing_new(_paths: &Paths, _current: Option<Release>, line: String) -> Choice {
+    Choice::Nothing(line)
 }
 
 fn up_to_date(installed: &Version, latest: Option<&Release>) -> String {
@@ -271,7 +302,7 @@ fn run(job: &Job) -> anyhow::Result<()> {
     match install(job).and_then(|notes| verify(job).map(|()| notes)) {
         Ok(notes) => {
             record.succeeded(&notes);
-            remove_downloads(job);
+            remove_downloads(job.paths, &job.release.version);
             println!("allot is now {}", job.release.version);
             for note in &notes {
                 println!("note: {note}");
@@ -284,6 +315,23 @@ fn run(job: &Job) -> anyhow::Result<()> {
             Err(error)
         }
     }
+}
+
+/// Brings the panels Allot owns up to `release`, the installed version. Kept out of the outcome
+/// record, which allotd reads only for a version newer than its own.
+#[cfg(target_os = "linux")]
+fn catch_up_panels(paths: &Paths, updater: &Updater, release: &Release) -> anyhow::Result<()> {
+    let _lock = RunLock::take(paths)?;
+    println!(
+        "allot {} is up to date; bringing its panels to that version",
+        release.version
+    );
+    for note in panels::catch_up(paths, updater, release) {
+        println!("note: {note}");
+    }
+    remove_downloads(paths, &release.version);
+    print_path_notice(paths);
+    Ok(())
 }
 
 /// Checks that the install holds the release, which the setup's exit code cannot promise.
@@ -322,8 +370,8 @@ fn clean_old_downloads(job: &Job) {
     }
 }
 
-fn remove_downloads(job: &Job) {
-    let folder = folder::of(job.paths, &job.release.version);
+fn remove_downloads(paths: &Paths, version: &Version) {
+    let folder = folder::of(paths, version);
     match fs::remove_dir_all(&folder) {
         Err(error) if error.kind() != ErrorKind::NotFound => {
             println!("warning: {} was not removed ({error})", folder.display());

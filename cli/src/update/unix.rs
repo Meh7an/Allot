@@ -10,12 +10,18 @@ use anyhow::{Context, bail};
 
 use crate::{guard::ALLOW_DOWNGRADE_VAR, registration::Setup};
 
+/// Set by `allot update` for the release's `allot install`, which then does not point at
+/// `allot update` for older panels: the update replaces them itself right after. A variable, as
+/// a flag would stop a release from before it.
+pub(crate) const PANELS_BY_UPDATE_VAR: &str = "ALLOT_PANELS_BY_UPDATE";
+
 /// The release's own `allot install --from <its folder>`, keeping what `setup` says this install
 /// has. The downgrade override goes by environment variable, because a release from before the
 /// guard does not know the flag.
 fn installer(root: &Path, setup: Setup, allow_downgrade: bool) -> Command {
     let mut command = Command::new(exe(root));
     command.arg("install").arg("--from").arg(root);
+    command.env(PANELS_BY_UPDATE_VAR, "1");
     if !setup.claude {
         command.arg("--no-claude");
     }
@@ -76,7 +82,11 @@ mod tests {
             args(&command),
             ["install", "--from", "allot-0.7.0-x86_64-unknown-linux-gnu"]
         );
-        assert_eq!(command.get_envs().count(), 0);
+        let envs: Vec<_> = command.get_envs().collect();
+        assert_eq!(
+            envs,
+            [(OsStr::new(PANELS_BY_UPDATE_VAR), Some(OsStr::new("1")))]
+        );
     }
 
     #[test]
@@ -111,7 +121,10 @@ mod tests {
         let envs: Vec<_> = command.get_envs().collect();
         assert_eq!(
             envs,
-            [(OsStr::new(ALLOW_DOWNGRADE_VAR), Some(OsStr::new("1")))]
+            [
+                (OsStr::new(ALLOW_DOWNGRADE_VAR), Some(OsStr::new("1"))),
+                (OsStr::new(PANELS_BY_UPDATE_VAR), Some(OsStr::new("1"))),
+            ]
         );
     }
 

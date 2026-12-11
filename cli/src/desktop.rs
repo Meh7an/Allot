@@ -1,5 +1,5 @@
 //! What `allot install` and `allot uninstall` do for the Linux desktops: the `allot` icon that
-//! the KDE widget and its notifications name, the hint about the panel package, and what the
+//! the KDE widget and its notifications name, the hints about the panel packages, and what the
 //! widget leaves behind, since removing a widget package cannot.
 
 use std::{
@@ -10,7 +10,9 @@ use std::{
 use allot_shared::{paths::Paths, release::Asset};
 
 use crate::{
+    guard,
     install::remove_if_present,
+    update::{panels, unix::PANELS_BY_UPDATE_VAR},
     xdg::{config_home, data_home},
 };
 
@@ -77,11 +79,22 @@ pub fn uninstall(paths: &Paths, purge: bool) {
     }
 }
 
-/// Says how to get the panel package of the desktop running here, unless it is installed.
+/// Says how to get the panel package of the desktop running here, unless it is installed, and
+/// how to bring along a panel Allot owns that is older than this build: the release keeps the
+/// panel files apart, so the install cannot replace them. Under `allot update`, which replaces
+/// them itself, only the first.
 pub fn print_panel_hint(paths: &Paths) {
     let desktop = env::var(DESKTOP_VAR).unwrap_or_default();
-    if let Some(hint) = panel_hint(&desktop, &data_home(paths)) {
+    let data = data_home(paths);
+    if let Some(hint) = panel_hint(&desktop, &data) {
         println!("{hint}");
+    }
+    if env::var_os(PANELS_BY_UPDATE_VAR).is_some() {
+        return;
+    }
+    let version = guard::running_version();
+    for behind in panels::behind(&data, &version) {
+        println!("{}", behind.hint(&version));
     }
 }
 

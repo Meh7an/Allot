@@ -389,6 +389,10 @@ shows the same line until it runs the new version. A panel that came from a stor
 (extensions.gnome.org or the KDE Store) is left to it, and `allot update` says so. Where
 `gnome-extensions` or `kpackagetool6` is not installed, it says to install the file by hand.
 
+Re-running the one-line install replaces only the binaries: the release keeps the panel files
+apart. `allot install` then names a panel from a release that is older than the new allot, and
+`allot update` brings it to the installed version even when allot itself is up to date.
+
 ### Updating on macOS
 
 Press Update in the menu bar app, in its banner or in Settings > Service, or run `allot update`.
