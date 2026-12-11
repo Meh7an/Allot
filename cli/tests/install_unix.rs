@@ -341,7 +341,7 @@ fn test_install_sets_up_autostart_once() {
     let calls = home.calls();
     assert!(
         stdout.contains(&format!(
-            "4. [done] allotd at login, {} {} (registered and started)",
+            "5. [done] allotd at login, {} {} (registered and started)",
             if cfg!(target_os = "macos") {
                 "LaunchAgent"
             } else {
@@ -383,7 +383,7 @@ fn test_install_sets_up_autostart_once() {
     let before = calls.len();
     let stdout = home.install();
     assert!(
-        stdout.contains("4. [done] allotd at login") && !stdout.contains("started)"),
+        stdout.contains("5. [done] allotd at login") && !stdout.contains("started)"),
         "{stdout}"
     );
     let again = &home.calls()[before..];
@@ -425,7 +425,7 @@ fn test_install_without_a_service_manager_prints_the_steps() {
     let home = Home::with_managers("no-manager", false);
     let stdout = home.install();
 
-    assert!(stdout.contains("4. [todo] allotd at login"), "{stdout}");
+    assert!(stdout.contains("5. [todo] allotd at login"), "{stdout}");
     if cfg!(target_os = "macos") {
         assert!(
             stdout.contains(&format!("launchctl bootstrap gui/{} \"", uid())),
