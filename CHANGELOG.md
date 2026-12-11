@@ -15,6 +15,8 @@ All notable changes to this project are documented in this file. The format foll
   option; it carries no binaries of its own.
 - `allot hook session-start`, the plugin's SessionStart hook, which prints the rule into the
   session.
+- An official MCP Registry listing, `io.github.Meh7an/allot`, published by `distribute.yml` on
+  each release. It points to the install guide, since the server needs the full install.
 
 ### Changed
 

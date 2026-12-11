@@ -1,0 +1,12 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Meh7an/allot",
+  "title": "Allot",
+  "description": "Lets Claude Code sessions take turns with heavy jobs. Needs the full Allot install, not just this.",
+  "version": "0.9.2",
+  "repository": {
+    "url": "https://github.com/meh7an/allot",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/meh7an/allot/blob/main/docs/install.md"
+}

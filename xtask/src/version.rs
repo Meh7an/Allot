@@ -92,6 +92,15 @@ const PINS: &[Pin] = &[
         close: "\"",
         stable_only: true,
     },
+    // The MCP Registry listing; its job takes the version from the tag, and no pre-release
+    // reaches the registry.
+    Pin {
+        path: "server.json",
+        line_start: "\"version\": \"",
+        open: "\"version\": \"",
+        close: "\"",
+        stable_only: true,
+    },
 ];
 
 /// Sets `new` in every pinned file and refreshes `Cargo.lock`, which the release builds read
@@ -555,6 +564,14 @@ mod tests {
             rewrite(pin, text, "0.10.0").unwrap(),
             "  \"name\": \"allot\",\n  \"version\": \"0.10.0\",\n  \"license\": \"MIT\"\n"
         );
+    }
+
+    #[test]
+    fn test_rewrite_registry_listing_leaves_schema_and_name() {
+        let text = "  \"$schema\": \"https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json\",\n  \
+            \"name\": \"io.github.Meh7an/allot\",\n  \"version\": \"0.9.2\",\n";
+        let rewritten = rewrite(pin_for("server.json"), text, "0.10.0").unwrap();
+        assert_eq!(rewritten, text.replace("\"0.9.2\"", "\"0.10.0\""));
     }
 
     #[test]

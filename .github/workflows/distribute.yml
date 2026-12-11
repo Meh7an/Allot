@@ -19,7 +19,7 @@ on:
         description: Channel to run
         type: choice
         default: all
-        options: [all, homebrew, winget, npm, crates, aur, checklist]
+        options: [all, homebrew, winget, npm, crates, aur, mcp-registry, checklist]
       tap_branch:
         description: Tap branch to push to
         type: string
@@ -42,6 +42,10 @@ on:
         default: false
       aur_dry_run:
         description: AUR test, build the package and print the change without pushing it
+        type: boolean
+        default: false
+      mcp_registry_dry_run:
+        description: MCP Registry test, validate the listing and log in without publishing it
         type: boolean
         default: false
 
@@ -403,6 +407,77 @@ jobs:
           git commit --message "Update to $release"
           # The AUR takes only master, whatever a fresh clone's branch is called.
           git push "ssh://aur@$AUR_REPO" HEAD:master
+
+  # Lists the MCP server in the official MCP Registry from the root server.json, logged in with
+  # GitHub OIDC, so no secret is stored. The listing has no package and points to the install
+  # guide, since the server works only beside the full install. The job gives the file the tag's
+  # version, so a hand run with main's copy also reaches tags from before the file.
+  mcp-registry:
+    needs: resolve
+    if: contains(fromJSON('["all", "mcp-registry"]'), needs.resolve.outputs.channel)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PUBLISHER_VERSION: 1.8.24
+      PUBLISHER_SHA256: 6755b59d59dd0504b130b5d77bbbd7f21ba00f403d6cad035d478b64548a5bad
+      REGISTRY: https://registry.modelcontextprotocol.io
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install mcp-publisher
+        run: |
+          archive=mcp-publisher_linux_amd64.tar.gz
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/$archive" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/v$PUBLISHER_VERSION/$archive"
+          echo "$PUBLISHER_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/bin" mcp-publisher
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Give the listing the tag's version
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          jq --arg version "$VERSION" '.version = $version' server.json > "$RUNNER_TEMP/server.json"
+          cat "$RUNNER_TEMP/server.json"
+          mcp-publisher validate "$RUNNER_TEMP/server.json"
+
+      - name: Publish, once per version
+        env:
+          DRY_RUN: ${{ inputs.mcp_registry_dry_run || false }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          name=$(jq --raw-output .name "$RUNNER_TEMP/server.json")
+          url="$REGISTRY/v0.1/servers/${name//\//%2F}/versions/$VERSION"
+          found=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$url")
+          if [ "$found" = 200 ]; then
+            echo "::notice::The MCP Registry already lists $name $VERSION"
+            exit 0
+          elif [ "$found" != 404 ]; then
+            echo "::error::Could not look for $name $VERSION in the MCP Registry (HTTP $found)"
+            exit 1
+          fi
+          mcp-publisher login github-oidc
+          if [ "$DRY_RUN" = true ]; then
+            echo "::notice::Dry run: $name $VERSION is valid and the login works; nothing published"
+            exit 0
+          fi
+          mcp-publisher publish "$RUNNER_TEMP/server.json"
+          # The registry answers from its database, but give it a moment before failing the job.
+          for attempt in 1 2 3 4 5 6; do
+            listed=$(curl --silent --fail "$url" | jq --raw-output '.server.version' || true)
+            if [ "$listed" = "$VERSION" ]; then
+              echo "::notice::The MCP Registry lists $name $VERSION"
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "::error::The MCP Registry does not list $name $VERSION after publishing"
+          exit 1
 
   checklist:
     needs: resolve

@@ -733,7 +733,8 @@ app writes `logs\tray.log`; More options > Open logs opens the folder.
 Publishing the draft release is the one gate: nothing reaches a package manager before it.
 
 1. `cargo xtask version 0.5.0` sets the version in the workspace, the crates' path dependencies,
-   `Cargo.lock`, the tray and Mac projects and the Linux snippet in `docs/install.md`, and moves
+   `Cargo.lock`, the tray and Mac projects, the Linux snippet in `docs/install.md`, the plugin's
+   `plugin.json` and the MCP Registry's `server.json`, and moves
    `[Unreleased]` in `CHANGELOG.md` to a dated section. It refuses an empty `[Unreleased]` and a
    version that is not newer. GNOME's and KDE's metadata and the Windows installer get the version at packaging.
 2. Review the diff, commit it, push `main`, and wait for CI. A test in CI's `check` job fails if
@@ -754,6 +755,7 @@ Publishing the draft release is the one gate: nothing reaches a package manager 
 | npm (`@meh7an/allot` and its four platform packages) | `npm` | None; trusted publishing (OIDC), set on each package |
 | crates.io (`allot-cli`, `allotd`, `allot-mcp` and five library crates) | `crates` | None; trusted publishing (OIDC), set on each crate |
 | AUR (`allot-bin`) | `aur` | `AUR_SSH_KEY`: private half of an SSH key on Mehran's AUR account |
+| MCP Registry (`io.github.Meh7an/allot`) | `mcp-registry` | None; GitHub OIDC |
 | Manual stores issue | `checklist` | None; the job's own token |
 
 ### A pre-release
@@ -775,7 +777,7 @@ channel again is safe: the tap is only pushed when it differs and never moves to
 winget gets no pull request for a version it already has or one with a pull request open, npm
 skips each package whose version is already published, crates.io skips each crate whose version
 it already has, the AUR is only pushed when the recipe differs and never moves to an older
-version, and the issue is opened once per tag. A prerelease goes to no channel.
+version, the MCP Registry skips a version it already lists, and the issue is opened once per tag. A prerelease goes to no channel.
 
 A re-run uses the workflow at the tag. To get a later fix to `distribute.yml`, or for a tag that
 predates the file (v0.3.0 and older, which publishing could not start), run `main`'s copy by hand:
@@ -932,6 +934,24 @@ would be pushed, with no key:
 
 ```bash
 gh workflow run distribute.yml -f tag=v0.9.0 -f channel=aur -f aur_dry_run=true
+```
+
+### The MCP Registry listing
+
+The `mcp-registry` job publishes the root `server.json` to the official MCP Registry
+(registry.modelcontextprotocol.io) with the tag's version, after `mcp-publisher validate`. It
+logs in with GitHub OIDC, which allows only names under `io.github.Meh7an/`, in the exact case
+GitHub gives the owner. The listing has no package and no remote, only a `websiteUrl` to the
+install guide, so nothing installs the server without `allot install`. The job pins
+mcp-publisher's version and the SHA-256 of its Linux archive, from the release's checksums file.
+
+A version is final once listed: its text cannot change, and there is no unpublish. To hide one,
+log in with `mcp-publisher login github` and run
+`mcp-publisher status --status deprecated --message "<why>" io.github.Meh7an/allot <version>`
+(or `--status deleted`). To validate and log in without publishing:
+
+```bash
+gh workflow run distribute.yml -f tag=v0.9.2 -f channel=mcp-registry -f mcp_registry_dry_run=true
 ```
 
 ### The KDE Store listing

@@ -331,6 +331,10 @@ permission rule for them reads `mcp__plugin_allot_allot__*`. It runs only on a m
 Allot installed, so it is not listed in Anthropic's plugin directory, and claude.ai and Cowork
 cannot use it.
 
+The official MCP Registry lists the server as `io.github.Meh7an/allot`. The listing names no
+package to install: it points to this guide, because the server needs `allotd` and the rest of
+the install, which `allot install` sets up, plugin included.
+
 ## Shell completions and the man page
 
 `allot install` writes the bash and fish completions to where those shells load them by
