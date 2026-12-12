@@ -804,11 +804,21 @@ mod tests {
             "cat > note.md <<EOF\ncargo test\nEOF",
             "cat > note.md <<-EOF\n\tcargo test\n\tEOF",
             "git commit -F - <<'EOF'\nFix the build\n\ncargo test; allot kill 3\nEOF",
+            "git commit -m \"$(cat <<'EOF'\nFix the 5\" case\n\ncargo test\nEOF\n)\"",
         ] {
             let daemon = FakeDaemon::default();
             let outcome = evaluate(&bash(command), &Config::default(), || Ok(&daemon));
             assert_eq!(outcome, Outcome::Pass, "{command}");
         }
+    }
+
+    #[test]
+    fn test_evaluate_powershell_here_string_that_is_only_text_passes() {
+        let mut payload: Value = serde_json::from_str(POWERSHELL_CARGO_TEST).unwrap();
+        payload["tool_input"]["command"] = "Set-Content a.md @'\nit's\ncargo test\n'@".into();
+        let daemon = FakeDaemon::default();
+        let outcome = evaluate(&payload.to_string(), &Config::default(), || Ok(&daemon));
+        assert_eq!(outcome, Outcome::Pass);
     }
 
     #[test]

@@ -9,6 +9,8 @@
 //!
 //! A bash heredoc body is text, not commands, unless its pipeline names a shell, which may run
 //! it. Bash itself runs the `$(...)` and backticks in a body whose delimiter is not quoted.
+//! Double-quoted strings, heredocs in their `$(...)` included, and PowerShell here-strings are
+//! text too.
 
 pub use allot_shared::explain::Shell;
 use allot_shared::{
@@ -117,8 +119,6 @@ struct Heredoc {
 /// A heredoc whose `<<` was read and whose body starts after the current line.
 #[derive(Debug)]
 struct PendingHeredoc {
-    /// Position of its command in the list of split commands.
-    command: usize,
     delimiter: Vec<char>,
     quoted: bool,
     /// `<<-`: tabs before the closing delimiter are ignored.
@@ -290,7 +290,8 @@ fn split_commands(line: &str, shell: Shell) -> Vec<SplitCommand> {
     let mut word = String::new();
     let mut in_word = false;
     let mut index = 0;
-    let mut pending: Vec<PendingHeredoc> = Vec::new();
+    // Each with the position of its command in `commands`.
+    let mut pending: Vec<(usize, PendingHeredoc)> = Vec::new();
     let mut pipeline = 0;
     let mut group_depth = 0_usize;
     // Whether the last separator was a pipe, so the next command continues its pipeline.
@@ -341,15 +342,17 @@ fn split_commands(line: &str, shell: Shell) -> Vec<SplitCommand> {
                 in_word = true;
             }
             '"' => {
-                index += 1;
-                while index < chars.len() && chars[index] != '"' {
-                    if chars[index] == escape && index + 1 < chars.len() {
-                        index += 1;
-                    }
-                    word.push(chars[index]);
-                    index += 1;
-                }
+                index = read_double_quoted(&chars, index + 1, shell, escape, &mut word);
                 in_word = true;
+            }
+            '@' if shell != Shell::Bash => {
+                in_word = true;
+                if let Some((body, after)) = read_here_string(&chars, index) {
+                    word.extend(body);
+                    index = after;
+                    continue;
+                }
+                word.push(current);
             }
             '#' if !in_word => {
                 while index < chars.len() && chars[index] != '\n' {
@@ -370,7 +373,8 @@ fn split_commands(line: &str, shell: Shell) -> Vec<SplitCommand> {
                 let operator = if is_here_string { "<<<" } else { "<<" };
                 index += operator.len();
                 if !is_here_string {
-                    pending.extend(PendingHeredoc::parse(&chars, index, commands.len()));
+                    let heredoc = PendingHeredoc::parse(&chars, index);
+                    pending.extend(heredoc.map(|heredoc| (commands.len(), heredoc)));
                 }
                 word.push_str(operator);
                 in_word = true;
@@ -415,9 +419,76 @@ fn split_commands(line: &str, shell: Shell) -> Vec<SplitCommand> {
     commands
 }
 
+/// Appends the double-quoted string that starts at `start` to `word`, and returns the index of
+/// its closing quote. The body of a heredoc in a bash `$(...)` may hold quotes of its own.
+fn read_double_quoted(
+    chars: &[char],
+    start: usize,
+    shell: Shell,
+    escape: char,
+    word: &mut String,
+) -> usize {
+    let mut index = start;
+    let mut substitution_depth = 0_usize;
+    while index < chars.len() && chars[index] != '"' {
+        let end = match chars[index] {
+            current if current == escape => {
+                index = (index + 1).min(chars.len() - 1);
+                index + 1
+            }
+            '$' if shell == Shell::Bash && chars.get(index + 1) == Some(&'(') => {
+                substitution_depth += 1;
+                index + 2
+            }
+            '(' if substitution_depth > 0 => {
+                substitution_depth += 1;
+                index + 1
+            }
+            ')' => {
+                substitution_depth = substitution_depth.saturating_sub(1);
+                index + 1
+            }
+            '<' if substitution_depth > 0 => nested_heredoc_end(chars, index).unwrap_or(index + 1),
+            _ => index + 1,
+        };
+        word.extend(&chars[index..end]);
+        index = end;
+    }
+    index
+}
+
+/// The index after the closing line of the heredoc whose `<<` is at `at`, or `None` when there
+/// is no heredoc there or no line closes it.
+fn nested_heredoc_end(chars: &[char], at: usize) -> Option<usize> {
+    let is_here_string = at > 0 && chars[at - 1] == '<';
+    if is_here_string || chars.get(at + 1) != Some(&'<') {
+        return None;
+    }
+    let heredoc = PendingHeredoc::parse(chars, at + 2)?;
+    let newline = at + chars[at..].iter().position(|&c| c == '\n')?;
+    let (_, after) = heredoc.read_body(chars, newline + 1)?;
+    Some(after.min(chars.len()))
+}
+
+/// The text of the PowerShell here-string whose `@` is at `at` and the index after its closing
+/// `'@` or `"@`, which must start a line; `None` when there is no here-string there.
+fn read_here_string(chars: &[char], at: usize) -> Option<(&[char], usize)> {
+    let quote = *chars.get(at + 1).filter(|c| matches!(c, '\'' | '"'))?;
+    let newline = at + chars[at..].iter().position(|&c| c == '\n')?;
+    if !chars[at + 2..newline].iter().all(|c| c.is_whitespace()) {
+        return None;
+    }
+    let length = chars[newline..]
+        .windows(3)
+        .position(|window| window == ['\n', quote, '@'])?;
+    // An empty here-string closes on the line after it opens, so it has no text between.
+    let body = &chars[newline + 1..(newline + length).max(newline + 1)];
+    Some((body, newline + length + 3))
+}
+
 impl PendingHeredoc {
     /// Reads the delimiter after a `<<` that ends before `at`; `None` when there is none.
-    fn parse(chars: &[char], mut at: usize, command: usize) -> Option<Self> {
+    fn parse(chars: &[char], mut at: usize) -> Option<Self> {
         let strip_tabs = chars.get(at) == Some(&'-');
         if strip_tabs {
             at += 1;
@@ -447,7 +518,6 @@ impl PendingHeredoc {
             }
         }
         (quoted || !delimiter.is_empty()).then_some(Self {
-            command,
             delimiter,
             quoted,
             strip_tabs,
@@ -481,16 +551,16 @@ impl PendingHeredoc {
 fn read_bodies(
     chars: &[char],
     start: usize,
-    pending: &mut Vec<PendingHeredoc>,
+    pending: &mut Vec<(usize, PendingHeredoc)>,
     commands: &mut [SplitCommand],
 ) -> usize {
     let mut at = start;
-    for heredoc in pending.drain(..) {
+    for (command, heredoc) in pending.drain(..) {
         let Some((body, after)) = heredoc.read_body(chars, at) else {
             break;
         };
         at = after;
-        if let Some(command) = commands.get_mut(heredoc.command) {
+        if let Some(command) = commands.get_mut(command) {
             command.heredocs.push(Heredoc {
                 body,
                 expands: !heredoc.quoted,
@@ -879,6 +949,32 @@ mod tests {
             LIGHT,
         ),
         ("cat > a.md <<'EOF'\n$(cargo test) `cargo test`\nEOF", LIGHT),
+        // A heredoc in a double-quoted substitution may hold double quotes.
+        (
+            "git commit -m \"$(cat <<'EOF'\n5\" wide\ncargo test\nEOF\n)\"",
+            LIGHT,
+        ),
+        (
+            "git commit -m \"$(cat <<\"EOF\"\n5\" wide\ncargo test\nEOF\n)\"",
+            LIGHT,
+        ),
+        (
+            "git commit -m \"$(cat <<-EOF\n\t5\" wide\n\tcargo test\n\tEOF\n)\" && ls",
+            LIGHT,
+        ),
+        (
+            "git commit -m \"$(cat <<'EOF'\n5\" wide\nEOF\n)\" && cargo test",
+            CPU,
+        ),
+        (
+            "git commit -m \"$(cat <<'EOF'\n5\" wide\nEOF\n)\"\ncargo test",
+            CPU,
+        ),
+        ("echo \"a <<EOF\"\ncargo test\nEOF", CPU),
+        ("echo \"$(date) <<EOF\"\ncargo test\nEOF", CPU),
+        ("echo \"\\$(date <<EOF\"\ncargo test\nEOF", CPU),
+        ("echo \"$(cat <<<EOF)\"\ncargo test\nEOF", CPU),
+        ("echo \"$(cat <<EOF)\"\ncargo test", CPU),
         // Not heredocs, or never closed.
         ("cat <<< text\ncargo test", CPU),
         ("echo $((1 << 3))\ncargo test", CPU),
@@ -893,6 +989,32 @@ mod tests {
         }
     }
 
+    const HERE_STRING_CASES: &[(&str, Option<JobClass>)] = &[
+        ("Set-Content a.md @'\nit's\ncargo test\n'@", LIGHT),
+        ("Set-Content a.md @\"\n5\" wide\ncargo test\n\"@", LIGHT),
+        ("$text=@'  \r\nit's\r\ncargo test\r\n'@\r\nls", LIGHT),
+        ("@'\nit's '@ here\ncargo test\n'@ | Set-Content a.md", LIGHT),
+        ("Set-Content a.md @'\n'@; ls", LIGHT),
+        ("Set-Content a.md @'\nit's\n'@; cargo test", CPU),
+        ("Set-Content a.md @'\nit's\n'@\ncargo test", CPU),
+        // Not here-strings, or never closed.
+        ("echo @'a'\ncargo test\n'@", CPU),
+        ("echo @'\nit's\ncargo test", CPU),
+    ];
+
+    #[test]
+    fn test_classify_powershell_here_strings_table() {
+        for &(line, expected) in HERE_STRING_CASES {
+            assert_eq!(class_of(line, PowerShell), expected, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn test_classify_bash_has_no_here_strings() {
+        let line = "echo @'\nit's\ncargo test\n'@";
+        assert_eq!(class_of(line, Bash), CPU);
+    }
+
     #[test]
     fn test_classify_powershell_has_no_heredocs() {
         let line = "1 <<EOF\ncargo test\nEOF";
@@ -902,6 +1024,11 @@ mod tests {
     #[test]
     fn test_classify_odd_heredocs_never_panic() {
         for line in [
+            "\"$(<<",
+            "\"$(<<A\n",
+            "\"$(<<A\nA",
+            "\"$(<<A\nA\n",
+            "\"$(",
             "<<",
             "<<-",
             "<<'",
@@ -918,6 +1045,9 @@ mod tests {
             "cat <<A\n`\\\nA",
         ] {
             classifier().classify(line, Bash);
+        }
+        for line in ["@", "@'", "@'\n", "@'\n'", "@'\n'@", "@\"\n\"@"] {
+            classifier().classify(line, PowerShell);
         }
     }
 

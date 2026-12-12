@@ -11,6 +11,8 @@ All notable changes to this project are documented in this file. The format foll
 - The hooks no longer block a Bash command because the text of a heredoc mentions heavy work, as
   in `cat > note.md <<'EOF'`. A body is still checked when a shell in its pipeline may run it,
   and so are the `$(...)` and backticks in a body whose delimiter is not quoted.
+- The hooks no longer block a command because of a stray quote in its text: a double quote in
+  `git commit -m "$(cat <<'EOF' ...)"`, or an apostrophe in a PowerShell here-string.
 
 ## [0.10.0] - 2026-12-11
 
