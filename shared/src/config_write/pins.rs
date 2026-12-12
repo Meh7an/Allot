@@ -19,14 +19,26 @@ impl Record for ResizePin {
         let cores = cores
             .as_float()
             .or_else(|| cores.as_integer().map(|whole| whole as f64))? as f32;
-        Some(Self { job, cores })
+        let ram_mb = match table.get("ram_mb") {
+            Some(ram_mb) => Some(u64::try_from(ram_mb.as_integer()?).ok()?),
+            None => None,
+        };
+        Some(Self { job, cores, ram_mb })
     }
 
     fn values(&self) -> Vec<(&'static str, Value)> {
-        vec![
+        let mut values = vec![
             ("job", Value::from(self.job.as_str())),
             ("cores", Value::from(f64::from(self.cores))),
-        ]
+        ];
+        // TOML integers are i64; a larger value is no machine's RAM.
+        if let Some(ram_mb) = self.ram_mb {
+            values.push((
+                "ram_mb",
+                Value::from(i64::try_from(ram_mb).unwrap_or(i64::MAX)),
+            ));
+        }
+        values
     }
 }
 

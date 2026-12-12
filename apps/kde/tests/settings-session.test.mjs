@@ -80,7 +80,7 @@ test("the lowered session loads the pin and saves the whole list as JSON", async
 
   const patch = requests[1]?.sent;
   assert.deepEqual(JSON.parse(patch?.body ?? "").changes, [
-    { kind: "set_pins", pins: [{ job: "cargo test --workspace|e:\\work\\app", cores: 4 }] },
+    { kind: "set_pins", pins: [{ job: "cargo test --workspace|e:\\work\\app", cores: 4, ram_mb: null }] },
   ]);
 });
 

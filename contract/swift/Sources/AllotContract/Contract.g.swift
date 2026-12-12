@@ -1243,6 +1243,10 @@ public struct Lease: Codable, Sendable, Equatable {
     /// recorded, which may not shrink.
     public let minCores: Float?
 
+    /// The least RAM the lease may start with, in MB; `nil` when nothing named a minimum, so
+    /// its RAM fits whole.
+    public let minRamMb: UInt64?
+
     /// Resources reserved while the lease is active. Its cores are what the lease was granted,
     /// which is fewer than `asked_cores` when the grant shrank to fit.
     public let profile: JobProfile
@@ -1276,6 +1280,7 @@ public struct Lease: Codable, Sendable, Equatable {
         case kind
         case label
         case minCores = "min_cores"
+        case minRamMb = "min_ram_mb"
         case profile
         case requestedAtMs = "requested_at_ms"
         case resizeHold = "resize_hold"
@@ -1300,6 +1305,7 @@ public struct Lease: Codable, Sendable, Equatable {
         self.kind = try container.decode(LeaseKind.self, forKey: .kind)
         self.label = try container.decode(String.self, forKey: .label)
         self.minCores = try container.decodeIfPresent(Float.self, forKey: .minCores)
+        self.minRamMb = try container.decodeIfPresent(UInt64.self, forKey: .minRamMb)
         self.profile = try container.decode(JobProfile.self, forKey: .profile)
         self.requestedAtMs = try container.decode(Int64.self, forKey: .requestedAtMs)
         self.resizeHold = try container.decodeIfPresent(ResizeHold.self, forKey: .resizeHold)
@@ -1370,7 +1376,7 @@ public enum LeaseKind: String, Codable, Sendable, Equatable {
     case benchmarkExclusive = "benchmark_exclusive"
 }
 
-/// One change of a running lease's reserved cores: made by allotd from what the lease measured,
+/// One change of a running lease's reservation: made by allotd from what the lease measured,
 /// or by an answer to a resize.
 public struct LeaseResize: Codable, Sendable, Equatable {
     /// When the lease was resized, in milliseconds since the Unix epoch.
@@ -1382,19 +1388,32 @@ public struct LeaseResize: Codable, Sendable, Equatable {
     /// Cores reserved before.
     public let fromCores: Float
 
+    /// RAM reserved before, in MB; `nil` for a resize that left RAM alone.
+    public let fromRamMb: UInt64?
+
     /// The average cores the lease used over the window that decided it, or `nil` when no
     /// measurement decided it.
     public let measuredCores: Float?
 
+    /// The peak RAM, in MB, the lease used over the window that decided it, or `nil` when no
+    /// measurement of RAM decided it.
+    public let measuredRamMb: UInt64?
+
     /// Cores reserved after.
     public let toCores: Float
+
+    /// RAM reserved after, in MB; `nil` for a resize that left RAM alone.
+    public let toRamMb: UInt64?
 
     private enum CodingKeys: String, CodingKey {
         case atMs = "at_ms"
         case cause
         case fromCores = "from_cores"
+        case fromRamMb = "from_ram_mb"
         case measuredCores = "measured_cores"
+        case measuredRamMb = "measured_ram_mb"
         case toCores = "to_cores"
+        case toRamMb = "to_ram_mb"
     }
 }
 
@@ -1762,9 +1781,13 @@ public struct ResizePin: Codable, Sendable, Equatable {
     /// directory.
     public let job: String
 
+    /// The RAM, in MB, every lease of the job reserves; `nil` pins cores only.
+    public let ramMb: UInt64?
+
     private enum CodingKeys: String, CodingKey {
         case cores
         case job
+        case ramMb = "ram_mb"
     }
 }
 

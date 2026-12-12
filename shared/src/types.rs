@@ -380,6 +380,22 @@ impl JobProfile {
         })
     }
 
+    /// Returns why `min_ram_mb` cannot be the least RAM this profile starts with, or `None`
+    /// when `0 < min_ram_mb <= ram_mb`.
+    pub fn min_ram_mb_reason(&self, min_ram_mb: u64) -> Option<RangeIssue> {
+        let allowed = if min_ram_mb == 0 {
+            "must be above 0"
+        } else if min_ram_mb > self.ram_mb {
+            "must be at most ram_mb"
+        } else {
+            return None;
+        };
+        Some(RangeIssue {
+            field: "min_ram_mb",
+            allowed,
+        })
+    }
+
     /// Whether a job of this profile ends within [`QUICK_MAX_SECS`]: a normal lease for it may
     /// start while a benchmark still waits for other leases to end.
     pub fn is_quick(&self) -> bool {
@@ -578,6 +594,10 @@ pub struct Lease {
     /// recorded, which may not shrink.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_cores: Option<f32>,
+    /// The least RAM the lease may start with, in MB; `None` when nothing named a minimum, so
+    /// its RAM fits whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_ram_mb: Option<u64>,
     /// Cores the request declared before history lowered them; `None` when history did not
     /// lower them. A lowered lease counts at these cores for its first seconds, before its
     /// job's load shows in the 10 s averages.
@@ -631,7 +651,7 @@ impl Lease {
     }
 }
 
-/// One change of a running lease's reserved cores: made by allotd from what the lease measured,
+/// One change of a running lease's reservation: made by allotd from what the lease measured,
 /// or by an answer to a resize.
 #[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -648,6 +668,16 @@ pub struct LeaseResize {
     /// measurement decided it.
     #[serde(default)]
     pub measured_cores: Option<f32>,
+    /// RAM reserved before, in MB; `None` for a resize that left RAM alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_ram_mb: Option<u64>,
+    /// RAM reserved after, in MB; `None` for a resize that left RAM alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_ram_mb: Option<u64>,
+    /// The peak RAM, in MB, the lease used over the window that decided it, or `None` when no
+    /// measurement of RAM decided it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_ram_mb: Option<u64>,
 }
 
 /// Why allotd resized a running lease. Generated clients read a cause they do not know as
@@ -959,6 +989,56 @@ mod tests {
         let value = serde_json::to_value(sample_lease()).unwrap();
         assert!(value.get("end_cause").is_none());
         assert!(value.get("binding").is_none());
+    }
+
+    #[test]
+    fn test_ram_minimum_and_resized_ram_round_trip_and_stay_out_when_unknown() {
+        let resize = LeaseResize {
+            at_ms: 1_793_000_300_000,
+            from_cores: 8.0,
+            to_cores: 8.0,
+            cause: ResizeCause::MeasuredBelow,
+            measured_cores: None,
+            from_ram_mb: Some(5_632),
+            to_ram_mb: Some(2_048),
+            measured_ram_mb: Some(900),
+        };
+        let lease = Lease {
+            min_ram_mb: Some(2_048),
+            resizes: vec![resize],
+            ..sample_lease()
+        };
+        assert_json_round_trip(&lease);
+
+        let without = LeaseResize {
+            from_ram_mb: None,
+            to_ram_mb: None,
+            measured_ram_mb: None,
+            ..resize
+        };
+        let value = serde_json::to_value(Lease {
+            resizes: vec![without],
+            ..sample_lease()
+        })
+        .unwrap();
+        assert!(value.get("min_ram_mb").is_none());
+        for field in ["from_ram_mb", "to_ram_mb", "measured_ram_mb"] {
+            assert!(value["resizes"][0].get(field).is_none(), "{field}");
+        }
+        let lease: Lease = serde_json::from_value(value).unwrap();
+        assert_eq!((lease.min_ram_mb, lease.resizes), (None, vec![without]));
+    }
+
+    #[test]
+    fn test_min_ram_reason_takes_above_zero_up_to_the_profiles_ram() {
+        let profile = profile_with(2.0, 0.0);
+        let ram = profile.ram_mb;
+        assert_eq!(profile.min_ram_mb_reason(1), None);
+        assert_eq!(profile.min_ram_mb_reason(ram), None);
+        let zero = profile.min_ram_mb_reason(0).unwrap();
+        assert_eq!(zero.to_string(), "min_ram_mb must be above 0");
+        let over = profile.min_ram_mb_reason(ram + 1).unwrap();
+        assert_eq!(over.to_string(), "min_ram_mb must be at most ram_mb");
     }
 
     #[test]

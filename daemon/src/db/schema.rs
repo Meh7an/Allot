@@ -66,6 +66,9 @@ diesel::table! {
         to_cores -> Float,
         cause -> Text,
         measured_cores -> Nullable<Float>,
+        from_ram_mb -> Nullable<BigInt>,
+        to_ram_mb -> Nullable<BigInt>,
+        measured_ram_mb -> Nullable<BigInt>,
     }
 }
 
@@ -94,6 +97,7 @@ diesel::table! {
         min_cores -> Nullable<Float>,
         declared_cores -> Nullable<Float>,
         resize_hold -> Nullable<Text>,
+        min_ram_mb -> Nullable<BigInt>,
     }
 }
 

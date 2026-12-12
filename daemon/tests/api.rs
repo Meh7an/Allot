@@ -61,6 +61,7 @@ impl Daemon {
             profile,
             kind: LeaseKind::Normal,
             min_cores: None,
+            min_ram_mb: None,
             label: "cargo build".into(),
             cwd: None,
             wait_timeout_secs: wait_secs,
@@ -82,6 +83,7 @@ impl Daemon {
             profile: ProfileSpec::Class(JobClass::CpuHeavy),
             kind: LeaseKind::Normal,
             min_cores: Some(8.0),
+            min_ram_mb: None,
             label: "cargo build".into(),
             cwd: None,
             wait_timeout_secs: wait_secs,
@@ -102,6 +104,7 @@ impl Daemon {
             }),
             kind: LeaseKind::BenchmarkExclusive,
             min_cores: None,
+            min_ram_mb: None,
             label: "cargo bench".into(),
             cwd: None,
             wait_timeout_secs: wait_secs,
@@ -483,6 +486,7 @@ async fn test_settled_long_run_is_lowered_and_the_queued_build_starts() {
                 est_secs: 3_600,
             },
             min_cores: 2.0,
+            min_ram_mb: None,
             declared_cores: None,
             label: "long run".into(),
             cwd: String::new(),
@@ -602,6 +606,7 @@ async fn test_shrunk_lease_that_runs_over_grows_back_into_free_room() {
                 est_secs: 3_600,
             },
             min_cores: 2.0,
+            min_ram_mb: None,
             declared_cores: None,
             label: "long run".into(),
             cwd: String::new(),
@@ -886,6 +891,7 @@ async fn test_lease_records_asked_cores_and_resolves_its_minimum() {
             profile,
             kind: LeaseKind::Normal,
             min_cores,
+            min_ram_mb: None,
             label: "cargo build".into(),
             cwd: None,
             wait_timeout_secs: 0,
@@ -944,6 +950,7 @@ async fn test_min_cores_out_of_range_is_rejected_by_acquire_and_can_fit() {
             profile: ProfileSpec::Class(JobClass::CpuHeavy),
             kind: LeaseKind::Normal,
             min_cores: Some(min_cores),
+            min_ram_mb: None,
             label: "cargo build".into(),
             cwd: None,
             wait_timeout_secs: 0,
@@ -956,12 +963,57 @@ async fn test_min_cores_out_of_range_is_rejected_by_acquire_and_can_fit() {
             profile: ProfileSpec::Class(JobClass::CpuHeavy),
             kind: LeaseKind::Normal,
             min_cores: Some(min_cores),
+            min_ram_mb: None,
             label: None,
             cwd: None,
         };
         let response = send(daemon.post("/can-fit").json(&request)).await;
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
         assert!(response.text().await.unwrap().contains("min_cores"));
+    }
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn test_min_ram_is_recorded_stored_and_refused_out_of_range() {
+    let daemon = Daemon::start().await;
+    let acquire = |min_ram_mb| AcquireRequest {
+        holder: alice(),
+        profile: ProfileSpec::Class(JobClass::CpuHeavy),
+        kind: LeaseKind::Normal,
+        min_cores: None,
+        min_ram_mb,
+        label: "cargo build".into(),
+        cwd: None,
+        wait_timeout_secs: 0,
+    };
+    let response = send(daemon.post("/leases").json(&acquire(Some(1_024)))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let lease = response.json::<AcquireResponse>().await.unwrap().lease;
+    // Recorded only: the grant still reserves the class's whole RAM.
+    assert_eq!(
+        (lease.profile.ram_mb, lease.min_ram_mb),
+        (4_096, Some(1_024))
+    );
+    let stored = daemon.leases("").await;
+    assert_eq!(stored[0].min_ram_mb, Some(1_024));
+
+    for min_ram_mb in [0, 4_097] {
+        let response = send(daemon.post("/leases").json(&acquire(Some(min_ram_mb)))).await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(response.text().await.unwrap().contains("min_ram_mb"));
+
+        let request = CanFitRequest {
+            profile: ProfileSpec::Class(JobClass::CpuHeavy),
+            kind: LeaseKind::Normal,
+            min_cores: None,
+            min_ram_mb: Some(min_ram_mb),
+            label: None,
+            cwd: None,
+        };
+        let response = send(daemon.post("/can-fit").json(&request)).await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(response.text().await.unwrap().contains("min_ram_mb"));
     }
     daemon.stop().await;
 }
@@ -992,6 +1044,7 @@ async fn test_can_fit_reports_the_shortfall_or_the_cores_it_would_grant() {
         profile: ProfileSpec::Class(JobClass::CpuHeavy),
         kind: LeaseKind::Normal,
         min_cores,
+        min_ram_mb: None,
         label: None,
         cwd: None,
     };
@@ -1025,6 +1078,7 @@ fn stored_active_lease(conn: &mut SqliteConnection, holder: Holder, at_ms: i64) 
             est_secs: 300,
         },
         min_cores: 1.0,
+        min_ram_mb: None,
         declared_cores: None,
         label: "old build".into(),
         cwd: String::new(),
@@ -1344,6 +1398,7 @@ async fn test_released_run_raises_the_next_estimate_and_shows_in_history() {
         profile: ProfileSpec::Class(JobClass::CpuHeavy),
         kind: LeaseKind::Normal,
         min_cores: None,
+        min_ram_mb: None,
         label: Some("cd app && cargo build 2>&1".into()),
         cwd: None,
     };
@@ -2309,6 +2364,7 @@ async fn test_ui_state_has_the_shape_of_the_busy_fixture() {
         profile: ProfileSpec::Class(JobClass::CpuHeavy),
         kind: LeaseKind::Normal,
         min_cores: None,
+        min_ram_mb: Some(2_048),
         label: "cargo build --release".into(),
         cwd: Some(r"E:\work\app".into()),
         wait_timeout_secs: 0,
@@ -2431,6 +2487,7 @@ fn lowered_long_run(conn: &mut SqliteConnection) -> LeaseId {
             est_secs: 3_600,
         },
         min_cores: 2.0,
+        min_ram_mb: None,
         declared_cores: None,
         label: "long run".into(),
         cwd: String::new(),
@@ -2446,6 +2503,9 @@ fn lowered_long_run(conn: &mut SqliteConnection) -> LeaseId {
         to_cores: 3.0,
         cause: ResizeCause::MeasuredBelow,
         measured_cores: Some(2.3),
+        from_ram_mb: None,
+        to_ram_mb: None,
+        measured_ram_mb: None,
     };
     repo::resize_lease(conn, lease.id, &lowered).unwrap();
     lease.id
@@ -2605,6 +2665,7 @@ fn long_run(holder: Holder, label: &str) -> AcquireRequest {
         }),
         kind: LeaseKind::Normal,
         min_cores: Some(2.0),
+        min_ram_mb: None,
         label: label.into(),
         cwd: None,
         wait_timeout_secs: 0,

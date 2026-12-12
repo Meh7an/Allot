@@ -55,15 +55,18 @@ test("the pin list is the last part of the Resize group, as a card of its own", 
   assert.deepEqual(sections.slice(-3), ["settings", "pins", "reset"]);
 });
 
-test("editing the cores saves the whole list", async () => {
-  const { session, client, timers } = await loaded();
+test("editing the cores saves the whole list and keeps the pin's RAM", async () => {
+  const state = fixtureState((json) => {
+    setValue(json, "resize.pins", [{ job: JOB, cores: 6, ram_mb: 6144 }]);
+  });
+  const { session, client, timers } = await loaded({ state });
   const pins = as(session.setting("resize.pins"), PinListModel);
 
   pins.rows[0]?.cores.commit(4);
   await fire(timers);
 
   assert.deepEqual(client.patches[0]?.changes, [
-    { kind: "set_pins", pins: [{ job: JOB, cores: 4 }] },
+    { kind: "set_pins", pins: [{ job: JOB, cores: 4, ram_mb: 6144 }] },
   ]);
   assert.equal(pins.dirty, false);
 });
@@ -77,7 +80,7 @@ test("a bad cores value shows the issue and sends nothing", async () => {
 
   const issue = pins.rows[0]?.cores.issue ?? { kind: "blank" };
   assert.equal(issueText(issue, plain), "Enter a number above 0.");
-  assert.deepEqual(pins.value, [{ job: JOB, cores: 6 }]);
+  assert.deepEqual(pins.value, [{ job: JOB, cores: 6, ram_mb: null }]);
   assert.equal(client.patches.length, 0);
   pins.rows[0]?.cores.commit(6);
   assert.equal(pins.rows[0]?.cores.issue, null);

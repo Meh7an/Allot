@@ -210,6 +210,7 @@ impl<C: DaemonApi> AllotServer<C> {
             profile: params.profile.to_spec()?,
             kind: params.kind.into(),
             min_cores: params.profile.min_cores,
+            min_ram_mb: params.profile.min_ram_mb,
             label: params.label,
             cwd,
         };
@@ -229,8 +230,8 @@ impl<C: DaemonApi> AllotServer<C> {
                           the command only when state is active, then call release_lease. \
                           The reserved profile follows what earlier runs of the same command \
                           used: raised above the class, or lowered after a few runs, never \
-                          below a min_cores you give. A normal lease may start with fewer \
-                          cores than \
+                          below a min_cores or min_ram_mb you give. A normal lease may start with \
+                          fewer cores than \
                           asked, down to min_cores (by default the class or preset's minimum; \
                           set it lower for parallel work that can start on a few cores, or \
                           to all the cores when fewer would spoil the run); profile.cores is \
@@ -266,6 +267,7 @@ impl<C: DaemonApi> AllotServer<C> {
                     holder: self.holder.clone(),
                     profile: params.profile.to_spec()?,
                     min_cores: params.profile.min_cores,
+                    min_ram_mb: params.profile.min_ram_mb,
                     kind: params.kind.into(),
                     label: params.label,
                     cwd: Some(self.cwd_or_default(params.cwd)),

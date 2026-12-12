@@ -1136,7 +1136,7 @@ export class PinListModel extends ValueModel {
             this.host.edited(this, [], false);
             return;
         }
-        const pins = this.value.map((candidate, at) => at === row.index ? { job: pin.job, cores } : candidate);
+        const pins = this.value.map((candidate, at) => at === row.index ? Object.assign(Object.assign({}, pin), { cores }) : candidate);
         if (sameValue(pins, this.saved)) {
             this.undo();
         }

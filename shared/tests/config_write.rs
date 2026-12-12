@@ -145,6 +145,7 @@ fn pins(pins: &[(&str, f32)]) -> Vec<ResizePin> {
         .map(|&(job, cores)| ResizePin {
             job: job.into(),
             cores,
+            ram_mb: None,
         })
         .collect()
 }
@@ -232,6 +233,7 @@ const CASES: &[Case] = &[
             let sizing = Sizing {
                 profile: profile(12.0, 16_384, 0.0, 0, 300),
                 min_cores: Some(4.0),
+                min_ram_mb: None,
             };
             config.presets.0.insert("big".into(), sizing);
         },
@@ -646,6 +648,48 @@ fn leftovers(dir: &Path) -> Vec<String> {
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|name| name != "config.toml")
         .collect()
+}
+
+#[test]
+fn test_edit_of_a_row_keeps_a_hand_written_ram_minimum() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(&path, "[presets.quick]\nmin_ram_mb = 512\n").unwrap();
+    let revision = config_write::read(&path).unwrap().revision;
+    let quick = profile(2.0, 1_024, 0.0, 0, 10);
+
+    let applied = config_write::apply(
+        &path,
+        revision,
+        &[set_row("presets", "quick", quick, Some(1.5))],
+    )
+    .unwrap();
+
+    let quick = applied.config.presets.get("quick").unwrap();
+    assert_eq!((quick.min_ram_mb, quick.min_cores), (Some(512), Some(1.5)));
+}
+
+#[test]
+fn test_edit_of_pins_writes_their_ram_and_drops_it_with_none() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("config.toml");
+    let pin = |ram_mb| {
+        vec![ResizePin {
+            job: "cargo test|".into(),
+            cores: 6.0,
+            ram_mb,
+        }]
+    };
+
+    for ram_mb in [Some(8_192), None] {
+        let revision = config_write::read(&path).unwrap().revision;
+        let change = Change::SetPins { pins: pin(ram_mb) };
+        let applied = config_write::apply(&path, revision, &[change]).unwrap();
+
+        assert_eq!(applied.config.resize.pins, pin(ram_mb));
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text.contains("ram_mb = 8192"), ram_mb.is_some(), "{text}");
+    }
 }
 
 #[test]

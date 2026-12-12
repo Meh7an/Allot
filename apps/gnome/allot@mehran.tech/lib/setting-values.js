@@ -1309,7 +1309,7 @@ export class PinListModel extends ValueModel {
       return;
     }
     const pins = this.value.map((candidate, at) =>
-      at === row.index ? { job: pin.job, cores } : candidate
+      at === row.index ? { ...pin, cores } : candidate
     );
     if (sameValue(pins, this.saved)) {
       this.undo();

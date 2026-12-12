@@ -1218,8 +1218,32 @@ mod tests {
         }
     }
 
-    /// Every leaf key of the default config, with `min_cores` set on every class and preset,
-    /// since the file leaves it out while unset.
+    /// Keys `config.toml` takes that no page shows until RAM resizing and RAM grants use them.
+    const UNSHOWN_RESIZE_KEYS: [&str; 3] = [
+        "resize.ram_enabled",
+        "resize.ram_margin_pct",
+        "resize.ram_floor_mb",
+    ];
+
+    /// [`UNSHOWN_RESIZE_KEYS`] and the RAM values of rows and pins, spelled as [`config_keys`]
+    /// spells them.
+    fn unshown_keys(spec: &SettingsSpec) -> BTreeSet<String> {
+        let mut keys: BTreeSet<String> = UNSHOWN_RESIZE_KEYS.map(str::to_owned).into();
+        keys.insert("resize.pins[].ram_mb".into());
+        for setting in spec.settings() {
+            if let SettingControl::SizeTable { rows, .. } = &setting.control {
+                let key = &setting.key;
+                keys.extend(
+                    rows.iter()
+                        .map(|row| format!("{key}.{}.min_ram_mb", row.name)),
+                );
+            }
+        }
+        keys
+    }
+
+    /// Every leaf key of the default config, with the minimums set on every class and preset
+    /// and on a pin, since the file leaves them out while unset.
     fn config_keys() -> BTreeSet<String> {
         let mut config = Config::default();
         let classes = &mut config.classes;
@@ -1233,11 +1257,13 @@ mod tests {
         .chain(config.presets.0.values_mut());
         for sizing in sizings {
             sizing.min_cores = Some(sizing.minimum());
+            sizing.min_ram_mb = Some(sizing.profile.ram_mb);
         }
         // The file leaves the pin list out while it is empty.
         config.resize.pins = vec![ResizePin {
             job: "cargo build|".into(),
             cores: 2.0,
+            ram_mb: Some(1_024),
         }];
         let mut keys = BTreeSet::new();
         leaf_keys("", &toml::Value::try_from(&config).unwrap(), &mut keys);
@@ -1272,7 +1298,14 @@ mod tests {
 
     #[test]
     fn test_settings_spec_covers_every_config_key_and_no_other() {
-        assert_eq!(spec_keys(&spec()), config_keys());
+        let spec = spec();
+        let shown = spec_keys(&spec);
+        let unshown = unshown_keys(&spec);
+        assert!(
+            shown.is_disjoint(&unshown),
+            "a key is shown and listed as unshown"
+        );
+        assert_eq!(&shown | &unshown, config_keys());
     }
 
     #[test]
@@ -1571,7 +1604,8 @@ mod tests {
         let spec = spec();
         let section = runbook_section();
         let documented = runbook_keys(&section);
-        let described: BTreeSet<String> = spec.settings().map(|s| s.key.clone()).collect();
+        let mut described: BTreeSet<String> = spec.settings().map(|s| s.key.clone()).collect();
+        described.extend(UNSHOWN_RESIZE_KEYS.map(str::to_owned));
         let missing: Vec<_> = described.difference(&documented).collect();
         let unknown: Vec<_> = documented.difference(&described).collect();
         assert!(
@@ -1598,10 +1632,20 @@ mod tests {
         let rows = section
             .lines()
             .filter(|line| line.starts_with("| `resize."));
+        let config = toml::Value::try_from(Config::default()).unwrap();
         for line in rows {
             let cells: Vec<&str> = line.split('|').map(str::trim).collect();
             let key = cells[1].trim_matches('`');
             let documented = cells[2];
+            if UNSHOWN_RESIZE_KEYS.contains(&key) {
+                let default = &config["resize"][key.trim_start_matches("resize.")];
+                // TOML keeps the point of a whole float, which the table leaves out.
+                let expected = default.to_string();
+                let expected = expected.trim_end_matches(".0");
+                assert_eq!(documented, expected, "docs/runbook.md default of {key}");
+                checked += 1;
+                continue;
+            }
             let setting = spec.get(key).unwrap_or_else(|| panic!("no setting {key}"));
             let expected = match &setting.control {
                 SettingControl::Switch { default } => default.to_string(),
@@ -1620,7 +1664,11 @@ mod tests {
             .filter(|setting| setting.key.starts_with("resize."))
             .filter(|setting| !matches!(setting.control, SettingControl::PinList { .. }))
             .count();
-        assert_eq!(checked, resize_keys, "one runbook row per resize key");
+        assert_eq!(
+            checked,
+            resize_keys + UNSHOWN_RESIZE_KEYS.len(),
+            "one runbook row per resize key"
+        );
     }
 
     #[test]

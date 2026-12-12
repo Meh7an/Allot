@@ -1414,6 +1414,12 @@ public sealed record Lease
     public float? MinCores { get; init; }
 
     /// <summary>
+    /// The least RAM the lease may start with, in MB; <c>null</c> when nothing named a minimum, so
+    /// its RAM fits whole.
+    /// </summary>
+    public ulong? MinRamMb { get; init; }
+
+    /// <summary>
     /// Resources reserved while the lease is active. Its cores are what the lease was granted,
     /// which is fewer than <c>asked_cores</c> when the grant shrank to fit.
     /// </summary>
@@ -1514,7 +1520,7 @@ public enum LeaseKind
 }
 
 /// <summary>
-/// One change of a running lease's reserved cores: made by allotd from what the lease measured,
+/// One change of a running lease's reservation: made by allotd from what the lease measured,
 /// or by an answer to a resize.
 /// </summary>
 public sealed record LeaseResize
@@ -1535,15 +1541,31 @@ public sealed record LeaseResize
     public required float FromCores { get; init; }
 
     /// <summary>
+    /// RAM reserved before, in MB; <c>null</c> for a resize that left RAM alone.
+    /// </summary>
+    public ulong? FromRamMb { get; init; }
+
+    /// <summary>
     /// The average cores the lease used over the window that decided it, or <c>null</c> when no
     /// measurement decided it.
     /// </summary>
     public float? MeasuredCores { get; init; }
 
     /// <summary>
+    /// The peak RAM, in MB, the lease used over the window that decided it, or <c>null</c> when no
+    /// measurement of RAM decided it.
+    /// </summary>
+    public ulong? MeasuredRamMb { get; init; }
+
+    /// <summary>
     /// Cores reserved after.
     /// </summary>
     public required float ToCores { get; init; }
+
+    /// <summary>
+    /// RAM reserved after, in MB; <c>null</c> for a resize that left RAM alone.
+    /// </summary>
+    public ulong? ToRamMb { get; init; }
 }
 
 /// <summary>
@@ -2206,6 +2228,11 @@ public sealed record ResizePin
     /// directory.
     /// </summary>
     public required string Job { get; init; }
+
+    /// <summary>
+    /// The RAM, in MB, every lease of the job reserves; <c>null</c> pins cores only.
+    /// </summary>
+    public ulong? RamMb { get; init; }
 }
 
 /// <summary>

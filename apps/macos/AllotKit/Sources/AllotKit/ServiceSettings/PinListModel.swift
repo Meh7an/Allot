@@ -72,7 +72,7 @@ public final class PinListModel: ValueModel {
             return
         }
         var pins = pinList
-        pins[index] = Contract.pin(job: job, cores: cores)
+        pins[index] = Contract.pin(job: job, cores: cores, ramMb: pins[index].ramMb)
         write(pins, now: false)
     }
 

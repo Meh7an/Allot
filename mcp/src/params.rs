@@ -87,6 +87,12 @@ pub struct ProfileParams {
     /// form (default: the class or preset's minimum; half a custom profile's cores, at least 1).
     #[serde(default)]
     pub min_cores: Option<f32>,
+    /// The least RAM in MB the job can run with, above 0 and at most its RAM; goes with any
+    /// form (default: the class or preset's, if it has one; otherwise none). Allot records it
+    /// on the lease and does not lower a request below a named one from past runs; it does not
+    /// yet grant a lease less RAM to start it sooner.
+    #[serde(default)]
+    pub min_ram_mb: Option<u64>,
 }
 
 impl ProfileParams {
@@ -334,6 +340,17 @@ mod tests {
     }
 
     #[test]
+    fn test_min_ram_goes_with_a_class_and_does_not_make_a_custom_profile() {
+        let params: CanFitParams =
+            serde_json::from_str(r#"{"class":"cpu_heavy","min_ram_mb":2048}"#).unwrap();
+        assert_eq!(params.profile.min_ram_mb, Some(2_048));
+        assert_eq!(
+            params.profile.to_spec(),
+            Ok(ProfileSpec::Class(JobClass::CpuHeavy))
+        );
+    }
+
+    #[test]
     fn test_acquire_params_schema_lists_flattened_fields() {
         let schema = serde_json::to_value(schemars::schema_for!(AcquireParams)).unwrap();
         let properties = schema["properties"].as_object().unwrap();
@@ -347,6 +364,7 @@ mod tests {
             "cwd",
             "wait_secs",
             "min_cores",
+            "min_ram_mb",
         ] {
             assert!(properties.contains_key(field), "{field} missing: {schema}");
         }

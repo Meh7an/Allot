@@ -204,7 +204,7 @@ public sealed partial class PinListModel : ValueModel<IReadOnlyList<ResizePin>>,
         else
         {
             var pins = Value.Select((pin, at) =>
-                at == row.Index ? new ResizePin { Job = pin.Job, Cores = (float)cores } : pin);
+                at == row.Index ? pin with { Cores = (float)cores } : pin);
             Write(Pins(pins), now);
         }
     }

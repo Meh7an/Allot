@@ -65,6 +65,7 @@
         },
         "asked_cores": 2.0,
         "min_cores": 1.0,
+        "min_ram_mb": 2048,
         "label": "python train.py --epochs 40",
         "cwd": "E:\\work\\ml-trainer",
         "requested_at_ms": 1792823818500,
@@ -78,14 +79,20 @@
             "from_cores": 2.0,
             "to_cores": 1.5,
             "cause": "measured_below",
-            "measured_cores": 1.1
+            "measured_cores": 1.1,
+            "from_ram_mb": 4096,
+            "to_ram_mb": 3072,
+            "measured_ram_mb": 2300
           },
           {
             "at_ms": 1792824360000,
             "from_cores": 1.5,
             "to_cores": 2.0,
             "cause": "measured_above",
-            "measured_cores": 1.9
+            "measured_cores": 1.9,
+            "from_ram_mb": 3072,
+            "to_ram_mb": 4096,
+            "measured_ram_mb": 3400
           }
         ]
       },

@@ -55,21 +55,26 @@ pub struct Lowering {
     /// The minimum the request itself named. A class or preset's default minimum does not
     /// bound lowering: it is a guess for the class, while the runs measured this job.
     pub min_cores: Option<f32>,
+    /// The RAM minimum the request itself named, in MB; a class or preset's does not bound
+    /// lowering, for the same reason.
+    pub min_ram_mb: Option<u64>,
 }
 
 impl Lowering {
-    /// Lowering as `config` sets it for a request of `kind` that named `min_cores`, or `None`
-    /// when the config turns it off or the request is a benchmark, whose measurements must
-    /// stay comparable.
+    /// Lowering as `config` sets it for a request of `kind` that named `min_cores` and
+    /// `min_ram_mb`, or `None` when the config turns it off or the request is a benchmark,
+    /// whose measurements must stay comparable.
     pub fn for_request(
         config: &EstimatesConfig,
         kind: LeaseKind,
         min_cores: Option<f32>,
+        min_ram_mb: Option<u64>,
     ) -> Option<Self> {
         (config.lower && kind != LeaseKind::BenchmarkExclusive).then(|| Self {
             min_runs: usize::try_from(config.min_runs).unwrap_or(usize::MAX),
             margin_pct: config.margin_pct,
             min_cores,
+            min_ram_mb,
         })
     }
 }
@@ -273,7 +278,7 @@ fn percentile(mut values: Vec<f64>, pct: usize) -> f64 {
 /// Raises `declared` to `learned` value by value, each capped at what `ceiling` (the room
 /// with every active lease ended) can hold. With `lowering` and at least its `min_runs` runs,
 /// a value the runs stayed under also lowers to what they used plus the margin, never below
-/// the floors ([`FLOOR_CORES`], [`FLOOR_RAM_MB`]) or the minimum the request named. GPU load
+/// the floors ([`FLOOR_CORES`], [`FLOOR_RAM_MB`]) or a minimum the request named. GPU load
 /// and VRAM lower only when some run measured them, since a platform that cannot attribute
 /// them to a session reports zero. Run time only raises.
 pub fn estimate(
@@ -366,6 +371,13 @@ pub fn estimate(
         }
     } else {
         Bound::floor(FLOOR_RAM_MB as f64)
+    };
+    let ram_bound = match lowers.and_then(|lowering| lowering.min_ram_mb) {
+        Some(named) if named as f64 > ram_bound.value => Bound {
+            value: named as f64,
+            is: "the minimum the request named",
+        },
+        _ => ram_bound,
     };
     let ram = Value {
         declared: declared.ram_mb as f64,
@@ -1052,6 +1064,7 @@ mod tests {
             min_runs: 3,
             margin_pct: 10.0,
             min_cores: None,
+            min_ram_mb: None,
         }
     }
 
@@ -1182,6 +1195,33 @@ mod tests {
     }
 
     #[test]
+    fn test_estimate_named_min_ram_bounds_lowering() {
+        let runs = vec![run(2.0, 1_000, 10); 3];
+        let named = |min_ram_mb| {
+            lowered(
+                &runs,
+                Lowering {
+                    min_ram_mb: Some(min_ram_mb),
+                    ..lowering()
+                },
+            )
+        };
+        let estimate = named(3_000);
+        assert_eq!(estimate.profile.ram_mb, 3_000);
+        let reason = estimate
+            .reasons
+            .iter()
+            .find(|reason| reason.starts_with("RAM"))
+            .unwrap();
+        assert!(
+            reason.contains("RAM 3000 MB, the minimum the request named"),
+            "{reason}"
+        );
+        // A minimum the lowered value already clears changes nothing.
+        assert_eq!(named(500).profile.ram_mb, 1_100);
+    }
+
+    #[test]
     fn test_estimate_named_min_cores_bounds_lowering() {
         let runs = vec![run(0.5, 1_000, 10); 3];
         let named = |min_cores| {
@@ -1274,21 +1314,25 @@ mod tests {
     fn test_lowering_for_request_is_off_for_benchmarks_and_when_configured_off() {
         let config = EstimatesConfig::default();
         assert_eq!(
-            Lowering::for_request(&config, LeaseKind::Normal, Some(2.0)),
+            Lowering::for_request(&config, LeaseKind::Normal, Some(2.0), Some(512)),
             Some(Lowering {
                 min_cores: Some(2.0),
+                min_ram_mb: Some(512),
                 ..lowering()
             })
         );
         assert_eq!(
-            Lowering::for_request(&config, LeaseKind::BenchmarkExclusive, None),
+            Lowering::for_request(&config, LeaseKind::BenchmarkExclusive, None, None),
             None
         );
         let off = EstimatesConfig {
             lower: false,
             ..config
         };
-        assert_eq!(Lowering::for_request(&off, LeaseKind::Normal, None), None);
+        assert_eq!(
+            Lowering::for_request(&off, LeaseKind::Normal, None, None),
+            None
+        );
     }
 
     #[test]

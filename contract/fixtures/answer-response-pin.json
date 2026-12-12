@@ -31,6 +31,7 @@
   "resize": null,
   "pin": {
     "job": "cargo build --release|e:\\work\\app",
-    "cores": 8.0
+    "cores": 8.0,
+    "ram_mb": 8192
   }
 }

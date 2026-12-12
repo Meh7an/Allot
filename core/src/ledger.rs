@@ -410,6 +410,9 @@ impl Ledger {
             to_cores,
             cause,
             measured_cores,
+            from_ram_mb: None,
+            to_ram_mb: None,
+            measured_ram_mb: None,
         };
         lease.profile.cores = to_cores;
         lease.resizes.push(resize);
@@ -2452,6 +2455,9 @@ mod tests {
                 to_cores: 3.5,
                 cause: ResizeCause::MeasuredBelow,
                 measured_cores: Some(2.6),
+                from_ram_mb: None,
+                to_ram_mb: None,
+                measured_ram_mb: None,
             }
         );
         let lease = &ledger.leases()[0];

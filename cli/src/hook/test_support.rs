@@ -158,6 +158,7 @@ pub fn lease(id: i64, state: LeaseState, profile: JobProfile) -> Lease {
         bindings: Vec::new(),
         asked_cores: None,
         min_cores: None,
+        min_ram_mb: None,
         declared_cores: None,
         resizes: Vec::new(),
         resize_hold: None,
@@ -227,6 +228,9 @@ pub fn resized_notice(id: i64, lease: i64) -> SessionNotice {
             to_cores: 3.5,
             cause: ResizeCause::MeasuredBelow,
             measured_cores: Some(2.6),
+            from_ram_mb: None,
+            to_ram_mb: None,
+            measured_ram_mb: None,
         }),
     }
 }

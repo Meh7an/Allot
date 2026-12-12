@@ -63,6 +63,7 @@ impl Daemon {
             profile: ProfileSpec::Class(JobClass::CpuHeavy),
             kind: LeaseKind::Normal,
             min_cores: None,
+            min_ram_mb: None,
             label: None,
             cwd: None,
         };

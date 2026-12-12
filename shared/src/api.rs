@@ -54,6 +54,10 @@ pub struct CanFitRequest {
     /// applies, and a custom profile's is half its cores, at least 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_cores: Option<f32>,
+    /// The least RAM the job can start with, in MB. Without it the class or preset's applies,
+    /// and without that its RAM fits whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_ram_mb: Option<u64>,
     /// The command, so the daemon can raise the profile from similar past runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
@@ -130,6 +134,10 @@ pub struct AcquireRequest {
     /// applies, and a custom profile's is half its cores, at least 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_cores: Option<f32>,
+    /// The least RAM the job can start with, in MB. Without it the class or preset's applies,
+    /// and without that its RAM fits whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_ram_mb: Option<u64>,
     /// How the lease shares the machine.
     pub kind: LeaseKind,
     /// What the lease is for, usually the command that will run.
@@ -591,6 +599,7 @@ mod tests {
             profile: ProfileSpec::Class(JobClass::GpuHeavy),
             kind: LeaseKind::Normal,
             min_cores: None,
+            min_ram_mb: None,
             label: None,
             cwd: None,
         });
@@ -598,6 +607,7 @@ mod tests {
             profile: custom_profile(),
             kind: LeaseKind::BenchmarkExclusive,
             min_cores: Some(2.0),
+            min_ram_mb: None,
             label: Some("cargo bench".into()),
             cwd: Some(r"E:\work\app".into()),
         });
@@ -674,6 +684,7 @@ mod tests {
             holder: sample_holder(),
             profile: custom_profile(),
             min_cores: Some(1.5),
+            min_ram_mb: None,
             kind: LeaseKind::Normal,
             label: "cargo build --release".into(),
             cwd: Some(r"E:\work\app".into()),

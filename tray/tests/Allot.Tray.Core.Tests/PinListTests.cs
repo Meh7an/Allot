@@ -72,6 +72,18 @@ public sealed class PinListTests
     }
 
     [TestMethod]
+    public void EditingCoresKeepsThePinsRam()
+    {
+        var pins = Model(Pin("cargo test", 6) with { RamMb = 6144 });
+
+        pins.Rows[0].Cores.Commit(4);
+
+        var pin = pins.Value.Single();
+        Assert.AreEqual(4f, pin.Cores);
+        Assert.AreEqual(6144UL, pin.RamMb);
+    }
+
+    [TestMethod]
     public async Task RemovingSavesTheListWithoutThePin()
     {
         var harness = await LoadAsync();

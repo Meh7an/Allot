@@ -534,6 +534,9 @@ mod tests {
                 to_cores: 3.5,
                 cause: crate::types::ResizeCause::MeasuredBelow,
                 measured_cores: Some(2.6),
+                from_ram_mb: None,
+                to_ram_mb: None,
+                measured_ram_mb: None,
             }),
             ..unleased_notice()
         };

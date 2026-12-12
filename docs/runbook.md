@@ -334,8 +334,8 @@ not overlap another lease of their session and were not killed.
   run(s) plus 10% (declared 8.0)". With fewer runs the reason says "2 past run(s) stayed within
   the declared profile; lowering waits for 3 runs".
 
-Lowering never goes below 0.25 cores and 256 MB, or below a `min_cores` the request itself
-named; a class or preset's minimum does not bound it ("cores 0.25, the floor (...)"). Run time
+Lowering never goes below 0.25 cores and 256 MB, or below a `min_cores` or `min_ram_mb` the
+request itself named; a class or preset's minimum does not bound it ("cores 0.25, the floor (...)"). Run time
 never lowers. GPU and VRAM lower only when some run measured them, since macOS reports no
 per-process VRAM. Lowering never makes a request low impact: if it would, RAM stops at 257 MB.
 A benchmark never lowers. The minimum of a lowered lease is the lower of its minimum and its
@@ -639,14 +639,17 @@ are rejected. `allot classes` prints the classifier rules and class profiles in 
 | `admission.headroom_pct` | 15 | Capacity kept free of leases (see Admission). |
 | `estimates.lower` | true | Lower a request below what it declares once its past runs used less. Benchmarks never lower. |
 | `estimates.min_runs` | 3 | Clean past runs of the same command in the same directory needed before anything lowers. |
-| `estimates.margin_pct` | 10 | Added to what the runs used (p90 of cores, GPU and VRAM; highest peak of RAM). Never below 0.25 cores, 256 MB, or a `min_cores` the request names; run time never lowers (see Learned estimates). |
+| `estimates.margin_pct` | 10 | Added to what the runs used (p90 of cores, GPU and VRAM; highest peak of RAM). Never below 0.25 cores, 256 MB, or a `min_cores` or `min_ram_mb` the request names; run time never lowers (see Learned estimates). |
 | `resize.enabled` | true | Resize a running lease to what it measures: lower one that settles well below its reservation, grow one that needs more into room free now. Never a benchmark, never below `min_cores`, never above the cores it asked for, and never while its measurement may be incomplete. |
 | `resize.delay_secs` | 300 | How long after its grant a lease is first checked. |
 | `resize.interval_secs` | 120 | How often a lease is checked after that. At least 10. |
 | `resize.window_secs` | 120 | The stretch of 10-second averages each check reads. At least 10. |
 | `resize.gap_pct` | 30 | A lease lowers only when the window's mean and every 10-second average in it stay this far below its reservation, as a share of it. Above 0, below 100. |
 | `resize.margin_pct` | 25 | Added to the window's mean when a lease resizes; the new size is rounded up to half a core. |
-| `[[resize.pins]]` | none | Pinned jobs: `job` (its fingerprint, the command, `\|` and its folder, as `allot history` prints it) and `cores`. Every lease of a pinned job reserves its cores and is never lowered. Added by answering a resize with Pin or by `allot pins set`; the Settings window edits and removes them. Written whole. |
+| `resize.ram_enabled` | true | Not used yet: whether a resize may change a lease's RAM too. Not in the Settings window. |
+| `resize.ram_margin_pct` | 25 | Not used yet: added on top of a lease's RAM peak when its RAM resizes. Not in the Settings window. |
+| `resize.ram_floor_mb` | 2048 | Not used yet: the least RAM a resize lowers a lease to. Not in the Settings window. |
+| `[[resize.pins]]` | none | Pinned jobs: `job` (its fingerprint, the command, `\|` and its folder, as `allot history` prints it), `cores` and optionally `ram_mb` (not used yet). Every lease of a pinned job reserves its cores and is never lowered. Added by answering a resize with Pin or by `allot pins set`; the Settings window edits and removes them. Written whole. |
 | `benchmark.quiet_cpu_pct`, `quiet_gpu_pct` | 10, 10 | Load a benchmark waits under. |
 | `benchmark.quiet_secs` | 10 | How long the machine must stay quiet. |
 | `benchmark.max_quiet_wait_secs` | 60 | After this, a benchmark is granted without quiet. |
@@ -662,7 +665,7 @@ are rejected. `allot classes` prints the classifier rules and class profiles in 
 | `linux.enforce_cpu` | false | Linux: cap a lease's scope at its reserved cores (`CPUQuota`). |
 | `linux.enforce_memory` | false | Linux: throttle a lease's scope above its reserved RAM (`MemoryHigh`); it is never killed for memory. |
 | `windows.strict_jobs` | true | Windows: put each session's `claude.exe` in a job its processes cannot leave, so load a command moves out of its process tree (the script tree of `bash script.sh`, `start`, `Start-Process`) still counts in the session, and Kill ends it. A program that asks to leave the job fails to start ("access denied"); turn this off if one does. Off lets processes leave, as before, and marks a running command's measurement incomplete. Applies to sessions allotd starts tracking afterwards. The Microsoft Store `pwsh.exe` always runs outside the job; while it runs under a bound command the measurement is incomplete. |
-| `[classes.<class>]` | built in | Profiles of `light`, `cpu_heavy`, `gpu_heavy`, `mixed`: `cores` (0 to 4096), `ram_mb`, `gpu_pct`, `vram_mb`, `est_secs`, and `min_cores` (see Minimum cores). A table changes only the keys it names; without `min_cores`, the minimum follows `cores`. |
+| `[classes.<class>]` | built in | Profiles of `light`, `cpu_heavy`, `gpu_heavy`, `mixed`: `cores` (0 to 4096), `ram_mb`, `gpu_pct`, `vram_mb`, `est_secs`, `min_cores` (see Minimum cores) and `min_ram_mb` (recorded on the lease; a grant still reserves the full RAM). A table changes only the keys it names; without `min_cores`, the minimum follows `cores`, and without `min_ram_mb` there is no RAM minimum. |
 | `[presets.<name>]` | built in | `cpu_small`, `cpu_medium`, `gpu_small`, `quick`, `low_impact`, with the same keys as a class. A new name adds a preset, which needs at least `cores` and `ram_mb` (GPU and VRAM default to 0, the run time to 300 s). |
 | `[[classifier.rules]]` | built in | Heavy-command rules. A list here replaces the default list. |
 | `classifier.light_flags` | `--help`, `-h`, `--version`, `-V`, `/?` | A command with any of these arguments only prints and exits, so it is light even when a rule matches it. A list here replaces the default list. |

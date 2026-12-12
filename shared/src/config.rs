@@ -31,7 +31,7 @@ pub struct Config {
     pub retention: RetentionConfig,
     /// PreToolUse hook behavior.
     pub hook: HookConfig,
-    /// The profile and minimum cores behind each [`JobClass`].
+    /// The profile and minimums behind each [`JobClass`].
     pub classes: ClassProfiles,
     /// Named profiles sized between the classes, chosen by name like a class.
     pub presets: Presets,
@@ -145,6 +145,11 @@ impl Config {
             "resize.margin_pct",
             "must be 0 to 100",
         );
+        check(
+            is_pct(resize.ram_margin_pct),
+            "resize.ram_margin_pct",
+            "must be 0 to 100",
+        );
         for (index, pin) in resize.pins.iter().enumerate() {
             check(
                 !pin.job.trim().is_empty(),
@@ -155,6 +160,11 @@ impl Config {
                 pin.cores.is_finite() && pin.cores > 0.0,
                 "resize.pins",
                 "must pin every job to a positive number of cores",
+            );
+            check(
+                pin.ram_mb != Some(0),
+                "resize.pins",
+                "must not pin a job to 0 MB of RAM",
             );
             check(
                 resize.pins[..index]
@@ -377,6 +387,12 @@ pub struct ResizeConfig {
     /// Added on top of the measured use when a lease is resized, so a run slightly heavier
     /// than its window still fits.
     pub margin_pct: f32,
+    /// Whether a resize may change a lease's RAM too, while `enabled` is on.
+    pub ram_enabled: bool,
+    /// [`ResizeConfig::margin_pct`] for RAM, added on top of a peak.
+    pub ram_margin_pct: f32,
+    /// The least RAM, in MB, a resize lowers a lease to.
+    pub ram_floor_mb: u64,
     /// Jobs whose size is pinned, each at most once: a lease of one reserves the pinned cores
     /// and is never lowered. Written by the "don't ask again" answer to a resize.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -403,6 +419,9 @@ pub struct ResizePin {
     pub job: String,
     /// The cores every lease of the job reserves.
     pub cores: f32,
+    /// The RAM, in MB, every lease of the job reserves; `None` pins cores only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ram_mb: Option<u64>,
 }
 
 impl Default for ResizeConfig {
@@ -414,6 +433,9 @@ impl Default for ResizeConfig {
             window_secs: 120,
             gap_pct: 30.0,
             margin_pct: 25.0,
+            ram_enabled: true,
+            ram_margin_pct: 25.0,
+            ram_floor_mb: 2_048,
             pins: Vec::new(),
         }
     }
@@ -587,8 +609,9 @@ impl Default for UpdateConfig {
     }
 }
 
-/// A class or preset: the profile a lease of it asks for, and the fewest cores it may start
-/// with. The minimum is a key of the same table, such as `min_cores` in `[classes.cpu_heavy]`.
+/// A class or preset: the profile a lease of it asks for, and the fewest cores and least RAM
+/// it may start with. Each minimum is a key of the same table, such as `min_cores` in
+/// `[classes.cpu_heavy]`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Sizing {
     /// What a lease of it asks for.
@@ -598,14 +621,18 @@ pub struct Sizing {
     /// [`JobProfile::default_min_cores`], so the default follows a changed `cores`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_cores: Option<f32>,
+    /// The least RAM, in MB, a lease of it may start with; `None` fits its RAM whole.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_ram_mb: Option<u64>,
 }
 
 impl Sizing {
-    /// `profile` with the default minimum.
+    /// `profile` with the default minimums.
     pub const fn of(profile: JobProfile) -> Self {
         Self {
             profile,
             min_cores: None,
+            min_ram_mb: None,
         }
     }
 
@@ -615,18 +642,22 @@ impl Sizing {
             .unwrap_or_else(|| self.profile.default_min_cores())
     }
 
-    /// Every value of the profile or its minimum out of range; empty when all are in range.
+    /// Every value of the profile or its minimums out of range; empty when all are in range.
     pub fn range_issues(&self) -> Vec<RangeIssue> {
         let mut issues = self.profile.range_issues();
         issues.extend(
             self.min_cores
                 .and_then(|min_cores| self.profile.min_cores_reason(min_cores)),
         );
+        issues.extend(
+            self.min_ram_mb
+                .and_then(|min_ram_mb| self.profile.min_ram_mb_reason(min_ram_mb)),
+        );
         issues
     }
 }
 
-/// The profile and minimum cores behind each [`JobClass`].
+/// The profile and minimums behind each [`JobClass`].
 ///
 /// A partial table such as `[classes.gpu_heavy]` with only `vram_mb` keeps that class's own
 /// defaults for the other fields, not zeros.
@@ -723,6 +754,7 @@ struct ProfileOverride {
     vram_mb: Option<u64>,
     est_secs: Option<u64>,
     min_cores: Option<f32>,
+    min_ram_mb: Option<u64>,
 }
 
 impl ProfileOverride {
@@ -737,11 +769,12 @@ impl ProfileOverride {
                 est_secs: self.est_secs.unwrap_or(profile.est_secs),
             },
             min_cores: self.min_cores.or(base.min_cores),
+            min_ram_mb: self.min_ram_mb.or(base.min_ram_mb),
         }
     }
 }
 
-/// Named profiles between the classes, by name, each with its minimum cores.
+/// Named profiles between the classes, by name, each with its minimums.
 ///
 /// A `[presets.<name>]` table changes that preset field by field, like a class, or adds a new
 /// one, which needs at least `cores` and `ram_mb` (GPU and VRAM default to 0, the run time
@@ -1000,6 +1033,38 @@ mod tests {
     }
 
     #[test]
+    fn test_config_min_ram_round_trips_and_stays_out_when_unset() {
+        let defaults = Config::default();
+        assert_eq!(defaults.classes.cpu_heavy.min_ram_mb, None);
+        let text = toml::to_string(&defaults).unwrap();
+        assert!(!text.contains("min_ram_mb"), "{text}");
+        let config = Config::from_toml(
+            "[classes.gpu_heavy]\nmin_ram_mb = 2048\n\n[presets.cpu_small]\nmin_ram_mb = 1024\n",
+        )
+        .unwrap();
+        assert_eq!(config.classes.gpu_heavy.min_ram_mb, Some(2_048));
+        let preset = config.presets.get("cpu_small").unwrap();
+        assert_eq!(preset.min_ram_mb, Some(1_024));
+        let written = toml::to_string(&config).unwrap();
+        assert_eq!(Config::from_toml(&written).unwrap(), config);
+    }
+
+    #[test]
+    fn test_config_min_ram_out_of_range_names_the_table_and_key() {
+        let cases = [
+            ("classes.cpu_heavy", "min_ram_mb = 0"),
+            ("classes.light", "min_ram_mb = 513"),
+            ("classes.mixed", "ram_mb = 1024\nmin_ram_mb = 1025"),
+            ("presets.cpu_small", "min_ram_mb = 2048"),
+        ];
+        for (table, keys) in cases {
+            let message = config_error(&format!("[{table}]\n{keys}\n"));
+            let named = message.contains(table) && message.contains("min_ram_mb");
+            assert!(named, "{keys}: {message}");
+        }
+    }
+
+    #[test]
     fn test_config_min_cores_out_of_range_names_the_table_and_key() {
         for (table, keys) in [
             ("classes.cpu_heavy", "min_cores = 0.0"),
@@ -1117,8 +1182,46 @@ mod tests {
         assert!(config_error(empty).contains("resize.pins"));
         let doubled = "resize.pins = [{ job = 'x|', cores = 2 }, { job = 'x|', cores = 3 }]\n";
         assert!(config_error(doubled).contains("pin each job once"));
-        let unknown = Config::from_toml("[[resize.pins]]\njob = 'x|'\ncores = 2\nram_mb = 1\n");
+        let unknown = Config::from_toml("[[resize.pins]]\njob = 'x|'\ncores = 2\nvram_mb = 1\n");
         assert!(matches!(unknown, Err(Error::ConfigParse(_))));
+    }
+
+    #[test]
+    fn test_config_resize_pin_ram_is_optional_round_trips_and_is_never_zero() {
+        let text = "[[resize.pins]]\njob = 'a|'\ncores = 2\nram_mb = 4096\n\n\
+                    [[resize.pins]]\njob = 'b|'\ncores = 2\n";
+        let config = Config::from_toml(text).unwrap();
+        let ram: Vec<Option<u64>> = config.resize.pins.iter().map(|pin| pin.ram_mb).collect();
+        assert_eq!(ram, [Some(4_096), None]);
+        let written = toml::to_string(&config).unwrap();
+        assert_eq!(Config::from_toml(&written).unwrap(), config);
+        let zero = "[[resize.pins]]\njob = 'x|'\ncores = 2\nram_mb = 0\n";
+        assert!(config_error(zero).contains("resize.pins"));
+    }
+
+    #[test]
+    fn test_config_resize_ram_keys_default_merge_and_round_trip() {
+        let defaults = ResizeConfig::default();
+        assert!(defaults.ram_enabled);
+        assert_eq!(
+            (defaults.ram_margin_pct, defaults.ram_floor_mb),
+            (25.0, 2_048)
+        );
+        let text = "[resize]\nram_enabled = false\nram_margin_pct = 10\nram_floor_mb = 512\n";
+        let config = Config::from_toml(text).unwrap();
+        assert_eq!(
+            config.resize,
+            ResizeConfig {
+                ram_enabled: false,
+                ram_margin_pct: 10.0,
+                ram_floor_mb: 512,
+                ..defaults
+            }
+        );
+        let written = toml::to_string(&config).unwrap();
+        assert_eq!(Config::from_toml(&written).unwrap(), config);
+        let over = config_error("[resize]\nram_margin_pct = 101\n");
+        assert!(over.contains("resize.ram_margin_pct"), "{over}");
     }
 
     #[test]

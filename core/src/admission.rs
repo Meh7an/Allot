@@ -1160,6 +1160,9 @@ mod tests {
                 to_cores: 1.0,
                 cause: allot_shared::types::ResizeCause::MeasuredBelow,
                 measured_cores: Some(0.6),
+                from_ram_mb: None,
+                to_ram_mb: None,
+                measured_ram_mb: None,
             }],
             profile: profile(1.0, 0),
             ..shrunk.clone()

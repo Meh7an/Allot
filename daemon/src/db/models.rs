@@ -45,6 +45,7 @@ pub(super) struct LeaseRow {
     min_cores: Option<f32>,
     declared_cores: Option<f32>,
     resize_hold: Option<String>,
+    min_ram_mb: Option<i64>,
 }
 
 impl TryFrom<LeaseRow> for Lease {
@@ -82,6 +83,7 @@ impl TryFrom<LeaseRow> for Lease {
             },
             asked_cores: row.asked_cores,
             min_cores: row.min_cores,
+            min_ram_mb: optional_column(row.min_ram_mb, "leases.min_ram_mb")?,
             declared_cores: row.declared_cores,
             label: row.label,
             cwd: row.cwd,
@@ -138,6 +140,7 @@ pub(super) struct NewLeaseRow<'a> {
     min_cores: f32,
     declared_cores: Option<f32>,
     resize_hold: Option<&'static str>,
+    min_ram_mb: Option<i64>,
 }
 
 impl<'a> NewLeaseRow<'a> {
@@ -162,6 +165,7 @@ impl<'a> NewLeaseRow<'a> {
             min_cores: draft.min_cores,
             declared_cores: draft.declared_cores,
             resize_hold: draft.resize_hold.map(ResizeHold::as_str),
+            min_ram_mb: optional_to_column(draft.min_ram_mb, "min_ram_mb")?,
         })
     }
 }
@@ -295,6 +299,9 @@ pub(super) struct ResizeRow {
     to_cores: f32,
     cause: String,
     measured_cores: Option<f32>,
+    from_ram_mb: Option<i64>,
+    to_ram_mb: Option<i64>,
+    measured_ram_mb: Option<i64>,
 }
 
 impl TryFrom<ResizeRow> for LeaseResize {
@@ -312,6 +319,9 @@ impl TryFrom<ResizeRow> for LeaseResize {
                 "lease_resizes.cause",
             )?,
             measured_cores: row.measured_cores,
+            from_ram_mb: optional_column(row.from_ram_mb, "lease_resizes.from_ram_mb")?,
+            to_ram_mb: optional_column(row.to_ram_mb, "lease_resizes.to_ram_mb")?,
+            measured_ram_mb: optional_column(row.measured_ram_mb, "lease_resizes.measured_ram_mb")?,
         })
     }
 }
@@ -325,18 +335,24 @@ pub(super) struct NewResizeRow {
     to_cores: f32,
     cause: &'static str,
     measured_cores: Option<f32>,
+    from_ram_mb: Option<i64>,
+    to_ram_mb: Option<i64>,
+    measured_ram_mb: Option<i64>,
 }
 
 impl NewResizeRow {
-    pub(super) fn new(lease_id: LeaseId, resize: &LeaseResize) -> Self {
-        Self {
+    pub(super) fn new(lease_id: LeaseId, resize: &LeaseResize) -> anyhow::Result<Self> {
+        Ok(Self {
             lease_id: lease_id.0,
             at_ms: resize.at_ms,
             from_cores: resize.from_cores,
             to_cores: resize.to_cores,
             cause: resize.cause.as_str(),
             measured_cores: resize.measured_cores,
-        }
+            from_ram_mb: optional_to_column(resize.from_ram_mb, "resize.from_ram_mb")?,
+            to_ram_mb: optional_to_column(resize.to_ram_mb, "resize.to_ram_mb")?,
+            measured_ram_mb: optional_to_column(resize.measured_ram_mb, "resize.measured_ram_mb")?,
+        })
     }
 }
 
@@ -650,6 +666,14 @@ fn from_column<T: TryFrom<i64>>(value: i64, column: &str) -> anyhow::Result<T> {
 
 fn to_column(value: u64, field: &str) -> anyhow::Result<i64> {
     i64::try_from(value).with_context(|| format!("{field} is {value}, too large to store"))
+}
+
+fn optional_column<T: TryFrom<i64>>(value: Option<i64>, column: &str) -> anyhow::Result<Option<T>> {
+    value.map(|value| from_column(value, column)).transpose()
+}
+
+fn optional_to_column(value: Option<u64>, field: &str) -> anyhow::Result<Option<i64>> {
+    value.map(|value| to_column(value, field)).transpose()
 }
 
 fn end_cause(text: &str, column: &str) -> anyhow::Result<EndCause> {

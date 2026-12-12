@@ -244,6 +244,7 @@ pub(crate) fn lease(id: i64, holder: Holder, state: LeaseState) -> Lease {
         bindings: Vec::new(),
         asked_cores: None,
         min_cores: None,
+        min_ram_mb: None,
         declared_cores: None,
         resizes: Vec::new(),
         resize_hold: None,
@@ -421,6 +422,7 @@ impl DaemonApi for MockDaemon {
             let (cause, hold, pin) = match request.answer {
                 ResizeAnswer::Pin => {
                     let pin = ResizePin {
+                        ram_mb: None,
                         job: format!("{}|{}", lease.label, lease.cwd),
                         cores: wanted,
                     };
@@ -435,6 +437,9 @@ impl DaemonApi for MockDaemon {
                 to_cores: wanted,
                 cause,
                 measured_cores: None,
+                from_ram_mb: None,
+                to_ram_mb: None,
+                measured_ram_mb: None,
             });
             if let Some(resize) = resize {
                 lease.profile.cores = resize.to_cores;

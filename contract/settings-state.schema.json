@@ -304,6 +304,15 @@
         "job": {
           "description": "The job's fingerprint, as `allot history` prints it: its command, `|`, and its working\ndirectory.",
           "type": "string"
+        },
+        "ram_mb": {
+          "description": "The RAM, in MB, every lease of the job reserves; `None` pins cores only.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
         }
       },
       "additionalProperties": false,

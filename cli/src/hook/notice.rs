@@ -87,14 +87,22 @@ pub fn describe(
 
 fn resized_text(verb: &str, lease: &NoticeLease, resize: &LeaseResize, window: Duration) -> String {
     let mut text = format!(
-        "Allot {verb} lease {} (`{}`) from {:.1} to {:.1} cores",
-        lease.lease_id.0, lease.command, resize.from_cores, resize.to_cores
+        "Allot {verb} lease {} (`{}`) {}",
+        lease.lease_id.0,
+        lease.command,
+        size_change(resize)
     );
-    if let Some(measured) = resize.measured_cores {
+    let cores = resize
+        .measured_cores
+        .map(|cores| format!("{cores:.1} cores"));
+    let ram = resize.measured_ram_mb.map(|mb| format!("{mb} MB of RAM"));
+    let measured: Vec<String> = [cores, ram].into_iter().flatten().collect();
+    if !measured.is_empty() {
         // Writing to a String cannot fail.
         let _ = write!(
             text,
-            ": it used about {measured:.1} cores for the last {}",
+            ": it used about {} for the last {}",
+            measured.join(" and "),
             span(window)
         );
     }
@@ -102,24 +110,41 @@ fn resized_text(verb: &str, lease: &NoticeLease, resize: &LeaseResize, window: D
     text
 }
 
+/// `from 8.0 to 2.5 cores`, `from 5632 to 2048 MB of RAM`, or both, for what `resize` changed.
+fn size_change(resize: &LeaseResize) -> String {
+    let cores = format!(
+        "from {:.1} to {:.1} cores",
+        resize.from_cores, resize.to_cores
+    );
+    let ram = resize
+        .from_ram_mb
+        .zip(resize.to_ram_mb)
+        .filter(|(from, to)| from != to)
+        .map(|(from, to)| format!("from {from} to {to} MB of RAM"));
+    match ram {
+        Some(ram) if resize.from_cores.to_bits() == resize.to_cores.to_bits() => ram,
+        Some(ram) => format!("{cores} and {ram}"),
+        None => cores,
+    }
+}
+
 /// The user's answer to a resize, which changed the lease's size; `None` for a cause this build
 /// does not know.
 fn answered_text(lease: &NoticeLease, resize: &LeaseResize) -> Option<String> {
     let (id, command) = (lease.lease_id.0, &lease.command);
-    let (from, to) = (resize.from_cores, resize.to_cores);
+    let change = size_change(resize);
     let text = match resize.cause {
         ResizeCause::AskedMore => format!(
-            "The user asked Allot for more cores for lease {id} (`{command}`), which went from \
-             {from:.1} to {to:.1} cores; Allot does not resize it again in this run."
+            "The user asked Allot for more cores for lease {id} (`{command}`), which went \
+             {change}; Allot does not resize it again in this run."
         ),
         ResizeCause::Kept => format!(
-            "The user kept the size of lease {id} (`{command}`) in Allot, which went back from \
-             {from:.1} to {to:.1} cores; Allot does not resize it again in this run."
+            "The user kept the size of lease {id} (`{command}`) in Allot, which went back \
+             {change}; Allot does not resize it again in this run."
         ),
         ResizeCause::Pinned => format!(
-            "The user pinned the size of this job in Allot: lease {id} (`{command}`) went from \
-             {from:.1} to {to:.1} cores, and later runs reserve the pinned size and are never \
-             lowered."
+            "The user pinned the size of this job in Allot: lease {id} (`{command}`) went \
+             {change}, and later runs reserve the pinned size and are never lowered."
         ),
         _ => return None,
     };
@@ -270,6 +295,31 @@ mod tests {
     }
 
     #[test]
+    fn test_describe_a_resize_of_ram_names_it_alone_or_beside_the_cores() {
+        let mut both = resized_notice(8, 42);
+        if let Some(resize) = &mut both.resize {
+            resize.from_ram_mb = Some(5_632);
+            resize.to_ram_mb = Some(2_048);
+            resize.measured_ram_mb = Some(900);
+        }
+        assert_eq!(
+            text(&both, None, false),
+            "Allot lowered lease 42 (`cargo build`) from 8.0 to 3.5 cores and from 5632 to \
+             2048 MB of RAM: it used about 2.6 cores and 900 MB of RAM for the last 2 min. The \
+             command keeps running and nothing needs doing."
+        );
+        if let Some(resize) = &mut both.resize {
+            resize.to_cores = 8.0;
+            resize.measured_cores = None;
+        }
+        assert_eq!(
+            text(&both, None, false),
+            "Allot lowered lease 42 (`cargo build`) from 5632 to 2048 MB of RAM: it used about \
+             900 MB of RAM for the last 2 min. The command keeps running and nothing needs doing."
+        );
+    }
+
+    #[test]
     fn test_describe_growth_names_the_lease_the_sizes_and_the_measured_use() {
         let mut grown = resized_notice(8, 42);
         if let Some(resize) = &mut grown.resize {
@@ -295,6 +345,9 @@ mod tests {
                 to_cores,
                 cause,
                 measured_cores: None,
+                from_ram_mb: None,
+                to_ram_mb: None,
+                measured_ram_mb: None,
             });
             text(&notice, None, false)
         };

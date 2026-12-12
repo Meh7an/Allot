@@ -40,6 +40,9 @@ pub struct LeaseDraft {
     pub profile: JobProfile,
     /// The fewest cores the lease may start with, at most `profile.cores`.
     pub min_cores: f32,
+    /// The least RAM the lease may start with, in MB, at most `profile.ram_mb`; `None` when
+    /// nothing named a minimum.
+    pub min_ram_mb: Option<u64>,
     /// Cores the request declared before history lowered them; `None` when history did not
     /// lower them.
     pub declared_cores: Option<f32>,
@@ -328,7 +331,7 @@ fn store_resize(
         .set(leases::cores.eq(resize.to_cores))
         .execute(conn)?;
     let resize_id = diesel::insert_into(lease_resizes::table)
-        .values(NewResizeRow::new(id, resize))
+        .values(NewResizeRow::new(id, resize)?)
         .returning(lease_resizes::id)
         .get_result::<i64>(conn)?;
     let reason = format!(
@@ -1782,7 +1785,27 @@ mod tests {
             to_cores,
             cause: ResizeCause::MeasuredBelow,
             measured_cores: Some(to_cores / 1.25),
+            from_ram_mb: None,
+            to_ram_mb: None,
+            measured_ram_mb: None,
         }
+    }
+
+    #[test]
+    fn test_resize_lease_stores_and_reads_back_the_ram_it_changed() {
+        let mut conn = memory_conn();
+        let id = active_lease(&mut conn, "s1");
+        let resize = LeaseResize {
+            from_ram_mb: Some(5_632),
+            to_ram_mb: Some(2_048),
+            measured_ram_mb: Some(900),
+            ..lowered(320_000, 8.0, 3.5)
+        };
+
+        resize_lease(&mut conn, id, &resize).unwrap().unwrap();
+
+        let lease = get_lease(&mut conn, id).unwrap().unwrap();
+        assert_eq!(lease.resizes, [resize]);
     }
 
     #[test]
@@ -1843,6 +1866,9 @@ mod tests {
             to_cores: 6.0,
             cause: ResizeCause::MeasuredAbove,
             measured_cores: None,
+            from_ram_mb: None,
+            to_ram_mb: None,
+            measured_ram_mb: None,
         };
         resize_lease(&mut conn, id, &first).unwrap();
         resize_lease(&mut conn, id, &second).unwrap();
@@ -1893,6 +1919,9 @@ mod tests {
             to_cores: 8.0,
             cause: ResizeCause::Kept,
             measured_cores: None,
+            from_ram_mb: None,
+            to_ram_mb: None,
+            measured_ram_mb: None,
         };
 
         let notice = answer_resize(&mut conn, id, Some(&kept), ResizeHold::Held, 330_000, false);
@@ -1925,6 +1954,9 @@ mod tests {
             to_cores: 10.0,
             cause: ResizeCause::AskedMore,
             measured_cores: None,
+            from_ram_mb: None,
+            to_ram_mb: None,
+            measured_ram_mb: None,
         };
         let told = answer_resize(&mut conn, id, Some(&more), ResizeHold::Held, 340_000, true)
             .unwrap()

@@ -782,6 +782,9 @@
  * @property {number | null} min_cores
  *   The fewest cores the lease may start with; `null` for leases from before minimums were
  *   recorded, which may not shrink.
+ * @property {number | null} min_ram_mb
+ *   The least RAM the lease may start with, in MB; `null` when nothing named a minimum, so
+ *   its RAM fits whole.
  * @property {JobProfile} profile
  *   Resources reserved while the lease is active. Its cores are what the lease was granted,
  *   which is fewer than `asked_cores` when the grant shrank to fit.
@@ -838,7 +841,7 @@
  */
 
 /**
- * One change of a running lease's reserved cores: made by allotd from what the lease measured,
+ * One change of a running lease's reservation: made by allotd from what the lease measured,
  * or by an answer to a resize.
  *
  * @typedef {object} LeaseResize
@@ -848,11 +851,18 @@
  *   Why allotd resized it.
  * @property {number} from_cores
  *   Cores reserved before.
+ * @property {number | null} from_ram_mb
+ *   RAM reserved before, in MB; `null` for a resize that left RAM alone.
  * @property {number | null} measured_cores
  *   The average cores the lease used over the window that decided it, or `null` when no
  *   measurement decided it.
+ * @property {number | null} measured_ram_mb
+ *   The peak RAM, in MB, the lease used over the window that decided it, or `null` when no
+ *   measurement of RAM decided it.
  * @property {number} to_cores
  *   Cores reserved after.
+ * @property {number | null} to_ram_mb
+ *   RAM reserved after, in MB; `null` for a resize that left RAM alone.
  */
 
 /**
@@ -1113,6 +1123,8 @@
  * @property {string} job
  *   The job's fingerprint, as `allot history` prints it: its command, `|`, and its working
  *   directory.
+ * @property {number | null} ram_mb
+ *   The RAM, in MB, every lease of the job reserves; `null` pins cores only.
  */
 
 /**
@@ -2020,6 +2032,7 @@ const TYPES = {
       kind: { type: "LeaseKind" },
       label: { type: "string" },
       min_cores: { type: "float", nullable: true, absent: null },
+      min_ram_mb: { type: "uint64", nullable: true, absent: null },
       profile: { type: "JobProfile" },
       requested_at_ms: { type: "int64" },
       resize_hold: { type: "ResizeHold", nullable: true, absent: null },
@@ -2048,8 +2061,11 @@ const TYPES = {
       at_ms: { type: "int64" },
       cause: { type: "ResizeCause" },
       from_cores: { type: "float" },
+      from_ram_mb: { type: "uint64", nullable: true, absent: null },
       measured_cores: { type: "float", nullable: true, absent: null },
+      measured_ram_mb: { type: "uint64", nullable: true, absent: null },
       to_cores: { type: "float" },
+      to_ram_mb: { type: "uint64", nullable: true, absent: null },
     },
   },
   LeaseState: { values: ["queued", "active", "released", "expired"] },
@@ -2147,6 +2163,7 @@ const TYPES = {
     fields: {
       cores: { type: "float" },
       job: { type: "string" },
+      ram_mb: { type: "uint64", nullable: true, absent: null },
     },
   },
   ResourceUsage: {

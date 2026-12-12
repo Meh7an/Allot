@@ -296,6 +296,7 @@ async fn can_fit(
         &state.settings().config,
         &request.profile,
         request.min_cores,
+        request.min_ram_mb,
     )?;
     let declared = resolved.profile;
     let latest = state.latest().ok_or(AppError::Unavailable)?;
@@ -306,6 +307,7 @@ async fn can_fit(
                 &state.settings().config.estimates,
                 request.kind,
                 request.min_cores,
+                request.min_ram_mb,
             );
             estimate(&state, declared, label, cwd, request.kind, lowering)
                 .await?
@@ -333,6 +335,11 @@ async fn can_fit(
 /// does not bound lowering, so a lowered request may ask for fewer cores than that default.
 fn start_minimum(min_cores: f32, estimated: &JobProfile) -> f32 {
     min_cores.min(estimated.cores)
+}
+
+/// [`start_minimum`] for a RAM minimum, which stays unset when nothing named one.
+fn start_minimum_ram(min_ram_mb: Option<u64>, estimated: &JobProfile) -> Option<u64> {
+    min_ram_mb.map(|min_ram_mb| min_ram_mb.min(estimated.ram_mb))
 }
 
 /// `declared` changed by what similar past runs of `label` in `cwd` used: raised, and lowered
@@ -437,6 +444,7 @@ async fn acquire(
         &state.settings().config,
         &request.profile,
         request.min_cores,
+        request.min_ram_mb,
     )?;
     // Cut before the history lookup, so past runs are matched by the label that is stored.
     request.label = clipped(request.label, MAX_LABEL_CHARS);
@@ -445,6 +453,7 @@ async fn acquire(
         &state.settings().config.estimates,
         request.kind,
         request.min_cores,
+        request.min_ram_mb,
     );
     let (estimate, resize_hold) = estimate(
         &state,
@@ -464,6 +473,10 @@ async fn acquire(
         LeaseKind::BenchmarkExclusive => estimate.profile.cores,
         _ => start_minimum(resolved.min_cores, &estimate.profile),
     };
+    let min_ram_mb = match request.kind {
+        LeaseKind::BenchmarkExclusive => None,
+        _ => start_minimum_ram(resolved.min_ram_mb, &estimate.profile),
+    };
     state.connect(request.holder.clone()).await;
     let session = request.holder.session.clone();
     let now = now_ms();
@@ -474,6 +487,7 @@ async fn acquire(
         class: resolved.class,
         profile: estimate.profile,
         min_cores,
+        min_ram_mb,
         declared_cores,
         label: request.label,
         cwd,
@@ -1146,15 +1160,19 @@ struct Resolved {
     class: Option<JobClass>,
     /// The fewest cores the job may start with.
     min_cores: f32,
+    /// The least RAM the job may start with, in MB; `None` fits its RAM whole.
+    min_ram_mb: Option<u64>,
 }
 
-/// Resolves a class or preset through the config and checks the values. The minimum is
+/// Resolves a class or preset through the config and checks the values. The core minimum is
 /// `min_cores` when the request names one, else the class or preset's own, or for a custom
-/// profile the default minimum, so a custom lease can be lowered like a class's.
+/// profile the default minimum, so a custom lease can be lowered like a class's. The RAM
+/// minimum is `min_ram_mb` or the class or preset's own; neither has a default.
 fn resolve_profile(
     config: &Config,
     spec: &ProfileSpec,
     min_cores: Option<f32>,
+    min_ram_mb: Option<u64>,
 ) -> Result<Resolved, AppError> {
     let (sizing, class) = match spec {
         ProfileSpec::Class(class) => (*config.classes.get(*class), Some(*class)),
@@ -1168,13 +1186,7 @@ fn resolve_profile(
             };
             (*sizing, None)
         }
-        ProfileSpec::Custom(profile) => (
-            Sizing {
-                profile: *profile,
-                min_cores: None,
-            },
-            None,
-        ),
+        ProfileSpec::Custom(profile) => (Sizing::of(*profile), None),
         _ => return Err(AppError::Validation("unsupported profile form".to_owned())),
     };
     let profile = sizing.profile;
@@ -1193,10 +1205,19 @@ fn resolve_profile(
         }
         None => sizing.minimum(),
     };
+    if let Some(min_ram_mb) = min_ram_mb
+        && let Some(reason) = profile.min_ram_mb_reason(min_ram_mb)
+    {
+        return Err(AppError::Validation(format!(
+            "{reason} ({min_ram_mb} given, the profile has {} MB)",
+            profile.ram_mb
+        )));
+    }
     Ok(Resolved {
         profile,
         class,
         min_cores,
+        min_ram_mb: min_ram_mb.or(sizing.min_ram_mb),
     })
 }
 
@@ -1258,6 +1279,38 @@ async fn stored_lease(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_resolve_profile_takes_a_named_ram_minimum_over_the_config_and_has_no_default() {
+        let mut config = Config::default();
+        config.classes.cpu_heavy.min_ram_mb = Some(1_024);
+        let custom = ProfileSpec::Custom(config.classes.cpu_heavy.profile);
+        let minimum = |spec, min_ram_mb| {
+            resolve_profile(&config, spec, None, min_ram_mb).map(|resolved| resolved.min_ram_mb)
+        };
+        let heavy = ProfileSpec::Class(JobClass::CpuHeavy);
+        let mixed = ProfileSpec::Class(JobClass::Mixed);
+
+        assert_eq!(minimum(&heavy, None).unwrap(), Some(1_024));
+        assert_eq!(minimum(&heavy, Some(2_048)).unwrap(), Some(2_048));
+        assert_eq!(minimum(&mixed, None).unwrap(), None);
+        assert_eq!(minimum(&custom, None).unwrap(), None);
+        for min_ram_mb in [0, 4_097] {
+            let refused = minimum(&heavy, Some(min_ram_mb));
+            assert!(
+                matches!(&refused, Err(AppError::Validation(why)) if why.contains("min_ram_mb")),
+                "{refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_start_minimum_ram_never_exceeds_the_reserved_ram_and_stays_unset() {
+        let profile = Config::default().classes.cpu_heavy.profile;
+        assert_eq!(start_minimum_ram(Some(8_192), &profile), Some(4_096));
+        assert_eq!(start_minimum_ram(Some(1_024), &profile), Some(1_024));
+        assert_eq!(start_minimum_ram(None, &profile), None);
+    }
 
     #[test]
     fn test_clipped_keeps_short_text_and_cuts_long_text_to_the_limit() {

@@ -162,6 +162,7 @@ fn active_lease(id: i64, holder: Holder, label: &str, cwd: &str, granted_ago_ms:
         bindings: Vec::new(),
         asked_cores: Some(8.0),
         min_cores: Some(4.0),
+        min_ram_mb: None,
         declared_cores: None,
         resizes: Vec::new(),
         resize_hold: None,
@@ -292,6 +293,7 @@ pub(crate) fn busy() -> UiState {
         profile: profile(2.0, 4096, 80.0, 4096, 1_800),
         asked_cores: Some(2.0),
         min_cores: Some(1.0),
+        min_ram_mb: Some(2_048),
         declared_cores: None,
         resizes: vec![
             LeaseResize {
@@ -300,6 +302,9 @@ pub(crate) fn busy() -> UiState {
                 to_cores: 1.5,
                 cause: ResizeCause::MeasuredBelow,
                 measured_cores: Some(1.1),
+                from_ram_mb: Some(4_096),
+                to_ram_mb: Some(3_072),
+                measured_ram_mb: Some(2_300),
             },
             LeaseResize {
                 at_ms: NOW_MS - 360_000,
@@ -307,6 +312,9 @@ pub(crate) fn busy() -> UiState {
                 to_cores: 2.0,
                 cause: ResizeCause::MeasuredAbove,
                 measured_cores: Some(1.9),
+                from_ram_mb: Some(3_072),
+                to_ram_mb: Some(4_096),
+                measured_ram_mb: Some(3_400),
             },
         ],
         ..active_lease(
@@ -1152,6 +1160,9 @@ fn answer_scenarios() -> [(&'static str, AnswerResponse); 2] {
         to_cores: 6.0,
         cause: ResizeCause::MeasuredBelow,
         measured_cores: Some(4.3),
+        from_ram_mb: None,
+        to_ram_mb: None,
+        measured_ram_mb: None,
     };
     let more = LeaseResize {
         at_ms: NOW_MS,
@@ -1159,6 +1170,9 @@ fn answer_scenarios() -> [(&'static str, AnswerResponse); 2] {
         to_cores: 10.0,
         cause: ResizeCause::AskedMore,
         measured_cores: None,
+        from_ram_mb: None,
+        to_ram_mb: None,
+        measured_ram_mb: None,
     };
     let test = Lease {
         profile: profile(10.0, 8192, 0.0, 0, 240),
@@ -1201,6 +1215,7 @@ fn answer_scenarios() -> [(&'static str, AnswerResponse); 2] {
                 pin: Some(ResizePin {
                     job: r"cargo build --release|e:\work\app".into(),
                     cores: 8.0,
+                    ram_mb: Some(8_192),
                 }),
             },
         ),
@@ -1337,6 +1352,7 @@ fn settings_state_scenario() -> SettingsState {
     config.resize.pins = vec![ResizePin {
         job: r"cargo test --workspace|e:\work\app".into(),
         cores: 6.0,
+        ram_mb: None,
     }];
     SettingsState {
         values: SettingValue::all(&spec, &config),
@@ -1506,6 +1522,7 @@ fn settings_patch_scenario() -> SettingsPatch {
                 pins: vec![ResizePin {
                     job: r"cargo test --workspace|e:\work\app".into(),
                     cores: 6.0,
+                    ram_mb: None,
                 }],
             },
         ],

@@ -355,6 +355,15 @@
           ],
           "format": "float"
         },
+        "min_ram_mb": {
+          "description": "The least RAM the lease may start with, in MB; `None` when nothing named a minimum, so\nits RAM fits whole.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
         "profile": {
           "description": "Resources reserved while the lease is active. Its cores are what the lease was granted,\nwhich is fewer than `asked_cores` when the grant shrank to fit.",
           "allOf": [
@@ -496,7 +505,7 @@
       ]
     },
     "LeaseResize": {
-      "description": "One change of a running lease's reserved cores: made by allotd from what the lease measured,\nor by an answer to a resize.",
+      "description": "One change of a running lease's reservation: made by allotd from what the lease measured,\nor by an answer to a resize.",
       "type": "object",
       "properties": {
         "at_ms": {
@@ -517,6 +526,15 @@
           "type": "number",
           "format": "float"
         },
+        "from_ram_mb": {
+          "description": "RAM reserved before, in MB; `None` for a resize that left RAM alone.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
         "measured_cores": {
           "description": "The average cores the lease used over the window that decided it, or `None` when no\nmeasurement decided it.",
           "type": [
@@ -526,10 +544,28 @@
           "format": "float",
           "default": null
         },
+        "measured_ram_mb": {
+          "description": "The peak RAM, in MB, the lease used over the window that decided it, or `None` when no\nmeasurement of RAM decided it.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
         "to_cores": {
           "description": "Cores reserved after.",
           "type": "number",
           "format": "float"
+        },
+        "to_ram_mb": {
+          "description": "RAM reserved after, in MB; `None` for a resize that left RAM alone.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
         }
       },
       "required": [
@@ -623,6 +659,15 @@
         "job": {
           "description": "The job's fingerprint, as `allot history` prints it: its command, `|`, and its working\ndirectory.",
           "type": "string"
+        },
+        "ram_mb": {
+          "description": "The RAM, in MB, every lease of the job reserves; `None` pins cores only.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
         }
       },
       "additionalProperties": false,

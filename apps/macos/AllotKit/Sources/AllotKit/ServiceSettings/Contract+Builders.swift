@@ -55,11 +55,12 @@ public enum Contract {
             RuleWire(program: program, args: args, ruleClass: ruleClass.rawValue))
     }
 
-    /// A pinned job: its fingerprint and the cores every run of it reserves.
+    /// A pinned job: its fingerprint, the cores every run of it reserves, and the RAM it
+    /// pins, if any.
     ///
     /// - Precondition: `cores` is finite; the models check it before they build a pin.
-    public static func pin(job: String, cores: Double) -> ResizePin {
-        build(ResizePin.self, PinWire(job: job, cores: Float(cores)))
+    public static func pin(job: String, cores: Double, ramMb: UInt64? = nil) -> ResizePin {
+        build(ResizePin.self, PinWire(job: job, cores: Float(cores), ramMb: ramMb))
     }
 
     /// A job profile from the numbers of a row's fields; negative and fractional values are
@@ -177,6 +178,13 @@ private struct RuleWire: Encodable {
 private struct PinWire: Encodable {
     let job: String
     let cores: Float
+    let ramMb: UInt64?
+
+    private enum CodingKeys: String, CodingKey {
+        case job
+        case cores
+        case ramMb = "ram_mb"
+    }
 }
 
 private struct ProfileWire: Encodable {

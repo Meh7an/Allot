@@ -83,6 +83,7 @@ pub fn set_pin(job: &str, cores: f32) -> anyhow::Result<()> {
             None => pins.push(ResizePin {
                 job: job.to_owned(),
                 cores,
+                ram_mb: None,
             }),
         }
         Ok(())
@@ -155,7 +156,12 @@ fn format_pins(pins: &[ResizePin]) -> String {
         return "no job is pinned\n".to_owned();
     }
     pins.iter()
-        .map(|pin| format!("{:>6.1} cores  {}\n", pin.cores, pin.job))
+        .map(|pin| {
+            let ram = pin
+                .ram_mb
+                .map_or_else(String::new, |mb| format!("{mb} MB  "));
+            format!("{:>6.1} cores  {ram}{}\n", pin.cores, pin.job)
+        })
         .collect()
 }
 
@@ -195,6 +201,7 @@ mod tests {
             bindings: Vec::new(),
             asked_cores: Some(8.0),
             min_cores: Some(2.0),
+            min_ram_mb: None,
             declared_cores: None,
             resizes: Vec::new(),
             resize_hold,
@@ -212,6 +219,9 @@ mod tests {
                 to_cores: 8.0,
                 cause: ResizeCause::AskedMore,
                 measured_cores: None,
+                from_ram_mb: None,
+                to_ram_mb: None,
+                measured_ram_mb: None,
             }),
             pin: None,
         };
@@ -225,6 +235,7 @@ mod tests {
             pin: Some(ResizePin {
                 job: "cargo test|".into(),
                 cores: 8.0,
+                ram_mb: None,
             }),
         };
         assert_eq!(
@@ -241,15 +252,17 @@ mod tests {
             ResizePin {
                 job: r"cargo test|e:\app".into(),
                 cores: 6.0,
+                ram_mb: None,
             },
             ResizePin {
                 job: "pnpm build|/web".into(),
                 cores: 12.5,
+                ram_mb: Some(8_192),
             },
         ];
         assert_eq!(
             format_pins(&pins),
-            "   6.0 cores  cargo test|e:\\app\n  12.5 cores  pnpm build|/web\n"
+            "   6.0 cores  cargo test|e:\\app\n  12.5 cores  8192 MB  pnpm build|/web\n"
         );
     }
 }

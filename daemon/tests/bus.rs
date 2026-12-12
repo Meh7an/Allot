@@ -134,6 +134,7 @@ async fn acquire_build(daemon: &Daemon, holder: Holder) -> AcquireResponse {
         profile: ProfileSpec::Class(JobClass::CpuHeavy),
         kind: LeaseKind::Normal,
         min_cores: Some(8.0),
+        min_ram_mb: None,
         label: "cargo build".into(),
         cwd: None,
         wait_timeout_secs: 0,

@@ -83,6 +83,7 @@ fn build_request(wait_timeout_secs: u64) -> AcquireRequest {
         holder: holder(),
         profile: ProfileSpec::Class(JobClass::CpuHeavy),
         min_cores: Some(8.0),
+        min_ram_mb: None,
         kind: LeaseKind::Normal,
         label: "cargo build".into(),
         cwd: Some(r"E:\work\app".into()),
@@ -199,6 +200,7 @@ async fn test_client_lease_lifecycle() {
         profile: ProfileSpec::Class(JobClass::CpuHeavy),
         kind: LeaseKind::Normal,
         min_cores: None,
+        min_ram_mb: None,
         label: Some("cargo build".into()),
         cwd: Some(r"E:\work\app".into()),
     };

@@ -50,6 +50,7 @@ pub(crate) async fn answer(
     let pin = match request.answer {
         ResizeAnswer::Pin => {
             let pin = ResizePin {
+                ram_mb: None,
                 job: history::fingerprint(&state.settings().classifier, &lease.label, &lease.cwd),
                 cores: request.cores.unwrap_or_else(|| lease.asked_profile().cores),
             };
