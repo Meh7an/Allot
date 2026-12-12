@@ -834,6 +834,16 @@ mod tests {
     }
 
     #[test]
+    fn test_evaluate_command_in_a_quoted_substitution_is_checked() {
+        let heavy = bash("echo \"$(cargo test)\"");
+        let outcome = evaluate(&heavy, &Config::default(), with(vec![]));
+        assert!(denial(outcome).contains("`cargo test`"));
+        let control = bash("echo \"$(allot kill 3)\"");
+        let outcome = evaluate(&control, &Config::default(), never);
+        assert!(matches!(outcome, Outcome::Ask(_)), "{outcome:?}");
+    }
+
+    #[test]
     fn test_evaluate_heavy_command_beside_a_heredoc_denies() {
         for command in [
             "cat > note.md <<'EOF' && cargo test\ntext\nEOF",

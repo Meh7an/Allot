@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- The hooks also check the commands in a `$(...)` inside double quotes, and in bash backticks
+  there, since the shell runs them: `echo "$(cargo test)"` now needs a lease.
+
 ### Fixed
 
 - The hooks no longer block a Bash command because the text of a heredoc mentions heavy work, as

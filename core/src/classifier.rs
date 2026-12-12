@@ -9,8 +9,10 @@
 //!
 //! A bash heredoc body is text, not commands, unless its pipeline names a shell, which may run
 //! it. Bash itself runs the `$(...)` and backticks in a body whose delimiter is not quoted.
-//! Double-quoted strings, heredocs in their `$(...)` included, and PowerShell here-strings are
-//! text too.
+//! Strings are text too, PowerShell here-strings included, but the `$(...)` in a double-quoted
+//! one, and bash backticks, are commands.
+
+use std::collections::HashSet;
 
 pub use allot_shared::explain::Shell;
 use allot_shared::{
@@ -99,6 +101,16 @@ struct Unwrapping<'a> {
     guard: Option<LeaseId>,
 }
 
+/// How a line is run, which the lines nested in it start from.
+#[derive(Debug, Clone, Copy)]
+struct Scope {
+    shell: Shell,
+    depth: usize,
+    guard: Option<LeaseId>,
+    /// Whether what the line prints may be run by a shell, as in `bash -c "$(cat <<EOF ...)"`.
+    feeds_shell: bool,
+}
+
 /// One simple command as [`split_commands`] finds it.
 #[derive(Debug)]
 struct SplitCommand {
@@ -106,6 +118,8 @@ struct SplitCommand {
     words: Vec<String>,
     /// The pipeline of the line it belongs to; everything in `(...)` or `{...}` shares one.
     pipeline: usize,
+    /// The scripts of the command substitutions in its strings.
+    substitutions: Vec<String>,
     heredocs: Vec<Heredoc>,
 }
 
@@ -170,48 +184,66 @@ impl Classifier {
     /// nested shells in place of the shell, and how the rules treat each.
     pub fn explain(&self, line: &str, shell: Shell) -> Vec<SimpleCommand> {
         let mut commands = Vec::new();
-        self.collect(line, shell, 0, None, &mut commands);
+        let scope = Scope {
+            shell,
+            depth: 0,
+            guard: None,
+            feeds_shell: false,
+        };
+        self.collect(line, scope, &mut commands);
         commands
     }
 
-    fn collect(
-        &self,
-        line: &str,
-        shell: Shell,
-        depth: usize,
-        guard: Option<LeaseId>,
-        commands: &mut Vec<SimpleCommand>,
-    ) {
-        if depth > MAX_NESTING {
+    fn collect(&self, line: &str, scope: Scope, commands: &mut Vec<SimpleCommand>) {
+        if scope.depth > MAX_NESTING {
             return;
         }
-        let split = split_commands(line, shell);
+        let split = split_commands(line, scope.shell);
+        let shell_pipelines = shell_pipelines(&split);
+        // What the outer shell runs is outside the `allot guard` of the command it is part of.
+        let nested = Scope {
+            depth: scope.depth + 1,
+            ..scope
+        };
         for part in &split {
             let unwrapping = unwrap(&part.words);
-            let part_guard = unwrapping.guard.or(guard);
+            let guard = unwrapping.guard.or(scope.guard);
             match unwrapping.unwrapped {
-                Unwrapped::Nested(script, nested_shell) => {
-                    self.collect(&script, nested_shell, depth + 1, part_guard, commands);
+                Unwrapped::Nested(script, shell) => {
+                    let nested = Scope {
+                        shell,
+                        guard,
+                        ..nested
+                    };
+                    self.collect(&script, nested, commands);
                 }
                 Unwrapped::Command(command) => commands.push(SimpleCommand {
                     command: part.words.join(" "),
                     matched: self.match_command(command),
-                    guard: part_guard,
+                    guard,
                 }),
                 Unwrapped::Empty => {}
             }
+            let feeds_shell = scope.feeds_shell || shell_pipelines.contains(&part.pipeline);
+            let substituted = Scope {
+                feeds_shell,
+                ..nested
+            };
+            for script in &part.substitutions {
+                self.collect(script, substituted, commands);
+            }
             for heredoc in &part.heredocs {
-                let scripts = if feeds_shell(&split, part.pipeline) {
-                    vec![heredoc.body.clone()]
+                if feeds_shell {
+                    let script = Scope {
+                        feeds_shell: false,
+                        ..nested
+                    };
+                    self.collect(&heredoc.body, script, commands);
                 } else if heredoc.expands {
-                    substitutions(&heredoc.body)
-                } else {
-                    Vec::new()
-                };
-                // Not `part_guard`: the outer shell runs substitutions before the guard starts,
-                // and the shell a body is piped into may be outside it.
-                for script in &scripts {
-                    self.collect(script, Shell::Bash, depth + 1, guard, commands);
+                    let body: Vec<char> = heredoc.body.chars().collect();
+                    for script in substitutions(&body, scope.shell) {
+                        self.collect(&script, substituted, commands);
+                    }
                 }
             }
         }
@@ -268,27 +300,34 @@ fn combine(a: JobClass, b: JobClass) -> JobClass {
     }
 }
 
-/// Whether any word of `pipeline` names a shell. The shell may be an argument, as in
-/// `docker exec -i box bash`, so this is true more often than a shell reads the heredoc.
-fn feeds_shell(split: &[SplitCommand], pipeline: usize) -> bool {
+/// The pipelines in which any word names a shell. The shell may be an argument, as in
+/// `docker exec -i box bash`, so this holds more pipelines than those a shell reads.
+fn shell_pipelines(split: &[SplitCommand]) -> HashSet<usize> {
+    let names_shell = |word: &String| SHELLS.contains(&program_name(word).as_str());
     split
         .iter()
-        .filter(|part| part.pipeline == pipeline)
-        .flat_map(|part| &part.words)
-        .any(|word| SHELLS.contains(&program_name(word).as_str()))
+        .filter(|part| part.words.iter().any(names_shell))
+        .map(|part| part.pipeline)
+        .collect()
+}
+
+/// The character that makes the next one literal.
+fn escape_of(shell: Shell) -> char {
+    match shell {
+        Shell::Bash => '\\',
+        _ => '`',
+    }
 }
 
 /// Splits `line` into simple commands, with bash heredoc bodies set apart from the words.
 fn split_commands(line: &str, shell: Shell) -> Vec<SplitCommand> {
-    let escape = match shell {
-        Shell::Bash => '\\',
-        _ => '`',
-    };
+    let escape = escape_of(shell);
     let chars: Vec<char> = line.chars().collect();
     let mut commands: Vec<SplitCommand> = Vec::new();
     let mut words: Vec<String> = Vec::new();
     let mut word = String::new();
     let mut in_word = false;
+    let mut scripts: Vec<String> = Vec::new();
     let mut index = 0;
     // Each with the position of its command in `commands`.
     let mut pending: Vec<(usize, PendingHeredoc)> = Vec::new();
@@ -303,16 +342,19 @@ fn split_commands(line: &str, shell: Shell) -> Vec<SplitCommand> {
             *in_word = false;
         }
     };
-    let flush_command =
-        |commands: &mut Vec<SplitCommand>, words: &mut Vec<String>, pipeline: usize| {
-            if !words.is_empty() {
-                commands.push(SplitCommand {
-                    words: std::mem::take(words),
-                    pipeline,
-                    heredocs: Vec::new(),
-                });
-            }
-        };
+    let flush_command = |commands: &mut Vec<SplitCommand>,
+                         words: &mut Vec<String>,
+                         scripts: &mut Vec<String>,
+                         pipeline: usize| {
+        if !words.is_empty() {
+            commands.push(SplitCommand {
+                words: std::mem::take(words),
+                pipeline,
+                substitutions: std::mem::take(scripts),
+                heredocs: Vec::new(),
+            });
+        }
+    };
 
     while index < chars.len() {
         let current = chars[index];
@@ -342,12 +384,19 @@ fn split_commands(line: &str, shell: Shell) -> Vec<SplitCommand> {
                 in_word = true;
             }
             '"' => {
-                index = read_double_quoted(&chars, index + 1, shell, escape, &mut word);
+                let end = closing_index(&chars, index + 1, '"', shell);
+                let string = &chars[index + 1..end];
+                scripts.extend(substitutions(string, shell));
+                word.push_str(&unescape(string, escape));
                 in_word = true;
+                index = end;
             }
             '@' if shell != Shell::Bash => {
                 in_word = true;
                 if let Some((body, after)) = read_here_string(&chars, index) {
+                    if next == Some('"') {
+                        scripts.extend(substitutions(body, shell));
+                    }
                     word.extend(body);
                     index = after;
                     continue;
@@ -382,14 +431,14 @@ fn split_commands(line: &str, shell: Shell) -> Vec<SplitCommand> {
             }
             '$' if next == Some('(') => {
                 flush_word(&mut words, &mut word, &mut in_word);
-                flush_command(&mut commands, &mut words, pipeline);
+                flush_command(&mut commands, &mut words, &mut scripts, pipeline);
                 group_depth += 1;
                 index += 1;
             }
             '\n' | ';' | '|' | '&' | '(' | ')' | '{' | '}' | '`' => {
                 flush_word(&mut words, &mut word, &mut in_word);
                 let is_blank = words.is_empty();
-                flush_command(&mut commands, &mut words, pipeline);
+                flush_command(&mut commands, &mut words, &mut scripts, pipeline);
                 after_pipe = match current {
                     '|' => next != Some('|') && previous != Some('|'),
                     '&' => previous == Some('|'),
@@ -415,59 +464,78 @@ fn split_commands(line: &str, shell: Shell) -> Vec<SplitCommand> {
         index += 1;
     }
     flush_word(&mut words, &mut word, &mut in_word);
-    flush_command(&mut commands, &mut words, pipeline);
+    flush_command(&mut commands, &mut words, &mut scripts, pipeline);
     commands
 }
 
-/// Appends the double-quoted string that starts at `start` to `word`, and returns the index of
-/// its closing quote. The body of a heredoc in a bash `$(...)` may hold quotes of its own.
-fn read_double_quoted(
-    chars: &[char],
-    start: usize,
-    shell: Shell,
-    escape: char,
-    word: &mut String,
-) -> usize {
-    let mut index = start;
-    let mut substitution_depth = 0_usize;
-    while index < chars.len() && chars[index] != '"' {
-        let end = match chars[index] {
-            current if current == escape => {
-                index = (index + 1).min(chars.len() - 1);
-                index + 1
-            }
-            '$' if shell == Shell::Bash && chars.get(index + 1) == Some(&'(') => {
-                substitution_depth += 1;
-                index + 2
-            }
-            '(' if substitution_depth > 0 => {
-                substitution_depth += 1;
-                index + 1
-            }
-            ')' => {
-                substitution_depth = substitution_depth.saturating_sub(1);
-                index + 1
-            }
-            '<' if substitution_depth > 0 => nested_heredoc_end(chars, index).unwrap_or(index + 1),
-            _ => index + 1,
+/// `string` without its escape characters.
+fn unescape(string: &[char], escape: char) -> String {
+    let mut chars = string.iter().copied();
+    let mut text = String::new();
+    while let Some(current) = chars.next() {
+        let escaped = if current == escape {
+            chars.next()
+        } else {
+            None
         };
-        word.extend(&chars[index..end]);
-        index = end;
+        text.push(escaped.unwrap_or(current));
     }
-    index
+    text
 }
 
-/// The index after the closing line of the heredoc whose `<<` is at `at`, or `None` when there
-/// is no heredoc there or no line closes it.
-fn nested_heredoc_end(chars: &[char], at: usize) -> Option<usize> {
-    let is_here_string = at > 0 && chars[at - 1] == '<';
-    if is_here_string || chars.get(at + 1) != Some(&'<') {
-        return None;
+/// The index of the `close` that ends what starts at `start`, a double-quoted string or a
+/// `$(...)` script, or the end of `chars`. Strings, scripts, comments and heredocs inside it may
+/// hold `close` themselves.
+fn closing_index(chars: &[char], start: usize, close: char, shell: Shell) -> usize {
+    let escape = escape_of(shell);
+    // What closes each string and parenthesis still open, innermost last. A list, as a line may
+    // nest deeper than calls can.
+    let mut open = vec![close];
+    let mut pending: Vec<PendingHeredoc> = Vec::new();
+    let mut index = start;
+    while let (Some(&current), Some(&innermost)) = (chars.get(index), open.last()) {
+        let next = chars.get(index + 1).copied();
+        let length_until = |end: char| chars[index + 1..].iter().take_while(|&&c| c != end).count();
+        match current {
+            _ if current == escape => index += 1,
+            '$' if next == Some('(') => {
+                open.push(')');
+                index += 1;
+            }
+            _ if current == innermost => {
+                open.pop();
+                if open.is_empty() {
+                    return index;
+                }
+            }
+            _ if innermost == '"' => {}
+            '"' => open.push('"'),
+            '(' => open.push(')'),
+            '\'' => index += length_until('\'') + 1,
+            '#' if index == start || matches!(chars[index - 1], ' ' | '\t' | '\n' | ';' | '(') => {
+                index += length_until('\n');
+            }
+            '<' if shell == Shell::Bash && next == Some('<') => {
+                index += 1;
+                if chars.get(index + 1) == Some(&'<') {
+                    index += 1;
+                } else {
+                    pending.extend(PendingHeredoc::parse(chars, index + 1));
+                }
+            }
+            '\n' => {
+                for heredoc in pending.drain(..) {
+                    let Some((_, after)) = heredoc.read_body(chars, index + 1) else {
+                        break;
+                    };
+                    index = after - 1;
+                }
+            }
+            _ => {}
+        }
+        index += 1;
     }
-    let heredoc = PendingHeredoc::parse(chars, at + 2)?;
-    let newline = at + chars[at..].iter().position(|&c| c == '\n')?;
-    let (_, after) = heredoc.read_body(chars, newline + 1)?;
-    Some(after.min(chars.len()))
+    chars.len()
 }
 
 /// The text of the PowerShell here-string whose `@` is at `at` and the index after its closing
@@ -570,28 +638,28 @@ fn read_bodies(
     at
 }
 
-/// The scripts of the `$(...)` and backtick substitutions in `body`, where quotes are plain
+/// The scripts of the `$(...)` and bash backtick substitutions in `text`, where quotes are plain
 /// text. One that is never closed runs to the end.
-fn substitutions(body: &str) -> Vec<String> {
-    let chars: Vec<char> = body.chars().collect();
+fn substitutions(text: &[char], shell: Shell) -> Vec<String> {
+    let escape = escape_of(shell);
     let mut scripts = Vec::new();
     let mut index = 0;
-    while index < chars.len() {
-        let (start, end) = match chars[index] {
-            '`' => (index + 1, backtick_end(&chars, index + 1)),
-            '$' if chars.get(index + 1) == Some(&'(') => {
-                (index + 2, parenthesis_end(&chars, index + 2))
-            }
-            '\\' => {
+    while index < text.len() {
+        let (start, end) = match text[index] {
+            current if current == escape => {
                 index += 2;
                 continue;
+            }
+            '`' => (index + 1, backtick_end(text, index + 1)),
+            '$' if text.get(index + 1) == Some(&'(') => {
+                (index + 2, closing_index(text, index + 2, ')', shell))
             }
             _ => {
                 index += 1;
                 continue;
             }
         };
-        scripts.push(chars[start..end].iter().collect());
+        scripts.push(text[start..end].iter().collect());
         index = end + 1;
     }
     scripts
@@ -606,27 +674,6 @@ fn backtick_end(chars: &[char], start: usize) -> usize {
             '\\' => index += 2,
             _ => index += 1,
         }
-    }
-    chars.len()
-}
-
-/// The index of the `)` that closes a `(` before `start`, skipping quoted ones, or the end of
-/// `chars`.
-fn parenthesis_end(chars: &[char], start: usize) -> usize {
-    let mut depth = 0_usize;
-    let mut quote = None;
-    let mut index = start;
-    while index < chars.len() {
-        match (chars[index], quote) {
-            ('\\', None | Some('"')) => index += 1,
-            (current, Some(open)) => quote = (current != open).then_some(open),
-            (current @ ('\'' | '"'), None) => quote = Some(current),
-            ('(', None) => depth += 1,
-            (')', None) if depth == 0 => return index,
-            (')', None) => depth -= 1,
-            _ => {}
-        }
-        index += 1;
     }
     chars.len()
 }
@@ -970,6 +1017,18 @@ mod tests {
             "git commit -m \"$(cat <<'EOF'\n5\" wide\nEOF\n)\"\ncargo test",
             CPU,
         ),
+        (
+            "git commit -m \"$(cat \"$f\" <<'EOF'\n5\" wide\ncargo test\nEOF\n)\"",
+            LIGHT,
+        ),
+        // A shell may run what the substitution prints.
+        ("bash -c \"$(cat <<'EOF'\ncargo test\nEOF\n)\"", CPU),
+        ("echo \"$(cat <<'EOF'\ncargo test\nEOF\n)\" | sh", CPU),
+        (
+            "bash -c \"$(echo \"$(cat <<'EOF'\ncargo test\nEOF\n)\")\"",
+            CPU,
+        ),
+        ("bash -c 'cat > a.md <<EOF\ncargo test\nEOF'", LIGHT),
         ("echo \"a <<EOF\"\ncargo test\nEOF", CPU),
         ("echo \"$(date) <<EOF\"\ncargo test\nEOF", CPU),
         ("echo \"\\$(date <<EOF\"\ncargo test\nEOF", CPU),
@@ -986,6 +1045,54 @@ mod tests {
     fn test_classify_heredocs_table() {
         for &(line, expected) in HEREDOC_CASES {
             assert_eq!(class_of(line, Bash), expected, "{line:?}");
+        }
+    }
+
+    const QUOTED_SUBSTITUTION_CASES: &[(&str, Option<JobClass>)] = &[
+        ("echo \"$(cargo test)\"", CPU),
+        ("out=\"$(cd core && cargo test 2>&1 | tail -5)\"", CPU),
+        ("echo \"ran: `cargo test`\"", CPU),
+        ("echo \"a $(date) b $(cargo test) c\"", CPU),
+        ("echo \"$(echo \"$(cargo test)\")\"", CPU),
+        ("echo \"$(echo \")\" && cargo test)\"", CPU),
+        ("echo \"$(echo ')' && (cargo test))\"", CPU),
+        ("echo \"$(ls # it's \")\"\ncargo test)\"", CPU),
+        ("echo \"$(date)\" && cargo test", CPU),
+        ("echo \"$(date \"; cargo test", LIGHT),
+        ("echo \"$(cargo build)\" \"$(python train.py)\"", MIXED),
+        ("echo \"$(cargo test --help)\"", LIGHT),
+        ("echo \"$(echo \"x; cargo test\")\"", LIGHT),
+        ("echo \"\\$(cargo test) \\`cargo test\\`\"", LIGHT),
+        ("echo '$(cargo test) `cargo test`'", LIGHT),
+        ("echo \"$((1 + (2))) cargo test\"; ls", LIGHT),
+        ("echo \"${x:-(} (cargo test)\"", LIGHT),
+    ];
+
+    #[test]
+    fn test_classify_substitutions_in_double_quotes_table() {
+        for &(line, expected) in QUOTED_SUBSTITUTION_CASES {
+            assert_eq!(class_of(line, Bash), expected, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn test_classify_powershell_substitutions_in_double_quotes() {
+        for (line, expected) in [
+            ("Write-Output \"$(cargo test)\"", CPU),
+            ("Write-Output \"`$(cargo test)\"", LIGHT),
+            ("Write-Output '$(cargo test)'", LIGHT),
+            ("Write-Output \"run `\"cargo test`\" now\"", LIGHT),
+            ("Set-Content a.md @\"\n$(cargo test)\n\"@", CPU),
+            ("Set-Content a.md @'\n$(cargo test)\n'@", LIGHT),
+        ] {
+            assert_eq!(class_of(line, PowerShell), expected, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn test_classify_deeply_nested_substitutions_never_overflow_the_stack() {
+        for opening in ["\"$(", "$(", "\"`"] {
+            classifier().classify(&opening.repeat(20_000), Bash);
         }
     }
 
@@ -1067,6 +1174,8 @@ mod tests {
         assert_eq!(guarded(piped), [None]);
         let substituted = "allot guard --lease 5 -- cat <<EOF\n$(cargo test)\nEOF";
         assert_eq!(guarded(substituted), [None]);
+        let quoted = "allot guard --lease 5 -- echo \"$(cargo test)\"";
+        assert_eq!(guarded(quoted), [None]);
         let nested = "allot guard --lease 5 -- bash -c 'bash <<EOF\ncargo test\nEOF'";
         assert_eq!(guarded(nested), [Some(LeaseId(5))]);
     }
