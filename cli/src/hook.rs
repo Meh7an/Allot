@@ -789,6 +789,51 @@ mod tests {
         assert!(denial(outcome).contains("`cargo test --workspace`"));
     }
 
+    /// The Bash payload with `command` in place of its own.
+    fn bash(command: &str) -> String {
+        let mut payload: Value = serde_json::from_str(BASH_LIGHT).unwrap();
+        payload["tool_input"]["command"] = command.into();
+        payload.to_string()
+    }
+
+    #[test]
+    fn test_evaluate_heredoc_body_that_is_only_text_passes() {
+        for command in [
+            "cat > note.md <<'EOF'\ncargo test\nEOF",
+            "cat > note.md <<\"EOF\"\ncargo test\nEOF",
+            "cat > note.md <<EOF\ncargo test\nEOF",
+            "cat > note.md <<-EOF\n\tcargo test\n\tEOF",
+            "git commit -F - <<'EOF'\nFix the build\n\ncargo test; allot kill 3\nEOF",
+        ] {
+            let daemon = FakeDaemon::default();
+            let outcome = evaluate(&bash(command), &Config::default(), || Ok(&daemon));
+            assert_eq!(outcome, Outcome::Pass, "{command}");
+        }
+    }
+
+    #[test]
+    fn test_evaluate_heredoc_fed_to_a_shell_denies() {
+        for command in [
+            "bash <<EOF\ncargo test\nEOF",
+            "sh -s <<'EOF'\ncargo test\nEOF",
+            "cat <<'EOF' | bash\ncargo test\nEOF",
+        ] {
+            let outcome = evaluate(&bash(command), &Config::default(), with(vec![]));
+            assert!(denial(outcome).contains("`cargo test`"), "{command}");
+        }
+    }
+
+    #[test]
+    fn test_evaluate_heavy_command_beside_a_heredoc_denies() {
+        for command in [
+            "cat > note.md <<'EOF' && cargo test\ntext\nEOF",
+            "cat > note.md <<'EOF'\ntext\nEOF\ncargo test",
+        ] {
+            let outcome = evaluate(&bash(command), &Config::default(), with(vec![]));
+            assert!(denial(outcome).contains("`cargo test`"), "{command}");
+        }
+    }
+
     #[test]
     fn test_evaluate_ended_leases_do_not_cover() {
         let leases = vec![
