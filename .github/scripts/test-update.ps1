@@ -141,16 +141,23 @@ function New-Lease([string]$Label) {
     if ([int]$parent[0] -ne $holder.Id) {
         throw "the probe found holder $($parent[0]), not $($holder.Id): $lines"
     }
+    # The lease reserves nothing, so no machine load can keep it queued: what this test checks is
+    # that a lease outlives the restart, not what it asks for. With no headroom (see the config
+    # below) the free cores are never below zero, so a request for zero always fits.
     $body = @{
         holder = @{ session = $Label; pid = [int]$parent[0]; pid_start_time = [uint64]$parent[2] }
-        profile = @{ class = 'light' }
+        profile = @{
+            custom = @{ cores = 0; ram_mb = 0; gpu_pct = 0; vram_mb = 0; est_secs = 30 }
+        }
         kind = 'normal'
         label = $Label
         wait_timeout_secs = 10
     } | ConvertTo-Json -Depth 5
     $response = Invoke-RestMethod -Uri "$api/leases" -Method Post -ContentType 'application/json' `
         -Headers @{ Authorization = "Bearer $(Get-Token)" } -Body $body
-    if ($response.lease.state -ne 'active') { throw "the lease is not active: $response" }
+    if ($response.lease.state -ne 'active') {
+        throw "the lease is not active: $($response | ConvertTo-Json -Depth 8 -Compress)"
+    }
     $response.lease.id
 }
 
@@ -211,14 +218,19 @@ try {
     Write-Host "--- release $old, installed with install.ps1 into a throwaway USERPROFILE"
     $app = Join-Path $userHome '.allot'
     New-Item -ItemType Directory -Path $app | Out-Null
-    # A port of its own, and a heartbeat timeout longer than this script, since nothing here
-    # sends heartbeats.
+    # A port of its own; a heartbeat timeout longer than this script, since nothing here sends
+    # heartbeats; and no headroom. allotd keeps 15% of the cores out of every grant, and a busy
+    # runner (right after ISCC packs a setup, the 10 s load average still holds its tail) can use
+    # up the other 85% by itself, which leaves nothing for any lease, however small.
     Set-Content -Path (Join-Path $app 'config.toml') -Value @"
 [daemon]
 port = $daemonPort
 
 [leases]
 heartbeat_ttl_secs = 900
+
+[admission]
+headroom_pct = 0
 "@
     $result = Invoke-Program (Join-Path $PSHOME 'pwsh.exe') @(
         '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
