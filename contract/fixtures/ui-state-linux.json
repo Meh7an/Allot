@@ -77,7 +77,13 @@
         "exe": "/usr/bin/python3.13",
         "bound": true
       },
-      "quiet_at_start": null
+      "quiet_at_start": null,
+      "memory": {
+        "current_mb": 19900,
+        "peak_mb": 22310,
+        "complete": true,
+        "whole_session": false
+      }
     },
     {
       "lease": {
@@ -123,7 +129,13 @@
         "exe": "/home/mehran/.rustup/toolchains/stable/bin/rustc",
         "bound": true
       },
-      "quiet_at_start": null
+      "quiet_at_start": null,
+      "memory": {
+        "current_mb": 2140,
+        "peak_mb": 4170,
+        "complete": true,
+        "whole_session": false
+      }
     }
   ],
   "queue": [

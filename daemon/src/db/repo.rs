@@ -1049,6 +1049,7 @@ mod tests {
             cwd: r"E:\work\app".into(),
             declared: sample_draft("s1", 0).profile,
             peak: usage(7.5, 3900),
+            lease_peak_ram_mb: Some(3_400),
             avg: usage(5.25, 2800),
             busy: Some(BusyUsage {
                 cores: 6.5,

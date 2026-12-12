@@ -582,11 +582,19 @@ pub struct WindowsConfig {
     /// running command as incomplete. A session already in a strict job stays in it until it
     /// restarts.
     pub strict_jobs: bool,
+    /// Measure the memory of each lease that a RAM resize could lower in a job of its own,
+    /// nested at its grant, so its peak is complete. Needs `strict_jobs`, `resize.enabled` and
+    /// `resize.ram_enabled`. Off by default while nothing lowers RAM yet: each job stays for the
+    /// life of its Claude session, and Windows nests about 95.
+    pub lease_peaks: bool,
 }
 
 impl Default for WindowsConfig {
     fn default() -> Self {
-        Self { strict_jobs: true }
+        Self {
+            strict_jobs: true,
+            lease_peaks: false,
+        }
     }
 }
 

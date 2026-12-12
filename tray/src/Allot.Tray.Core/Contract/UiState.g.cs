@@ -404,6 +404,12 @@ public sealed record ActiveJob
     public required Lease Lease { get; init; }
 
     /// <summary>
+    /// What the lease holds in memory and the most it has held; <c>null</c> before the first
+    /// sample after its grant, and from allotd builds that do not measure it.
+    /// </summary>
+    public LeaseMemory? Memory { get; init; }
+
+    /// <summary>
     /// The command's process, or <c>null</c> when the session has no process to show.
     /// </summary>
     public JobProcess? Process { get; init; }
@@ -1517,6 +1523,36 @@ public enum LeaseKind
     /// </summary>
     [JsonStringEnumMemberName("benchmark_exclusive")]
     BenchmarkExclusive,
+}
+
+/// <summary>
+/// What an active lease holds in memory, as allotd measures it while the lease runs.
+/// </summary>
+public sealed record LeaseMemory
+{
+    /// <summary>
+    /// Whether <c>peak_mb</c> is the lease's whole peak. When <c>false</c> some of its memory may have
+    /// gone unmeasured, so the true peak can be higher.
+    /// </summary>
+    public required bool Complete { get; init; }
+
+    /// <summary>
+    /// What the lease holds now, in MB: on Windows the committed memory of the processes
+    /// started since its grant, on Linux the memory charged to its cgroup without the file
+    /// cache, swap included.
+    /// </summary>
+    public required ulong CurrentMb { get; init; }
+
+    /// <summary>
+    /// The most it has held since its grant, in MB.
+    /// </summary>
+    public required ulong PeakMb { get; init; }
+
+    /// <summary>
+    /// Whether the figures are those of the holder's whole session, because the lease has no
+    /// job or cgroup of its own. Such a peak is never complete.
+    /// </summary>
+    public required bool WholeSession { get; init; }
 }
 
 /// <summary>

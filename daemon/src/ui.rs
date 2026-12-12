@@ -145,6 +145,7 @@ pub async fn ui_state(state: &AppState, service: HealthResponse) -> Result<UiSta
                 lease: (*lease).clone(),
                 process: job_process(lease, &latest),
                 quiet_at_start: quiet.get(&lease.id).copied(),
+                memory: state.memory.get(lease.id),
             })
             .collect(),
         queue,

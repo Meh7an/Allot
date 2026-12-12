@@ -154,39 +154,12 @@ impl HolderJobs {
     }
 
     /// Puts the holder in a new job, unless it already runs in one of the others' jobs.
-    fn join(&self, (pid, start_time): HolderKey) -> Option<HolderJob> {
-        let access = PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION;
-        // SAFETY: plain FFI call; `Owned` closes the handle.
-        let holder = unsafe { Owned::new(OpenProcess(access, false, pid).ok()?) };
-        if process::start_time(*holder).ok()? != start_time || self.contains(*holder) {
+    fn join(&self, key: HolderKey) -> Option<HolderJob> {
+        let holder = open_holder(key)?;
+        if self.contains(*holder) {
             return None;
         }
-        // SAFETY: no attributes and no name make an unnamed job with default security.
-        let job = unsafe { Owned::new(CreateJobObjectW(None, PCWSTR::null()).ok()?) };
-        // Breakaway is an extended limit: the basic class refuses the flag.
-        let limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
-            BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION {
-                LimitFlags: if self.strict {
-                    JOB_OBJECT_LIMIT(0)
-                } else {
-                    JOB_OBJECT_LIMIT_BREAKAWAY_OK
-                },
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        // SAFETY: `limits` is the extended limit class's structure, and its size is passed.
-        unsafe {
-            SetInformationJobObject(
-                *job,
-                JobObjectExtendedLimitInformation,
-                (&raw const limits).cast(),
-                size_of_u32::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>(),
-            )
-        }
-        .ok()?;
-        // SAFETY: both handles are open with the access assigning needs.
-        unsafe { AssignProcessToJobObject(*job, *holder) }.ok()?;
+        let job = job_around(*holder, self.strict).ok()?;
         let cpu_ms = cpu_ms(*job);
         Some(HolderJob {
             job,
@@ -260,6 +233,45 @@ impl HolderJobs {
     }
 }
 
+/// The holder `key`, opened with the access a job needs; `None` once it exited.
+pub(super) fn open_holder((pid, start_time): HolderKey) -> Option<Owned<HANDLE>> {
+    let access = PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION;
+    // SAFETY: plain FFI call; `Owned` closes the handle.
+    let holder = unsafe { Owned::new(OpenProcess(access, false, pid).ok()?) };
+    (process::start_time(*holder).ok()? == start_time).then_some(holder)
+}
+
+/// A new unnamed job with `holder` in it, nested under any it already runs in. A strict job
+/// refuses breakaway. Neither sets a memory limit nor ends its processes when it closes.
+pub(super) fn job_around(holder: HANDLE, strict: bool) -> windows::core::Result<Owned<HANDLE>> {
+    // SAFETY: no attributes and no name make an unnamed job with default security.
+    let job = unsafe { Owned::new(CreateJobObjectW(None, PCWSTR::null())?) };
+    // Breakaway is an extended limit: the basic class refuses the flag.
+    let limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+        BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION {
+            LimitFlags: if strict {
+                JOB_OBJECT_LIMIT(0)
+            } else {
+                JOB_OBJECT_LIMIT_BREAKAWAY_OK
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    // SAFETY: `limits` is the extended limit class's structure, and its size is passed.
+    unsafe {
+        SetInformationJobObject(
+            *job,
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            size_of_u32::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>(),
+        )
+    }?;
+    // SAFETY: both handles are open with the access assigning needs.
+    unsafe { AssignProcessToJobObject(*job, holder) }?;
+    Ok(job)
+}
+
 /// The holder of the first of `jobs` the process `key` runs in. A process that cannot be
 /// opened, such as a service of another account, is in none: a holder's job only holds what
 /// the user started.
@@ -309,7 +321,7 @@ fn is_member(process: HANDLE, job: HANDLE) -> bool {
     unsafe { IsProcessInJob(process, Some(job), &mut member) }.is_ok() && member.as_bool()
 }
 
-fn size_of_u32<T>() -> u32 {
+pub(super) fn size_of_u32<T>() -> u32 {
     u32::try_from(size_of::<T>()).unwrap_or(u32::MAX)
 }
 

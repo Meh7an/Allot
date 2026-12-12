@@ -2,7 +2,8 @@
 //! processes into the scope. Everything reads below a root path, normally `/`.
 
 use std::{
-    fs, io,
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
 };
 
@@ -14,6 +15,61 @@ pub struct CgroupUsage {
     /// Memory charged to it now without the file cache, which a build writing its output
     /// fills without needing it.
     pub memory_bytes: u64,
+    /// The file cache charged to it now.
+    pub file_bytes: u64,
+    /// Its memory that is swapped out now; 0 without swap accounting.
+    pub swap_bytes: u64,
+    /// How often it was throttled at `memory.high` since it was made.
+    pub high_events: u64,
+}
+
+/// A private reader of a cgroup's `memory.peak` that starts over after each reading, which
+/// kernel 6.12 and later allow: a reset through one open file leaves every other reader alone.
+///
+/// The peak counts the file cache too, and reaches back only to the previous reading, so it
+/// shows memory that came and went between two readings.
+#[derive(Debug)]
+pub struct PeakReader {
+    file: File,
+}
+
+impl PeakReader {
+    /// Opens the reader of `cgroup`, whose first reading covers the time from now on.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the cgroup is gone or the kernel cannot reset `memory.peak`.
+    pub fn open(root: &Path, cgroup: &str) -> io::Result<Self> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(cgroup_dir(root, cgroup).join("memory.peak"))?;
+        let mut reader = Self { file };
+        reader.reset()?;
+        Ok(reader)
+    }
+
+    /// The most bytes charged to the cgroup since the previous call.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the cgroup is gone or the file cannot be read or reset.
+    pub fn take(&mut self) -> io::Result<u64> {
+        let mut text = String::new();
+        self.file.rewind()?;
+        self.file.read_to_string(&mut text)?;
+        let peak = text
+            .trim()
+            .parse()
+            .map_err(|_| invalid("memory.peak is not a number"))?;
+        self.reset()?;
+        Ok(peak)
+    }
+
+    /// Any write starts this reader's peak over at the memory charged now.
+    fn reset(&mut self) -> io::Result<()> {
+        self.file.write_all(b"reset")
+    }
 }
 
 /// A process as `/proc/<pid>/stat` shows it.
@@ -47,9 +103,21 @@ pub fn read_usage(root: &Path, cgroup: &str) -> io::Result<CgroupUsage> {
         .parse()
         .map_err(|_| invalid("memory.current is not a number"))?;
     let file = stat_field(&memory, "file").unwrap_or_default();
+    // Absent without swap accounting, and `memory.events` without the memory controller.
+    let swap_bytes = fs::read_to_string(dir.join("memory.swap.current"))
+        .ok()
+        .and_then(|text| text.trim().parse().ok())
+        .unwrap_or_default();
+    let high_events = fs::read_to_string(dir.join("memory.events"))
+        .ok()
+        .and_then(|text| stat_field(&text, "high"))
+        .unwrap_or_default();
     Ok(CgroupUsage {
         cpu_usage_usec,
         memory_bytes: current.saturating_sub(file),
+        file_bytes: file,
+        swap_bytes,
+        high_events,
     })
 }
 
@@ -202,6 +270,29 @@ mod tests {
         assert_eq!(usage.cpu_usage_usec, 1_036_023);
         // 71245824 charged, 2007040 of it file cache.
         assert_eq!(usage.memory_bytes, 69_238_784);
+        assert_eq!(usage.file_bytes, 2_007_040);
+        // The fixture has no swap or event files, as without swap accounting.
+        assert_eq!((usage.swap_bytes, usage.high_events), (0, 0));
+    }
+
+    #[test]
+    fn test_read_usage_reads_swap_and_throttling() {
+        let dir = std::env::temp_dir().join(format!("allot-cgroup-{}", std::process::id()));
+        let scope = dir.join("sys/fs/cgroup/x.scope");
+        fs::create_dir_all(&scope).unwrap();
+        for (name, text) in [
+            ("cpu.stat", "usage_usec 5\n"),
+            ("memory.current", "900\n"),
+            ("memory.stat", "anon 600\nfile 200\n"),
+            ("memory.swap.current", "50\n"),
+            ("memory.events", "low 0\nhigh 7\nmax 0\n"),
+        ] {
+            fs::write(scope.join(name), text).unwrap();
+        }
+        let usage = read_usage(&dir, "/x.scope").unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(usage.memory_bytes, 700);
+        assert_eq!((usage.swap_bytes, usage.high_events), (50, 7));
     }
 
     #[test]

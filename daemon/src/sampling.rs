@@ -169,7 +169,18 @@ async fn ingest(
         cpu_history_pct: cpu_history.iter().copied().collect(),
     });
     let mut ledger = state.ledger.lock().await;
-    ledger.observe_scopes(&state.scopes.usage());
+    let (usages, readings): (Vec<_>, Vec<_>) = state
+        .scopes
+        .usage()
+        .into_iter()
+        .map(|(id, usage, memory)| ((id, usage), (id, memory)))
+        .unzip();
+    ledger.observe_scopes(&usages);
+    if let Some(latest) = state.latest() {
+        state
+            .memory
+            .sample(ledger.leases(), &latest.snapshot.sessions, readings);
+    }
     if let Err(error) = state.tick(&mut ledger).await {
         tracing::error!("persisting lease transitions failed: {error:#}");
     }

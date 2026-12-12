@@ -261,6 +261,24 @@ pub enum GapCause {
     Launcher,
 }
 
+/// What an active lease holds in memory, as allotd measures it while the lease runs.
+#[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeaseMemory {
+    /// What the lease holds now, in MB: on Windows the committed memory of the processes
+    /// started since its grant, on Linux the memory charged to its cgroup without the file
+    /// cache, swap included.
+    pub current_mb: u64,
+    /// The most it has held since its grant, in MB.
+    pub peak_mb: u64,
+    /// Whether `peak_mb` is the lease's whole peak. When `false` some of its memory may have
+    /// gone unmeasured, so the true peak can be higher.
+    pub complete: bool,
+    /// Whether the figures are those of the holder's whole session, because the lease has no
+    /// job or cgroup of its own. Such a peak is never complete.
+    pub whole_session: bool,
+}
+
 /// A point-in-time view of the machine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -904,6 +922,10 @@ pub struct JobRun {
     pub declared: JobProfile,
     /// Peak usage of the holder's session during the run.
     pub peak: ResourceUsage,
+    /// The most the lease's own job or cgroup held, in MB; `None` unless that peak is
+    /// complete, and for runs recorded before it was measured. Estimates do not read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_peak_ram_mb: Option<u64>,
     /// Average usage of the holder's session during the run.
     pub avg: ResourceUsage,
     /// Average load while the session was busy; `None` when it never was, and for runs
@@ -1274,6 +1296,7 @@ mod tests {
             cwd: r"E:\work\app".into(),
             declared: profile_with(8.0, 0.0),
             peak: usage,
+            lease_peak_ram_mb: Some(5_200),
             avg: usage,
             busy: Some(BusyUsage {
                 cores: 7.25,

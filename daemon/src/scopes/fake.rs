@@ -12,7 +12,7 @@ use allot_shared::{platform::DAEMON_EXE, types::EnforcedLimits};
 use crate::scopes::{
     ANCHOR_FLAG,
     bus::{BusError, BusFuture, ScopeCaps, SystemdBus},
-    host::{CgroupReading, Host, ProcInfo},
+    host::{CgroupReading, Host, PeakWindow, ProcInfo},
 };
 
 /// Where the fake's scopes live.
@@ -49,6 +49,10 @@ pub(crate) enum Call {
 pub(crate) struct Machine {
     pub(crate) procs: BTreeMap<u32, FakeProc>,
     pub(crate) usage: BTreeMap<String, CgroupReading>,
+    /// What each cgroup's next window reading says it peaked at, taken once.
+    pub(crate) peaks: BTreeMap<String, u64>,
+    /// A kernel that cannot start a peak over.
+    pub(crate) no_peak_window: bool,
     pub(crate) limits: BTreeMap<String, EnforcedLimits>,
     pub(crate) next_pid: u32,
     /// Children the next attach call forks outside the scope, as a racing build would.
@@ -57,6 +61,8 @@ pub(crate) struct Machine {
     pub(crate) exit_on_attach: Vec<u32>,
     pub(crate) calls: Vec<Call>,
     pub(crate) fail_start: bool,
+    /// The manager refuses to move any process.
+    pub(crate) fail_attach: bool,
     /// Units another run left loaded.
     pub(crate) units: Vec<String>,
 }
@@ -144,6 +150,12 @@ impl SystemdBus for Fake {
                 scope: scope.to_owned(),
                 pids: pids.to_vec(),
             });
+            if machine.fail_attach {
+                return Err(BusError {
+                    method: "AttachProcessesToUnit",
+                    message: "org.freedesktop.DBus.Error.AccessDenied".into(),
+                });
+            }
             for pid in std::mem::take(&mut machine.exit_on_attach) {
                 machine.procs.remove(&pid);
             }
@@ -203,6 +215,28 @@ impl SystemdBus for Fake {
     }
 }
 
+/// The fake's peak reader: a window reads the peak a test scripted, or else what the cgroup
+/// holds now.
+#[derive(Debug)]
+struct FakeWindow {
+    fake: Fake,
+    cgroup: String,
+}
+
+impl PeakWindow for FakeWindow {
+    fn take(&mut self) -> io::Result<u64> {
+        let mut machine = self.fake.machine();
+        if let Some(peak) = machine.peaks.remove(&self.cgroup) {
+            return Ok(peak);
+        }
+        machine
+            .usage
+            .get(&self.cgroup)
+            .map(|reading| reading.memory_bytes + reading.file_bytes)
+            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+    }
+}
+
 impl Host for Fake {
     fn children(&self, pid: u32) -> Vec<u32> {
         let machine = self.machine();
@@ -231,6 +265,16 @@ impl Host for Fake {
             .get(cgroup)
             .copied()
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+    }
+
+    fn peak_window(&self, cgroup: &str) -> io::Result<Box<dyn PeakWindow>> {
+        if self.machine().no_peak_window {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        }
+        Ok(Box::new(FakeWindow {
+            fake: self.clone(),
+            cgroup: cgroup.to_owned(),
+        }))
     }
 
     fn limits(&self, cgroup: &str) -> EnforcedLimits {

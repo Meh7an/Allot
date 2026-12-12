@@ -15,12 +15,29 @@ pub(crate) struct ProcInfo {
 }
 
 /// What a scope's cgroup has used so far.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct CgroupReading {
     /// CPU time of every process that ran in it.
     pub(crate) cpu_usage_usec: u64,
     /// Memory charged to it now, without the file cache.
     pub(crate) memory_bytes: u64,
+    /// The file cache charged to it now.
+    pub(crate) file_bytes: u64,
+    /// Its memory that is swapped out now.
+    pub(crate) swap_bytes: u64,
+    /// How often it was throttled at its memory limit since it was made.
+    pub(crate) high_events: u64,
+}
+
+/// A private reader of a cgroup's peak memory, file cache included, that starts over after
+/// each reading.
+pub(crate) trait PeakWindow: Send + fmt::Debug {
+    /// The most bytes charged since the previous call.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the cgroup is gone or the peak cannot be read or started over.
+    fn take(&mut self) -> io::Result<u64>;
 }
 
 /// The machine a lease scope lives on.
@@ -40,6 +57,13 @@ pub(crate) trait Host: Send + Sync + fmt::Debug {
     ///
     /// Fails when the cgroup is gone or its files cannot be read.
     fn usage(&self, cgroup: &str) -> io::Result<CgroupReading>;
+
+    /// A new reader of the peak memory of `cgroup`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the cgroup is gone or the kernel cannot start a peak over, as before 6.12.
+    fn peak_window(&self, cgroup: &str) -> io::Result<Box<dyn PeakWindow>>;
 
     /// The CPU and memory caps the kernel enforces on `cgroup`.
     fn limits(&self, cgroup: &str) -> EnforcedLimits;
@@ -96,9 +120,15 @@ mod linux {
     use allot_sampler::cgroup;
     use allot_shared::types::EnforcedLimits;
 
-    use super::{CgroupReading, Host, ProcInfo};
+    use super::{CgroupReading, Host, PeakWindow, ProcInfo};
 
     const BYTES_PER_MB: u64 = 1024 * 1024;
+
+    impl PeakWindow for cgroup::PeakReader {
+        fn take(&mut self) -> io::Result<u64> {
+            cgroup::PeakReader::take(self)
+        }
+    }
 
     /// The real machine, with the anchor started as `program` followed by `args` and the
     /// scope name.
@@ -149,7 +179,14 @@ mod linux {
             Ok(CgroupReading {
                 cpu_usage_usec: usage.cpu_usage_usec,
                 memory_bytes: usage.memory_bytes,
+                file_bytes: usage.file_bytes,
+                swap_bytes: usage.swap_bytes,
+                high_events: usage.high_events,
             })
+        }
+
+        fn peak_window(&self, cgroup: &str) -> io::Result<Box<dyn PeakWindow>> {
+            Ok(Box::new(cgroup::PeakReader::open(&self.root, cgroup)?))
         }
 
         fn limits(&self, cgroup: &str) -> EnforcedLimits {

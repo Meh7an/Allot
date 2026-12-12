@@ -102,7 +102,13 @@
         "exe": null,
         "bound": false
       },
-      "quiet_at_start": null
+      "quiet_at_start": null,
+      "memory": {
+        "current_mb": 21480,
+        "peak_mb": 24100,
+        "complete": true,
+        "whole_session": false
+      }
     },
     {
       "lease": {
@@ -139,7 +145,13 @@
         "exe": "C:\\Users\\Mehran\\.cargo\\bin\\cargo.exe",
         "bound": true
       },
-      "quiet_at_start": null
+      "quiet_at_start": null,
+      "memory": {
+        "current_mb": 3180,
+        "peak_mb": 9280,
+        "complete": false,
+        "whole_session": false
+      }
     }
   ],
   "queue": [

@@ -32,6 +32,7 @@ diesel::table! {
         busy_gpu_pct -> Nullable<Float>,
         session -> Nullable<Text>,
         end_cause -> Nullable<Text>,
+        lease_peak_ram_mb -> Nullable<BigInt>,
     }
 }
 

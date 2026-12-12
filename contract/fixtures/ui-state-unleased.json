@@ -132,7 +132,8 @@
         "exe": null,
         "bound": true
       },
-      "quiet_at_start": null
+      "quiet_at_start": null,
+      "memory": null
     }
   ],
   "queue": [],

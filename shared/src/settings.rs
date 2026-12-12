@@ -1225,10 +1225,14 @@ mod tests {
         "resize.ram_floor_mb",
     ];
 
-    /// [`UNSHOWN_RESIZE_KEYS`] and the RAM values of rows and pins, spelled as [`config_keys`]
-    /// spells them.
+    /// Off by default and on no page until RAM resizing uses the peaks it measures.
+    const UNSHOWN_WINDOWS_KEY: &str = "windows.lease_peaks";
+
+    /// [`UNSHOWN_RESIZE_KEYS`], [`UNSHOWN_WINDOWS_KEY`] and the RAM values of rows and pins,
+    /// spelled as [`config_keys`] spells them.
     fn unshown_keys(spec: &SettingsSpec) -> BTreeSet<String> {
         let mut keys: BTreeSet<String> = UNSHOWN_RESIZE_KEYS.map(str::to_owned).into();
+        keys.insert(UNSHOWN_WINDOWS_KEY.into());
         keys.insert("resize.pins[].ram_mb".into());
         for setting in spec.settings() {
             if let SettingControl::SizeTable { rows, .. } = &setting.control {
@@ -1606,6 +1610,7 @@ mod tests {
         let documented = runbook_keys(&section);
         let mut described: BTreeSet<String> = spec.settings().map(|s| s.key.clone()).collect();
         described.extend(UNSHOWN_RESIZE_KEYS.map(str::to_owned));
+        described.insert(UNSHOWN_WINDOWS_KEY.into());
         let missing: Vec<_> = described.difference(&documented).collect();
         let unknown: Vec<_> = documented.difference(&described).collect();
         assert!(

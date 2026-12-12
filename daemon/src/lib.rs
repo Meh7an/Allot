@@ -8,6 +8,7 @@ pub mod db;
 mod error;
 pub mod logfile;
 mod maintenance;
+mod memory;
 mod routes;
 mod sampling;
 pub mod scopes;
@@ -187,6 +188,10 @@ async fn restore_leftovers(state: &Shared) -> anyhow::Result<()> {
     for lease in leftovers {
         state.register(lease.holder.clone());
         let restored = ledger.restore(lease, now)?;
+        // What it held before this run is unknown, so its peak can never be complete.
+        if restored.state == LeaseState::Active {
+            state.memory.doubt(restored.id);
+        }
         deadlines.push((restored.id, restored.expires_at_ms));
     }
     let count = deadlines.len();
@@ -200,4 +205,55 @@ async fn restore_leftovers(state: &Shared) -> anyhow::Result<()> {
         .await?;
     tracing::info!("restored {count} lease(s) left over from the previous run");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use allot_core::memory::LeaseReading;
+    use allot_shared::config::Config;
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::db::test_support::sample_draft;
+
+    #[tokio::test]
+    async fn test_restored_lease_never_reads_a_complete_peak() {
+        let dir = TempDir::new().unwrap();
+        let pool = db::open_pool(&dir.path().join("allot.db")).unwrap();
+        let id = {
+            let mut conn = pool.get().unwrap();
+            let lease = repo::insert_lease(&mut conn, &sample_draft("s1", 0)).unwrap();
+            repo::transition_lease(&mut conn, lease.id, LeaseState::Active, 10, "granted").unwrap();
+            lease.id
+        };
+        let service = Service {
+            config_path: None,
+            listening_port: 0,
+            stop_file: None,
+            token_file: None,
+            updates: UpdateOptions::inert(dir.path()),
+        };
+        let state = Shared::new(
+            Config::default(),
+            "token".into(),
+            pool,
+            Scopes::disabled(),
+            service,
+        );
+
+        restore_leftovers(&state).await.unwrap();
+
+        // Even a reading that missed nothing since the restart cannot complete the peak.
+        let reading = LeaseReading {
+            current_mb: 500,
+            peak_mb: 500,
+            incomplete: false,
+        };
+        let ledger = state.ledger.lock().await;
+        state
+            .memory
+            .sample(ledger.leases(), &[], vec![(id, reading)]);
+        let memory = state.memory.get(id).unwrap();
+        assert!(!memory.complete, "{memory:?}");
+    }
 }

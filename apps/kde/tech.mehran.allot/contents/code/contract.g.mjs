@@ -232,6 +232,9 @@
  * @typedef {object} ActiveJob
  * @property {Lease} lease
  *   The lease.
+ * @property {LeaseMemory | null} memory
+ *   What the lease holds in memory and the most it has held; `null` before the first
+ *   sample after its grant, and from allotd builds that do not measure it.
  * @property {JobProcess | null} process
  *   The command's process, or `null` when the session has no process to show.
  * @property {boolean | null} quiet_at_start
@@ -838,6 +841,24 @@
  * - `benchmark_exclusive`: Runs alone on a quiet machine so that measurements are not disturbed.
  *
  * @typedef {"normal" | "benchmark_exclusive"} LeaseKind
+ */
+
+/**
+ * What an active lease holds in memory, as allotd measures it while the lease runs.
+ *
+ * @typedef {object} LeaseMemory
+ * @property {boolean} complete
+ *   Whether `peak_mb` is the lease's whole peak. When `false` some of its memory may have
+ *   gone unmeasured, so the true peak can be higher.
+ * @property {number} current_mb
+ *   What the lease holds now, in MB: on Windows the committed memory of the processes
+ *   started since its grant, on Linux the memory charged to its cgroup without the file
+ *   cache, swap included.
+ * @property {number} peak_mb
+ *   The most it has held since its grant, in MB.
+ * @property {boolean} whole_session
+ *   Whether the figures are those of the holder's whole session, because the lease has no
+ *   job or cgroup of its own. Such a peak is never complete.
  */
 
 /**
@@ -1777,6 +1798,7 @@ const TYPES = {
   ActiveJob: {
     fields: {
       lease: { type: "Lease" },
+      memory: { type: "LeaseMemory", nullable: true, absent: null },
       process: { type: "JobProcess", nullable: true, absent: null },
       quiet_at_start: { type: "boolean", nullable: true, absent: null },
     },
@@ -2056,6 +2078,14 @@ const TYPES = {
     },
   },
   LeaseKind: { values: ["normal", "benchmark_exclusive"] },
+  LeaseMemory: {
+    fields: {
+      complete: { type: "boolean" },
+      current_mb: { type: "uint64" },
+      peak_mb: { type: "uint64" },
+      whole_session: { type: "boolean" },
+    },
+  },
   LeaseResize: {
     fields: {
       at_ms: { type: "int64" },

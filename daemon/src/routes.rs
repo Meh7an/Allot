@@ -794,6 +794,11 @@ async fn guard(
     }
     let binding = LeaseBinding::guard(request.process, now_ms());
     let bindings = ledger.bind(id, &holder.session, binding)?.bindings.clone();
+    // A guarded command is not moved into the lease's scope, and allotd cannot tell whether it
+    // started there. A Windows lease job holds it, or the holder's gap shows that none does.
+    if cfg!(unix) {
+        state.memory.doubt(id);
+    }
     // Written under the ledger lock, so a sample's rebind cannot overwrite a newer report.
     state
         .with_db(move |conn| repo::set_bindings(conn, id, &bindings))
@@ -844,6 +849,11 @@ pub(crate) async fn kill(
     };
 
     let released = ledger.end(id, EndCause::Killed, now)?;
+    // Read while the lease's processes and scope are still there.
+    let finished = released
+        .run
+        .as_ref()
+        .map(|run| job_run(&state, &released.lease, run, EndCause::Killed, now));
     state
         .with_db(move |conn| repo::end_lease(conn, id, EndCause::Killed, now, "killed by the user"))
         .await?;
@@ -853,12 +863,8 @@ pub(crate) async fn kill(
     // The freed room may let queued leases start right away.
     state.tick(&mut ledger).await?;
     drop(ledger);
-    if let Some(run) = &released.run {
-        store_job_run(
-            &state,
-            job_run(&state, &released.lease, run, EndCause::Killed, now),
-        )
-        .await;
+    if let Some(job) = finished {
+        store_job_run(&state, job).await;
     }
 
     let (report, untouched_reason) = match plans {
@@ -1142,6 +1148,10 @@ pub(crate) fn job_run(
         cwd: lease.cwd.clone(),
         declared: lease.profile,
         peak: run.holder_peak,
+        lease_peak_ram_mb: state
+            .finish_memory(lease.id)
+            .filter(|memory| memory.complete)
+            .map(|memory| memory.peak_mb),
         avg: run.holder_avg,
         busy: run.holder_busy,
         started_at_ms: lease.granted_at_ms.unwrap_or(lease.requested_at_ms),

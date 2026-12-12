@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     api::{HealthResponse, RunStats, Verdict},
     types::{
-        Accuracy, DriveUsage, EndCause, JobProfile, JobRun, Lease, LeaseId, LeaseResize,
-        MeasurementGap, NoiseReport, NoticeId, ResourceUsage, SessionKey, is_default,
+        Accuracy, DriveUsage, EndCause, JobProfile, JobRun, Lease, LeaseId, LeaseMemory,
+        LeaseResize, MeasurementGap, NoiseReport, NoticeId, ResourceUsage, SessionKey, is_default,
     },
     update::UpdateStatus,
 };
@@ -87,6 +87,10 @@ pub struct ActiveJob {
     /// the daemon restarted since the grant.
     #[serde(default)]
     pub quiet_at_start: Option<bool>,
+    /// What the lease holds in memory and the most it has held; `None` before the first
+    /// sample after its grant, and from allotd builds that do not measure it.
+    #[serde(default)]
+    pub memory: Option<LeaseMemory>,
 }
 
 /// The process shown for a job.

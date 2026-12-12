@@ -8,12 +8,15 @@ mod exe;
 mod gpu;
 mod jobs;
 mod kill;
+mod lease_jobs;
 #[cfg(test)]
 mod measure;
 mod pdh;
 mod process;
 
-pub use crate::windows::{kill::kill_tree, process::keep_std_handles_private};
+pub use crate::windows::{
+    kill::kill_tree, lease_jobs::LeaseJobs, process::keep_std_handles_private,
+};
 
 use std::{
     collections::HashMap,

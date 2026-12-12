@@ -37,8 +37,8 @@ use crate::{
     types::{
         Accuracy, BoundProcess, DriveUsage, EndCause, EnforcedLimits, GapCause, Holder,
         IsolationKind, JobClass, JobProfile, JobRun, Lease, LeaseBinding, LeaseId, LeaseIsolation,
-        LeaseKind, LeaseResize, LeaseState, MeasurementGap, NoiseReport, NoticeId, ResizeCause,
-        ResizeHold, ResourceUsage, SessionKey,
+        LeaseKind, LeaseMemory, LeaseResize, LeaseState, MeasurementGap, NoiseReport, NoticeId,
+        ResizeCause, ResizeHold, ResourceUsage, SessionKey,
     },
     ui::{
         ActiveJob, CpuMeter, EndedLease, GpuMeter, JobProcess, Meters, Notice, NoticeKind,
@@ -177,6 +177,26 @@ fn queued_lease(id: i64, holder: Holder, label: &str, cwd: &str, waited_ms: i64)
         requested_at_ms: NOW_MS - waited_ms,
         granted_at_ms: None,
         ..active_lease(id, holder, label, cwd, 0)
+    }
+}
+
+/// The memory of a lease with a job or cgroup of its own.
+fn own_memory(current_mb: u64, peak_mb: u64, complete: bool) -> LeaseMemory {
+    LeaseMemory {
+        current_mb,
+        peak_mb,
+        complete,
+        whole_session: false,
+    }
+}
+
+/// The memory of a lease that follows its session, as on macOS.
+fn session_memory(current_mb: u64, peak_mb: u64) -> LeaseMemory {
+    LeaseMemory {
+        current_mb,
+        peak_mb,
+        complete: false,
+        whole_session: true,
     }
 }
 
@@ -376,6 +396,7 @@ pub(crate) fn busy() -> UiState {
                     bound: false,
                 }),
                 quiet_at_start: None,
+                memory: Some(own_memory(21_480, 24_100, true)),
             },
             ActiveJob {
                 lease: build,
@@ -386,6 +407,7 @@ pub(crate) fn busy() -> UiState {
                     bound: true,
                 }),
                 quiet_at_start: None,
+                memory: Some(own_memory(3_180, 9_280, false)),
             },
         ],
         queue: vec![
@@ -802,6 +824,7 @@ fn linux() -> UiState {
                     bound: true,
                 }),
                 quiet_at_start: None,
+                memory: Some(own_memory(19_900, 22_310, true)),
             },
             ActiveJob {
                 lease: build,
@@ -812,6 +835,7 @@ fn linux() -> UiState {
                     bound: true,
                 }),
                 quiet_at_start: None,
+                memory: Some(own_memory(2_140, 4_170, true)),
             },
         ],
         queue: vec![QueuedJob {
@@ -919,6 +943,7 @@ fn macos() -> UiState {
                 bound: true,
             }),
             quiet_at_start: None,
+            memory: Some(session_memory(14_200, 15_900)),
         }],
         queue: vec![QueuedJob {
             lease: render,
@@ -1053,6 +1078,7 @@ fn unleased() -> UiState {
                 bound: true,
             }),
             quiet_at_start: None,
+            memory: None,
         }],
         queue: Vec::new(),
         meters: meters(48.0, 8.0, 4_096, vec![rtx(2.0, 0.0, 0)]),

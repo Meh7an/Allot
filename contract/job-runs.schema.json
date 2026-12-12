@@ -162,6 +162,15 @@
             }
           ]
         },
+        "lease_peak_ram_mb": {
+          "description": "The most the lease's own job or cgroup held, in MB; `None` unless that peak is\ncomplete, and for runs recorded before it was measured. Estimates do not read it.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
         "noise": {
           "description": "Background load during the run; recorded only for benchmark leases.",
           "anyOf": [

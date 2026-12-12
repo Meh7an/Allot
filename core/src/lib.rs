@@ -12,6 +12,7 @@ pub mod history;
 pub mod idle;
 pub mod kill;
 pub mod ledger;
+pub mod memory;
 pub mod meter;
 pub mod process;
 pub mod resize;

@@ -214,6 +214,7 @@ mod tests {
             cwd: "E:\\app".into(),
             declared: profile(),
             peak: usage(14.0, 2_458),
+            lease_peak_ram_mb: None,
             avg: usage(6.2, 1_800),
             busy: Some(BusyUsage {
                 cores: 9.3,

@@ -5,7 +5,7 @@ pub mod repo;
 #[rustfmt::skip]
 mod schema;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
 use std::{fs, path::Path};
 
@@ -136,7 +136,7 @@ mod tests {
     // End causes, lease bindings, and the meta table.
     const V0_2_MIGRATIONS: usize = 3;
     // Migrations after v0.2's, reverted first to reach the schema before it.
-    const LATER_MIGRATIONS: usize = 8;
+    const LATER_MIGRATIONS: usize = 9;
 
     #[derive(QueryableByName)]
     struct TableName {
@@ -299,8 +299,10 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let pool = open_pool(&dir.path().join("allot.db")).unwrap();
         let mut conn = pool.get().unwrap();
-        // The RAM columns, the newest migration.
-        conn.revert_last_migration(MIGRATIONS).unwrap();
+        // The lease peak column, then the RAM columns.
+        for _ in 0..2 {
+            conn.revert_last_migration(MIGRATIONS).unwrap();
+        }
         sql_query(
             "INSERT INTO leases (id, session_id, holder_pid, holder_pid_start_time, kind, state, \
              cores, ram_mb, gpu_pct, vram_mb, est_secs, label, requested_at_ms, granted_at_ms, \
@@ -332,9 +334,9 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let pool = open_pool(&dir.path().join("allot.db")).unwrap();
         let mut conn = pool.get().unwrap();
-        // The RAM columns, the hold column, the resize table, the notices table, the guard
-        // column, then the binding table.
-        for _ in 0..6 {
+        // The lease peak and RAM columns, the hold column, the resize table, the notices table,
+        // the guard column, then the binding table.
+        for _ in 0..7 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         sql_query(
@@ -396,9 +398,9 @@ mod tests {
             4_300,
         );
         repo::set_bindings(&mut conn, id, &[call.clone(), guard]).unwrap();
-        // The RAM columns, the hold column, the resize table, the notices table, then the guard
+        // The lease peak and RAM columns, the hold column, the resize table, the notices table, then the guard
         // column.
-        for _ in 0..5 {
+        for _ in 0..6 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         run_migrations(&mut conn).unwrap();
@@ -419,8 +421,8 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let pool = open_pool(&dir.path().join("allot.db")).unwrap();
         let mut conn = pool.get().unwrap();
-        // The RAM columns, the hold column, the resize table, then the notices table.
-        for _ in 0..4 {
+        // The lease peak and RAM columns, the hold column, the resize table, then the notices table.
+        for _ in 0..5 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         sql_query(
@@ -454,7 +456,7 @@ mod tests {
         assert_eq!(recent[1].delivered_at_ms, Some(4_300));
         repo::mark_notice_delivered(&mut conn, LeaseId(2), 7_000).unwrap();
 
-        for _ in 0..4 {
+        for _ in 0..5 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         let notified = sql_query("SELECT id, notified_at_ms FROM leases ORDER BY id")
@@ -494,8 +496,8 @@ mod tests {
         repo::resize_lease(&mut conn, id, &resize).unwrap();
         repo::end_lease(&mut conn, id, EndCause::Killed, 400_000, "killed").unwrap();
 
-        // The RAM columns, the hold column, then the resize table.
-        for _ in 0..3 {
+        // The lease peak and RAM columns, the hold column, then the resize table.
+        for _ in 0..4 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         let kinds: Vec<String> = sql_query("SELECT kind FROM notices ORDER BY id")
@@ -528,8 +530,8 @@ mod tests {
         repo::transition_lease(&mut conn, id, LeaseState::Active, 2_000, "granted").unwrap();
         repo::answer_resize(&mut conn, id, None, ResizeHold::Held, 3_000, false).unwrap();
 
-        // The RAM columns, then the hold column.
-        for _ in 0..2 {
+        // The lease peak and RAM columns, then the hold column.
+        for _ in 0..3 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         run_migrations(&mut conn).unwrap();

@@ -517,6 +517,7 @@ pub(super) struct JobRunRow {
     busy_gpu_pct: Option<f32>,
     session: Option<String>,
     end_cause: Option<String>,
+    lease_peak_ram_mb: Option<i64>,
 }
 
 impl TryFrom<JobRunRow> for JobRun {
@@ -575,6 +576,10 @@ impl TryFrom<JobRunRow> for JobRun {
                 gpu_pct: row.peak_gpu_pct,
                 vram_mb: from_column(row.peak_vram_mb, "job_runs.peak_vram_mb")?,
             },
+            lease_peak_ram_mb: row
+                .lease_peak_ram_mb
+                .map(|mb| from_column(mb, "job_runs.lease_peak_ram_mb"))
+                .transpose()?,
             avg: ResourceUsage {
                 cores: row.avg_cores,
                 ram_mb: from_column(row.avg_ram_mb, "job_runs.avg_ram_mb")?,
@@ -622,6 +627,7 @@ pub(super) struct NewJobRunRow<'a> {
     busy_gpu_pct: Option<f32>,
     session: Option<&'a str>,
     end_cause: Option<&'static str>,
+    lease_peak_ram_mb: Option<i64>,
 }
 
 impl<'a> NewJobRunRow<'a> {
@@ -656,6 +662,10 @@ impl<'a> NewJobRunRow<'a> {
             busy_gpu_pct: run.busy.map(|busy| busy.gpu_pct),
             session: run.session.as_ref().map(|session| session.0.as_str()),
             end_cause: run.end_cause.map(EndCause::as_str),
+            lease_peak_ram_mb: run
+                .lease_peak_ram_mb
+                .map(|mb| to_column(mb, "lease_peak_ram_mb"))
+                .transpose()?,
         })
     }
 }

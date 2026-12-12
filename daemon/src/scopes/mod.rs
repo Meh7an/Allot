@@ -33,7 +33,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use allot_core::meter::ScopeUsage;
+use allot_core::{memory::LeaseReading, meter::ScopeUsage};
 use allot_shared::{
     config::LinuxConfig,
     platform::{ALLOT_BINARIES, SESSION_ROOTS},
@@ -43,7 +43,7 @@ use allot_shared::{
 pub(crate) use self::follow::follow_command;
 use self::{
     bus::{BusError, ScopeCaps, SystemdBus},
-    host::{Host, ProcInfo, find_anchor},
+    host::{CgroupReading, Host, PeakWindow, ProcInfo, find_anchor},
 };
 
 /// The flag that makes allotd run as a scope's idle anchor, followed by the scope name.
@@ -127,6 +127,17 @@ struct Scope {
     limits: EnforcedLimits,
     /// The previous CPU reading; `None` for a scope found again after a restart.
     last: Option<Reading>,
+    memory: MemoryWindow,
+}
+
+/// What the next memory reading of a scope is measured against.
+#[derive(Debug, Default)]
+struct MemoryWindow {
+    /// `None` where the kernel cannot start a peak over, so only samples are seen.
+    peak: Option<Box<dyn PeakWindow>>,
+    /// The file cache and throttle count at the previous reading.
+    file_bytes: u64,
+    high_events: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -248,6 +259,7 @@ impl Scopes {
         };
         tracing::info!(lease = id.0, scope = name, "lease scope started");
         let scope = Scope {
+            memory: MemoryWindow::open(host, &cgroup),
             name,
             cgroup,
             limits,
@@ -327,12 +339,29 @@ impl Scopes {
         Err(ScopeError::Unsettled(name))
     }
 
-    /// CPU and RAM of every scope since the previous call, for the leases' run meters.
-    pub(crate) fn usage(&self) -> Vec<(LeaseId, ScopeUsage)> {
+    /// CPU and RAM of every scope since the previous call, for the leases' run meters, and each
+    /// one's memory reading.
+    pub(crate) fn usage(&self) -> Vec<(LeaseId, ScopeUsage, LeaseReading)> {
         self.usage_at(Instant::now())
     }
 
-    fn usage_at(&self, now: Instant) -> Vec<(LeaseId, ScopeUsage)> {
+    /// The memory of lease `id`'s scope alone, read between two samples; `None` when the lease
+    /// has no scope. A scope that can no longer be read says it missed something.
+    pub(crate) fn read_memory(&self, id: LeaseId) -> Option<LeaseReading> {
+        let backend = self.backend.as_ref()?;
+        let mut tracked = backend.lock();
+        let scope = tracked.scopes.get_mut(&id)?;
+        Some(match backend.host.usage(&scope.cgroup) {
+            Ok(reading) => scope.memory.read(&reading),
+            Err(_) => LeaseReading {
+                current_mb: 0,
+                peak_mb: 0,
+                incomplete: true,
+            },
+        })
+    }
+
+    fn usage_at(&self, now: Instant) -> Vec<(LeaseId, ScopeUsage, LeaseReading)> {
         let Some(backend) = self.backend.as_ref() else {
             return Vec::new();
         };
@@ -359,7 +388,7 @@ impl Scopes {
                     cores,
                     ram_mb: reading.memory_bytes / BYTES_PER_MB,
                 };
-                Some((*id, usage))
+                Some((*id, usage, scope.memory.read(&reading)))
             })
             .collect()
     }
@@ -493,6 +522,7 @@ impl Scopes {
             let scope = Scope {
                 name: unit,
                 limits: host.limits(&cgroup),
+                memory: MemoryWindow::open(host, &cgroup),
                 cgroup,
                 last: None,
             };
@@ -542,6 +572,53 @@ impl Backend {
             return Some(pid);
         }
         None
+    }
+}
+
+impl MemoryWindow {
+    /// Starts reading the memory of `cgroup` from now on.
+    fn open(host: &dyn Host, cgroup: &str) -> Self {
+        // A scope found again after a restart holds file cache already, which the first
+        // window's peak must not count as its command's memory.
+        let now = host.usage(cgroup).unwrap_or_default();
+        let peak = host
+            .peak_window(cgroup)
+            .inspect_err(|error| tracing::info!("no peak between samples: {error}"))
+            .ok();
+        Self {
+            peak,
+            file_bytes: now.file_bytes,
+            high_events: now.high_events,
+        }
+    }
+
+    /// The memory figures of `reading`: what is held now, and the most held since the previous
+    /// reading where the kernel keeps that. The peak is incomplete without it, and when the
+    /// kernel throttled the scope at its memory limit meanwhile, which caps what it held.
+    fn read(&mut self, reading: &CgroupReading) -> LeaseReading {
+        let current = reading.memory_bytes.saturating_add(reading.swap_bytes);
+        // The kernel's peak counts file cache. Taking off the smaller of the two ends never
+        // takes off cache that was not there yet at the peak.
+        let cache = self.file_bytes.min(reading.file_bytes);
+        let window = self
+            .peak
+            .as_mut()
+            .and_then(|peak| peak.take().ok())
+            .map(|peak| {
+                peak.saturating_sub(cache)
+                    .saturating_add(reading.swap_bytes)
+            });
+        let throttled = reading.high_events > self.high_events;
+        self.file_bytes = reading.file_bytes;
+        self.high_events = reading.high_events;
+        LeaseReading {
+            current_mb: current.div_ceil(BYTES_PER_MB),
+            peak_mb: window
+                .unwrap_or(current)
+                .max(current)
+                .div_ceil(BYTES_PER_MB),
+            incomplete: window.is_none() || throttled,
+        }
     }
 }
 
@@ -959,6 +1036,7 @@ mod tests {
         let reading = |cpu_usage_usec, memory_bytes| CgroupReading {
             cpu_usage_usec,
             memory_bytes,
+            ..CgroupReading::default()
         };
         fake.machine().usage.insert(cgroup(1), reading(0, 0));
         let start = Instant::now();
@@ -971,7 +1049,96 @@ mod tests {
             cores: 1.5,
             ram_mb: 512,
         };
-        assert_eq!(usage, [(LeaseId(1), expected)]);
+        let [(id, usage, _)] = usage[..] else {
+            panic!("{usage:?}");
+        };
+        assert_eq!((id, usage), (LeaseId(1), expected));
+    }
+
+    /// A reading of a cgroup holding `anon_mb` beside `file_mb` of cache and `swap_mb` swapped.
+    fn memory(anon_mb: u64, file_mb: u64, swap_mb: u64) -> CgroupReading {
+        CgroupReading {
+            memory_bytes: anon_mb * BYTES_PER_MB,
+            file_bytes: file_mb * BYTES_PER_MB,
+            swap_bytes: swap_mb * BYTES_PER_MB,
+            ..CgroupReading::default()
+        }
+    }
+
+    /// The memory of lease 1 after its cgroup reads `reading`, its window having peaked at
+    /// `peak_mb`.
+    fn memory_read(
+        fake: &Fake,
+        scopes: &Scopes,
+        reading: CgroupReading,
+        peak_mb: u64,
+    ) -> LeaseReading {
+        let mut machine = fake.machine();
+        machine.usage.insert(cgroup(1), reading);
+        machine.peaks.insert(cgroup(1), peak_mb * BYTES_PER_MB);
+        drop(machine);
+        scopes.read_memory(LeaseId(1)).unwrap()
+    }
+
+    async fn measured_scope(fake: &Fake) -> Scopes {
+        let scopes = scopes(fake);
+        start(&scopes, 1, profile(4.0, 0), config(false, false))
+            .await
+            .unwrap();
+        scopes
+    }
+
+    fn figures(reading: LeaseReading) -> (u64, u64, bool) {
+        (reading.current_mb, reading.peak_mb, reading.incomplete)
+    }
+
+    #[tokio::test]
+    async fn test_memory_peak_is_the_window_less_the_smaller_file_cache_plus_swap() {
+        let fake = session();
+        let scopes = measured_scope(&fake).await;
+        // A spike the samples missed: 100 MB held at both, 900 MB in the window.
+        let first = memory_read(&fake, &scopes, memory(100, 0, 0), 900);
+        assert_eq!(figures(first), (100, 900, false));
+        // The cache grew from 0 to 400 MB within the window, so none of it is taken off.
+        let grown = memory_read(&fake, &scopes, memory(100, 400, 0), 700);
+        assert_eq!(figures(grown), (100, 700, false));
+        // Cache held through the window is, and swapped memory is added.
+        let held = memory_read(&fake, &scopes, memory(100, 500, 50), 1_200);
+        assert_eq!(figures(held), (150, 850, false));
+    }
+
+    #[tokio::test]
+    async fn test_memory_peak_is_never_below_what_is_held_now() {
+        let fake = session();
+        let scopes = measured_scope(&fake).await;
+        let reading = memory_read(&fake, &scopes, memory(300, 0, 0), 200);
+        assert_eq!(figures(reading), (300, 300, false));
+    }
+
+    #[tokio::test]
+    async fn test_memory_peak_is_incomplete_without_a_peak_window() {
+        let fake = session();
+        fake.machine().no_peak_window = true;
+        let scopes = measured_scope(&fake).await;
+        let reading = memory_read(&fake, &scopes, memory(300, 0, 0), 900);
+        assert_eq!(figures(reading), (300, 300, true));
+    }
+
+    #[tokio::test]
+    async fn test_memory_peak_is_incomplete_after_throttling_or_a_failed_read() {
+        let fake = session();
+        let scopes = measured_scope(&fake).await;
+        let throttled = CgroupReading {
+            high_events: 3,
+            ..memory(300, 0, 0)
+        };
+        assert!(memory_read(&fake, &scopes, throttled, 300).incomplete);
+        // The count did not rise since.
+        assert!(!memory_read(&fake, &scopes, throttled, 300).incomplete);
+
+        fake.machine().usage.clear();
+        assert!(scopes.read_memory(LeaseId(1)).unwrap().incomplete);
+        assert_eq!(scopes.read_memory(LeaseId(2)), None);
     }
 
     #[tokio::test]
@@ -1164,11 +1331,90 @@ mod tests {
         assert_eq!(moved.len(), 2, "{moved:?}");
         assert!(survivors.is_empty(), "{survivors:?}");
         assert!(settled.unwrap() >= 2);
-        let [(_, usage)] = usage[..] else {
+        let [(_, usage, _)] = usage[..] else {
             panic!("{usage:?}");
         };
         assert!((0.5..=1.1).contains(&usage.cores), "{usage:?}");
         assert!(killed.is_some_and(|killed| killed.len() >= 2));
         assert_eq!(status.signal(), Some(9));
+    }
+
+    /// Writes past the test harness, which hides what `eprintln!` prints in a passing test, so
+    /// a run says whether this test ran or skipped.
+    #[cfg(target_os = "linux")]
+    fn say(line: &str) {
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr(), "{line}");
+    }
+
+    /// Runs against the real user manager where there is one and the kernel can start a peak
+    /// over: a child that holds 300 MB for a moment and exits between two readings is in the
+    /// peak of its lease's scope, and not in the other lease's.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn test_live_scope_peak_keeps_a_child_that_exited_between_readings() {
+        use std::process::{Command, Stdio};
+
+        const SPIKE_MB: u64 = 300;
+        let dir = tempfile::tempdir().unwrap();
+        let anchor_args = vec!["-c".to_owned(), "import time; time.sleep(600)".to_owned()];
+        let scopes = Scopes::connect(dir.path(), "python3".into(), anchor_args).await;
+        if scopes.backend.is_none() {
+            say("SKIPPED live memory peak: no systemd user manager on cgroup v2");
+            return;
+        }
+        // Two leases of one session, a second apart so their scope names differ.
+        let ids = [LeaseId(1), LeaseId(2)];
+        let mut names = Vec::new();
+        for (id, granted) in ids.into_iter().zip([GRANTED_MS, GRANTED_MS + 1_000]) {
+            let isolation = scopes
+                .ensure(id, granted, &profile(1.0, 0), &config(false, false))
+                .await
+                .unwrap();
+            names.push(isolation.scope.unwrap());
+        }
+        let windowed = scopes.read_memory(ids[0]).is_some_and(|r| !r.incomplete);
+        let mut spiked = Ok(true);
+        if windowed {
+            // Waits on its stdin, so it allocates only once it is in the scope.
+            let script = format!("read go; python3 -c 'bytearray({SPIKE_MB} << 20)'");
+            let mut command = Command::new("setsid")
+                .args(["sh", "-c", &script])
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let settled = scopes.settle(ids[0], command.id(), &by_name).await;
+            spiked = match settled {
+                Ok(_) => {
+                    use std::io::Write;
+                    let go = command.stdin.take().unwrap().write_all(b"go\n");
+                    Ok(go.is_ok() && command.wait().unwrap().success())
+                }
+                Err(error) => {
+                    let _ = command.kill();
+                    let _ = command.wait();
+                    Err(error.to_string())
+                }
+            };
+        }
+        let readings = ids.map(|id| scopes.read_memory(id).unwrap());
+        scopes.retain(|_| false);
+        for name in names {
+            let _ = Command::new("systemctl")
+                .args(["--user", "stop", &name])
+                .status();
+        }
+        if !windowed {
+            say("SKIPPED live memory peak: the kernel cannot start a peak over (before 6.12)");
+            return;
+        }
+        assert_eq!(spiked, Ok(true));
+        let [spike, other] = readings;
+        assert!(spike.peak_mb >= SPIKE_MB, "{spike:?}");
+        assert!(spike.current_mb < SPIKE_MB / 2, "{spike:?}");
+        assert!(!spike.incomplete, "{spike:?}");
+        assert!(other.peak_mb < SPIKE_MB / 2, "{other:?}");
+        say("RAN live memory peak");
     }
 }

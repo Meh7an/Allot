@@ -354,6 +354,10 @@ public struct ActiveJob: Codable, Sendable, Equatable {
     /// The lease.
     public let lease: Lease
 
+    /// What the lease holds in memory and the most it has held; `nil` before the first
+    /// sample after its grant, and from allotd builds that do not measure it.
+    public let memory: LeaseMemory?
+
     /// The command's process, or `nil` when the session has no process to show.
     public let process: JobProcess?
 
@@ -364,6 +368,7 @@ public struct ActiveJob: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case lease
+        case memory
         case process
         case quietAtStart = "quiet_at_start"
     }
@@ -1374,6 +1379,32 @@ public enum LeaseKind: String, Codable, Sendable, Equatable {
     case normal
     /// Runs alone on a quiet machine so that measurements are not disturbed.
     case benchmarkExclusive = "benchmark_exclusive"
+}
+
+/// What an active lease holds in memory, as allotd measures it while the lease runs.
+public struct LeaseMemory: Codable, Sendable, Equatable {
+    /// Whether `peak_mb` is the lease's whole peak. When `false` some of its memory may have
+    /// gone unmeasured, so the true peak can be higher.
+    public let complete: Bool
+
+    /// What the lease holds now, in MB: on Windows the committed memory of the processes
+    /// started since its grant, on Linux the memory charged to its cgroup without the file
+    /// cache, swap included.
+    public let currentMb: UInt64
+
+    /// The most it has held since its grant, in MB.
+    public let peakMb: UInt64
+
+    /// Whether the figures are those of the holder's whole session, because the lease has no
+    /// job or cgroup of its own. Such a peak is never complete.
+    public let wholeSession: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case complete
+        case currentMb = "current_mb"
+        case peakMb = "peak_mb"
+        case wholeSession = "whole_session"
+    }
 }
 
 /// One change of a running lease's reservation: made by allotd from what the lease measured,

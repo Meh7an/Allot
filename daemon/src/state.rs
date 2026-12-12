@@ -18,13 +18,14 @@ use allot_core::{
 };
 use allot_shared::{
     config::Config,
-    types::{Holder, JobProfile, Lease, LeaseId, SessionKey, Snapshot},
+    types::{Holder, JobProfile, Lease, LeaseId, LeaseMemory, LeaseState, SessionKey, Snapshot},
 };
 use diesel::{Connection, sqlite::SqliteConnection};
 use tokio::sync::{Mutex as AsyncMutex, watch};
 
 use crate::{
     db::{DbPool, repo},
+    memory::Memory,
     scopes::Scopes,
     updates::{UpdateOptions, Updates},
 };
@@ -95,6 +96,8 @@ pub struct Shared {
     pub started: Instant,
     /// The cgroup scopes of Linux leases.
     pub scopes: Scopes,
+    /// The memory of each active lease.
+    pub(crate) memory: Memory,
     /// The config file the settings routes read and write, or `None` when the daemon keeps
     /// the config it started with.
     pub config_path: Option<PathBuf>,
@@ -162,6 +165,7 @@ impl Shared {
             shutdown: watch::Sender::new(false),
             started: Instant::now(),
             scopes,
+            memory: Memory::default(),
             config_path: service.config_path,
             listening_port: service.listening_port,
             stop_file: service.stop_file,
@@ -454,11 +458,32 @@ impl Shared {
         };
         let now = now_ms();
         let transitions = ledger.tick(now, &latest.snapshot, &latest.processes);
+        // At the grant itself: a command started before its lease's job is made is not in it.
+        self.measure_granted(ledger, &transitions, &latest);
         self.persist(&transitions, now).await?;
         if !transitions.is_empty() {
             self.notify_changes();
         }
         Ok(())
+    }
+
+    fn measure_granted(&self, ledger: &Ledger, transitions: &[Transition], latest: &Latest) {
+        let settings = self.settings();
+        for transition in transitions {
+            let granted = ledger
+                .leases()
+                .iter()
+                .find(|lease| lease.id == transition.id && lease.state == LeaseState::Active);
+            if let Some(lease) = granted {
+                self.memory
+                    .granted(lease, &settings.config, &latest.processes);
+            }
+        }
+    }
+
+    /// The memory of lease `id` as it ends. Call it while the lease's processes still run.
+    pub(crate) fn finish_memory(&self, id: LeaseId) -> Option<LeaseMemory> {
+        self.memory.finish(id, self.scopes.read_memory(id))
     }
 }
 

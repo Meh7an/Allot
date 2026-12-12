@@ -687,6 +687,7 @@ mod tests {
             command: "cargo build".into(),
             cwd: "E:\\app".into(),
             declared: declared(),
+            lease_peak_ram_mb: None,
             peak: ResourceUsage {
                 cores: 16.0,
                 ram_mb: peak_ram_mb,

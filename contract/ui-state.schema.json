@@ -140,6 +140,18 @@
             }
           ]
         },
+        "memory": {
+          "description": "What the lease holds in memory and the most it has held; `None` before the first\nsample after its grant, and from allotd builds that do not measure it.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LeaseMemory"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "process": {
           "description": "The command's process, or `None` when the session has no process to show.",
           "anyOf": [
@@ -1018,6 +1030,38 @@
           "type": "string",
           "const": "benchmark_exclusive"
         }
+      ]
+    },
+    "LeaseMemory": {
+      "description": "What an active lease holds in memory, as allotd measures it while the lease runs.",
+      "type": "object",
+      "properties": {
+        "complete": {
+          "description": "Whether `peak_mb` is the lease's whole peak. When `false` some of its memory may have\ngone unmeasured, so the true peak can be higher.",
+          "type": "boolean"
+        },
+        "current_mb": {
+          "description": "What the lease holds now, in MB: on Windows the committed memory of the processes\nstarted since its grant, on Linux the memory charged to its cgroup without the file\ncache, swap included.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "peak_mb": {
+          "description": "The most it has held since its grant, in MB.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "whole_session": {
+          "description": "Whether the figures are those of the holder's whole session, because the lease has no\njob or cgroup of its own. Such a peak is never complete.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "current_mb",
+        "peak_mb",
+        "complete",
+        "whole_session"
       ]
     },
     "LeaseResize": {
