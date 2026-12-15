@@ -475,8 +475,12 @@ impl Shared {
                 .iter()
                 .find(|lease| lease.id == transition.id && lease.state == LeaseState::Active);
             if let Some(lease) = granted {
-                self.memory
-                    .granted(lease, &settings.config, &latest.processes);
+                self.memory.granted(
+                    lease,
+                    &settings.config,
+                    &latest.processes,
+                    &latest.snapshot.sessions,
+                );
             }
         }
     }

@@ -153,11 +153,14 @@ mod tests {
             current_mb: 500,
             peak_mb: 500,
             incomplete: false,
+            members: None,
         };
         let leases = std::slice::from_ref(&lease);
         let deadline = Instant::now() + Duration::from_millis(1_000);
         loop {
-            state.memory.sample(leases, &[], vec![(lease.id, reading)]);
+            state
+                .memory
+                .sample(leases, &[], vec![(lease.id, reading.clone())]);
             let complete = state.memory.get(lease.id).unwrap().complete;
             if !complete || Instant::now() >= deadline {
                 return complete;

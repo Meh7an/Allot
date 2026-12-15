@@ -199,15 +199,13 @@ mod windows {
         }
     }
 
-    #[tokio::test]
-    async fn test_lease_job_peak_reaches_the_panels_and_history_and_a_restart_ends_it() {
-        let mut stand_in = StandIn::start();
-        let holder = stand_in.holder();
+    /// A daemon measuring lease jobs, with `stand_in` registered and listed as its sampler
+    /// would list a holder in its own strict job.
+    async fn measuring(holder: &Holder) -> Daemon {
         let mut config = Config::default();
         config.windows.lease_peaks = true;
         let daemon = Daemon::start_with(config, |_| {}).await;
         {
-            // Listed as its sampler would list a holder in its own strict job.
             let mut listed = common::process(holder.pid, holder.pid_start_time);
             listed.job = Some((holder.pid, holder.pid_start_time));
             daemon.machine.lock().unwrap().processes.push(listed);
@@ -217,6 +215,39 @@ mod windows {
         };
         send(daemon.post("/sessions").json(&registration)).await;
         daemon.wait_for_samples_after(now_ms(), 2).await;
+        daemon
+    }
+
+    #[tokio::test]
+    async fn test_lease_peak_is_incomplete_once_the_session_grows_outside_the_job() {
+        const OUTSIDE_PID: u32 = 7_575;
+        let stand_in = StandIn::start();
+        let holder = stand_in.holder();
+        let daemon = measuring(&holder).await;
+        acquire(&daemon, holder.clone()).await;
+        assert!(memory(&daemon).await.complete);
+
+        // A child of the holder that the lease's job does not hold, as a shell started before
+        // the grant and what it runs.
+        {
+            let mut outside = common::process(OUTSIDE_PID, holder.pid_start_time);
+            outside.parent_pid = Some(holder.pid);
+            outside.usage.ram_mb = 2_000;
+            daemon.machine.lock().unwrap().processes.push(outside);
+        }
+        // Two samples: one to see it, a second to know it did not exit before the job was read.
+        let measured = memory(&daemon).await;
+        assert!(
+            !measured.complete && !measured.whole_session,
+            "{measured:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_lease_job_peak_reaches_the_panels_and_history_and_a_restart_ends_it() {
+        let mut stand_in = StandIn::start();
+        let holder = stand_in.holder();
+        let daemon = measuring(&holder).await;
 
         let lease = acquire(&daemon, holder.clone()).await.lease;
         stand_in.run_child(SPIKE_MB);

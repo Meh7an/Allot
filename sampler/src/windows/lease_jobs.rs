@@ -150,6 +150,7 @@ impl LeaseJobs {
                         .saturating_sub(job.holder_least.unwrap_or_default())
                         .div_ceil(BYTES_PER_MB),
                     incomplete: false,
+                    members: Some(members),
                 };
                 Some((id, reading))
             })

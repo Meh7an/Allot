@@ -248,6 +248,7 @@ mod tests {
             current_mb: 500,
             peak_mb: 500,
             incomplete: false,
+            members: None,
         };
         let ledger = state.ledger.lock().await;
         state

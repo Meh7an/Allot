@@ -357,6 +357,7 @@ impl Scopes {
                 current_mb: 0,
                 peak_mb: 0,
                 incomplete: true,
+                members: None,
             },
         })
     }
@@ -618,6 +619,8 @@ impl MemoryWindow {
                 .max(current)
                 .div_ceil(BYTES_PER_MB),
             incomplete: window.is_none() || throttled,
+            // A command is moved into its scope, and one that was not marks the peak itself.
+            members: None,
         }
     }
 }

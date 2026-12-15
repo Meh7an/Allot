@@ -22,19 +22,36 @@ pub(crate) struct Memory {
 
 impl Memory {
     /// Starts measuring `lease`, just granted, apart from its session where the OS can.
-    /// `processes` is the latest sample's, which says how the holder is tracked.
-    pub(crate) fn granted(&self, lease: &Lease, config: &Config, processes: &ProcessTable) {
+    /// `processes` is the latest sample's, which says how the holder is tracked, and `sessions`
+    /// its usage, which says what the holder's session ran before the lease's job was made.
+    pub(crate) fn granted(
+        &self,
+        lease: &Lease,
+        config: &Config,
+        processes: &ProcessTable,
+        sessions: &[SessionUsage],
+    ) {
         #[cfg(windows)]
-        if wants_job(lease, config, processes)
-            && let Err(error) = lock(&self.jobs).open(lease.id, &lease.holder)
-        {
-            tracing::info!(
-                lease = lease.id.0,
-                "its memory peak stays incomplete: {error}"
-            );
+        if wants_job(lease, config, processes) {
+            // Not matched on directly: the jobs must be unlocked before the figures are.
+            let opened = lock(&self.jobs).open(lease.id, &lease.holder);
+            match opened {
+                Ok(()) => {
+                    let session = sessions
+                        .iter()
+                        .find(|usage| usage.holder.session == lease.holder.session);
+                    if let Some(session) = session {
+                        lock(&self.book).granted(lease.id, lease.holder.pid, &session.processes);
+                    }
+                }
+                Err(error) => tracing::info!(
+                    lease = lease.id.0,
+                    "its memory peak stays incomplete: {error}"
+                ),
+            }
         }
         #[cfg(not(windows))]
-        let _ = (lease, config, processes);
+        let _ = (lease, config, processes, sessions);
     }
 
     /// Folds one sample in, with `scoped` the readings of the leases' cgroups and `sessions`
@@ -53,7 +70,14 @@ impl Memory {
             readings.extend(jobs.readings());
             readings
         };
-        lock(&self.book).sample(leases, sessions, &scoped);
+        let outgrown = lock(&self.book).sample(leases, sessions, &scoped);
+        for (id, grown_mb) in outgrown {
+            tracing::info!(
+                lease = id.0,
+                grown_mb,
+                "memory grew outside the lease's job, its peak is incomplete"
+            );
+        }
     }
 
     /// The memory of lease `id` as it ends, after a last reading of its job, or `scoped`, the
@@ -65,13 +89,13 @@ impl Memory {
             let mut jobs = lock(&self.jobs);
             let last = jobs.readings().into_iter().find(|(lease, _)| *lease == id);
             match last {
-                Some((_, reading)) => book.read(id, reading),
+                Some((_, reading)) => book.read(id, &reading),
                 None if jobs.measures(id) => book.doubt(id),
                 None => {}
             }
         }
         if let Some(reading) = scoped {
-            book.read(id, reading);
+            book.read(id, &reading);
         }
         book.take(id)
     }
