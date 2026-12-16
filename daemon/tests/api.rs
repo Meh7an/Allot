@@ -1263,13 +1263,20 @@ async fn test_startup_prunes_leases_past_their_retention() {
 #[tokio::test]
 async fn test_config_change_takes_effect_and_a_rejected_one_is_reported() {
     let daemon = Daemon::start().await;
+    // Lowering stays off: polling leaves idle runs behind, and three that were sampled would lower
+    // the build to history's floor, whatever size the class has.
+    let write_config = |cores: u32, rest: &str| {
+        daemon.write_config(&format!(
+            "[estimates]\nlower = false\n[classes.cpu_heavy]\ncores = {cores}\n{rest}"
+        ));
+    };
     // A build of whatever size the class has now, down to its own minimum.
     let acquire = || async {
         let profile = ProfileSpec::Class(JobClass::CpuHeavy);
         let response = daemon.acquire(alice(), profile, 0).await;
         response.json::<AcquireResponse>().await.unwrap()
     };
-    daemon.write_config("[classes.cpu_heavy]\ncores = 2\n");
+    write_config(2, "");
     eventually("the new class profile", || async {
         let acquired = acquire().await.lease;
         daemon.release(acquired.id, "alice").await;
@@ -1277,7 +1284,7 @@ async fn test_config_change_takes_effect_and_a_rejected_one_is_reported() {
     })
     .await;
 
-    daemon.write_config("[classes.cpu_heavy]\ncores = 2\n[leases]\nheartbeat_ttl_secs = 0\n");
+    write_config(2, "[leases]\nheartbeat_ttl_secs = 0\n");
     eventually("the rejection in /health", || async {
         daemon
             .health()
@@ -1295,7 +1302,7 @@ async fn test_config_change_takes_effect_and_a_rejected_one_is_reported() {
     assert_eq!(kept.profile.cores, 2.0);
     daemon.release(kept.id, "alice").await;
 
-    daemon.write_config("[classes.cpu_heavy]\ncores = 3\n");
+    write_config(3, "");
     eventually("the fixed config", || async {
         daemon.health().await.config_error.is_none()
     })
