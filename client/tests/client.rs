@@ -1,11 +1,14 @@
 //! The client against a real in-process daemon with a fake sampler.
 
 use std::{
+    io::ErrorKind,
     net::{Ipv4Addr, SocketAddr},
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
+#[cfg(unix)]
+use std::{path::Path, process::Command};
 
 use allot_client::{
     BlockingClient, Client, ClientError, ClientOptions, DEFAULT_CONNECT_TIMEOUT,
@@ -28,7 +31,11 @@ use allot_shared::{
 };
 use allotd::{DaemonOptions, Maintenance, Scopes, UpdateOptions, db::open_pool};
 use tempfile::TempDir;
-use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::oneshot,
+    task::JoinHandle,
+};
 
 const TOKEN: &str = "client-test-token";
 const HOLDER_PID: u32 = 4_242;
@@ -105,7 +112,27 @@ fn options(addr: SocketAddr, token: TokenSource) -> ClientOptions {
 /// An address nothing listens on.
 async fn closed_addr() -> SocketAddr {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    listener.local_addr().unwrap()
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+    wait_until_refused(addr).await;
+    addr
+}
+
+/// Waits until `addr`, whose listener the test dropped, refuses connections. Another test that
+/// starts a process forks this one, and until that child execs it holds a copy of every socket,
+/// so the port still takes a connection and then resets it. Unix only: Windows copies no socket
+/// into a child here, and takes seconds to refuse a connection.
+async fn wait_until_refused(addr: SocketAddr) {
+    if cfg!(windows) {
+        return;
+    }
+    for _ in 0..500 {
+        match TcpStream::connect(addr).await {
+            Err(error) if error.kind() == ErrorKind::ConnectionRefused => return,
+            _ => tokio::time::sleep(Duration::from_millis(10)).await,
+        }
+    }
+    panic!("{addr} still takes connections");
 }
 
 struct Daemon {
@@ -168,7 +195,24 @@ impl Daemon {
             let _ = stop.send(());
         }
         self.server.await.unwrap();
+        wait_until_refused(self.addr).await;
     }
+}
+
+/// A second handle on the listener stands for the copy a forked child holds.
+#[cfg(unix)]
+#[tokio::test]
+async fn test_wait_until_refused_outlasts_a_copy_of_the_listener() {
+    let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let copy = listener.try_clone().unwrap();
+    drop(listener);
+
+    let waiting = tokio::spawn(wait_until_refused(addr));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!waiting.is_finished());
+    drop(copy);
+    waiting.await.unwrap();
 }
 
 #[tokio::test]
@@ -597,26 +641,37 @@ async fn test_record_stop_writes_nothing_before_allotd_ever_ran() {
     assert!(client.stop_record().is_none());
 }
 
+/// Writes an executable script from a process of its own. A write handle held here could be
+/// copied into a child another test forks, and Linux does not run a file open for writing.
+#[cfg(unix)]
+fn write_script(path: &Path, text: &str) {
+    let written = Command::new("/bin/sh")
+        .args(["-c", r#"printf %s "$2" > "$1" && chmod 755 "$1""#, "sh"])
+        .arg(path)
+        .arg(text)
+        .status()
+        .unwrap();
+    assert!(written.success());
+}
+
 /// The client starts a stand-in for allotd, a script that reports its directory and PID and
 /// then waits; it never answers, so the client gives up after the ready timeout.
 #[cfg(unix)]
 #[tokio::test]
 async fn test_client_starts_allotd_in_its_own_session_and_reaps_it() {
-    use std::{fs, os::unix::fs::PermissionsExt, time::Instant};
+    use std::{fs, time::Instant};
 
     let dir = TempDir::new().unwrap();
     let report = dir.path().join("report");
     let script = dir.path().join("allotd");
-    fs::write(
+    write_script(
         &script,
-        format!(
+        &format!(
             "#!/bin/sh\npwd > '{0}.tmp'\necho $$ >> '{0}.tmp'\nmv '{0}.tmp' '{0}'\n\
              exec tail -f /dev/null\n",
             report.display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let mut options = options(closed_addr().await, TokenSource::Fixed(TOKEN.into()));
     options.spawn = Some(SpawnOptions {
         daemon_exe: script,
@@ -624,7 +679,11 @@ async fn test_client_starts_allotd_in_its_own_session_and_reaps_it() {
     });
 
     let error = Client::new(options).unwrap().ensure_running().await;
-    assert!(matches!(error, Err(ClientError::Spawn(_))), "{error:?}");
+    // Any other `Spawn` reason means the script never ran.
+    assert!(
+        matches!(&error, Err(ClientError::Spawn(reason)) if reason.contains("did not answer")),
+        "{error:?}"
+    );
     let deadline = Instant::now() + Duration::from_secs(5);
     while !report.exists() {
         assert!(Instant::now() < deadline, "the stand-in never reported");
