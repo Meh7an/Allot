@@ -38,7 +38,8 @@ pub fn platform_asset() -> Result<Asset> {
 pub struct Updater {
     pub(crate) source: Source,
     pub(crate) limits: Limits,
-    /// Never follows a redirect: the lookup reads where `releases/latest` points, nothing more.
+    /// Never follows a redirect: the lookup reads where `releases/latest` points, or the list of
+    /// releases, and nothing more.
     pub(crate) lookup_agent: Agent,
     pub(crate) download_agent: Agent,
 }

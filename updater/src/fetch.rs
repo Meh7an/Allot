@@ -194,7 +194,7 @@ impl Updater {
 
     /// Hands the body to `sink` in chunks, refusing more than `limit` bytes, and returns how
     /// many arrived. A body shorter than its `Content-Length` is an error, not a short file.
-    fn copy_body(
+    pub(crate) fn copy_body(
         &self,
         url: &str,
         name: &str,

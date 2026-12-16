@@ -78,7 +78,8 @@ fn stand_in(marker: &Path) -> UpdateRun {
         PathBuf::from("/bin/sh"),
         vec![
             OsString::from("-c"),
-            OsString::from(format!("sleep 1; echo ran; echo done > '{marker}'")),
+            // The arguments after the script are its $0 and $1.
+            OsString::from(format!("sleep 1; echo ran; echo done $0 $1 > '{marker}'")),
         ],
     );
     #[cfg(windows)]
@@ -87,7 +88,8 @@ fn stand_in(marker: &Path) -> UpdateRun {
         vec![
             OsString::from("/C"),
             // No quotes around the marker: cmd does not read the `\"` Rust escapes them to, and
-            // a temp folder's path has no spaces.
+            // a temp folder's path has no spaces. cmd takes the arguments after this one as the
+            // rest of the last echo.
             OsString::from(format!(
                 "ping -n 3 127.0.0.1 >NUL & echo ran & echo done> {marker}"
             )),
@@ -346,6 +348,75 @@ async fn test_update_start_runs_a_detached_update_that_outlives_a_daemon_restart
     }
     let log = fs::read_to_string(daemon.dir.path().join("update.log")).unwrap();
     assert!(log.contains("ran"), "{log}");
+    // The run installs the release that was offered, not whatever is newest by then.
+    eventually("the run's arguments", || async {
+        fs::read_to_string(&marker).is_ok_and(|ran| ran.contains("--version 99.0.0"))
+    })
+    .await;
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn test_update_a_beta_is_offered_only_while_the_setting_is_on() {
+    let server = ReleaseServer::with_beta(&format!("v{CURRENT_RELEASE}"), "v99.0.0-beta.1").await;
+    let daemon = Daemon::start_updating(Config::default(), |dir| allotd::UpdateOptions {
+        // Only the changed setting can start a check within the test.
+        poll: Duration::from_secs(3_600),
+        ..server.options(dir)
+    })
+    .await;
+    let update = wait_for_state(&daemon, "up_to_date").await;
+    assert_eq!(update["latest"], CURRENT_RELEASE);
+    assert_eq!(server.requests(), ["/releases/latest"]);
+
+    daemon.write_config("[update]\nbeta = true\n");
+    let update = wait_for_state(&daemon, "available").await;
+    assert_eq!(update["latest"], "99.0.0-beta.1");
+    assert_eq!(update["announce"], "99.0.0-beta.1");
+    assert_eq!(
+        update["release_url"].as_str().unwrap(),
+        format!("{}/tag/v99.0.0-beta.1", server.base)
+    );
+    assert_eq!(server.requests(), ["/releases/latest", "/releases"]);
+
+    daemon.write_config("");
+    let update = wait_for_state(&daemon, "up_to_date").await;
+    assert_ne!(update["latest"], "99.0.0-beta.1");
+    assert_eq!(update["announce"], Value::Null);
+    eventually("a fresh check of the stable releases", || async {
+        server.requests().len() == 3 && update_of(&daemon).await["latest"] == CURRENT_RELEASE
+    })
+    .await;
+    let start = send(daemon.post("/update/start")).await;
+    assert_eq!(start.status(), StatusCode::CONFLICT);
+    let file = UpdateCheck::read(&daemon.dir.path().join("update-check.json")).unwrap();
+    assert!(!file.beta);
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn test_update_a_beta_found_before_is_dropped_even_when_the_next_check_fails() {
+    let server = ReleaseServer::failing(503).await;
+    let dir_options = |dir: &Path| {
+        let found = UpdateCheck {
+            checked_at_ms: 5,
+            latest: Some("99.0.0-beta.1".into()),
+            release_url: Some("https://example.test/tag/v99.0.0-beta.1".into()),
+            error: None,
+            notified: None,
+            beta: true,
+        };
+        found.write(&dir.join("update-check.json")).unwrap();
+        server.options(dir)
+    };
+
+    let daemon = Daemon::start_updating(Config::default(), dir_options).await;
+
+    let update = wait_for_state(&daemon, "check_failed").await;
+    assert_eq!(update["latest"], Value::Null);
+    assert_eq!(update["release_url"], Value::Null);
+    let start = send(daemon.post("/update/start")).await;
+    assert_eq!(start.status(), StatusCode::CONFLICT);
     daemon.stop().await;
 }
 

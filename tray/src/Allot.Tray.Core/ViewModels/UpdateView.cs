@@ -135,10 +135,8 @@ public sealed record UpdateView(
         return $"Last checked {then.DateTime.ToString(format, culture)}";
     }
 
-    // Release numbers alone: only stable releases are offered, so a suffix never decides.
     private static bool IsNewer(string? latest, string installed) =>
-        Release(latest) is { } offered && Release(installed) is { } current && offered > current;
-
-    private static Version? Release(string? text) =>
-        Version.TryParse(text?.Split('-', '+')[0], out var version) ? version : null;
+        ReleaseVersion.Parse(latest) is { } offered
+        && ReleaseVersion.Parse(installed) is { } current
+        && offered.CompareTo(current) > 0;
 }

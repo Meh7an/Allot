@@ -382,6 +382,7 @@ nothing themselves: Update asks allotd to run `allot update`, whose output is in
 allot update --check          # say whether a newer release exists; installs nothing
 allot update --check --json   # the same as JSON: the `update` object of `allot status --json`
 allot update                  # install the latest release
+allot update --beta           # the same, counting beta releases
 allot update --version <version>
 allot update --version 0.7.0 --allow-downgrade
 ```
@@ -470,6 +471,24 @@ Allot.app to update itself.
 update itself. Update them once the old way, as [By hand](#by-hand) describes: the install
 script, the new setup or DMG, or `brew upgrade --cask allot-app` for the app from the cask,
 which a plain `brew upgrade` skips from 0.7.0 on. From then on they update themselves.
+
+### Beta releases
+
+Betas are test versions published before a release is finished, such as `0.11.0-beta.2`. They are
+not offered unless you ask for them, also when you installed one by hand. To be offered them, turn
+on "Include beta releases" in Settings > Service > Updates of any panel, or put this in
+`config.toml`:
+
+```toml
+[update]
+beta = true
+```
+
+You then get the newest version of either kind: each beta, then the stable release it leads to.
+`allot update --beta` does it once without the setting. Turning the setting off keeps the beta you
+have until a newer stable release is out; it never installs an older version. The setting needs
+0.11.0-beta.1 or newer, and an older Allot refuses a `config.toml` that has it, so turn it off
+before [going back](#going-back).
 
 ### Turning the check off
 

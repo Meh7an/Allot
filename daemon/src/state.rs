@@ -247,7 +247,11 @@ impl Shared {
                 self.listening_port
             );
         }
+        let update_changed = config.update != previous.config.update;
         self.apply_config(config).await;
+        if update_changed {
+            self.updates.setting_changed();
+        }
         tracing::info!("config reloaded from {source}");
     }
 

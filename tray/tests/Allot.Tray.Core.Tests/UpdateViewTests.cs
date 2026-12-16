@@ -107,6 +107,23 @@ public sealed class UpdateViewTests
     }
 
     [TestMethod]
+    [DataRow("0.7.0-beta.2", "0.7.0-beta.1", true)]
+    [DataRow("0.7.0-beta.10", "0.7.0-beta.9", true)]
+    [DataRow("0.7.0", "0.7.0-beta.2", true)]
+    [DataRow("0.7.0-rc.1", "0.7.0-beta.2", true)]
+    [DataRow("0.7.0-beta.1", "0.6.1", true)]
+    [DataRow("0.7.0-beta.1", "0.7.0-beta.1", false)]
+    [DataRow("0.7.0-beta.1", "0.7.0", false)]
+    [DataRow("0.6.1", "0.7.0-beta.1", false)]
+    [DataRow("nightly", "0.6.1", false)]
+    public void CheckingAgainOrdersBetasAsReleasesDo(string latest, string installed, bool offered)
+    {
+        var view = View(UpdateState.Checking, latest, installed: installed);
+
+        Assert.AreEqual(offered, view.InFlyout);
+    }
+
+    [TestMethod]
     public void APressOfUpdateShowsUpdatingAtOnce()
     {
         var view = View(UpdateState.Available, press: new(UpdateAction.Starting, null));
@@ -179,12 +196,13 @@ public sealed class UpdateViewTests
         string? reason = null,
         UpdatePress? press = null,
         ServiceStatus status = ServiceStatus.Running,
-        DateTimeOffset? now = null) =>
+        DateTimeOffset? now = null,
+        string installed = "0.6.1") =>
         UpdateView.From(
             status,
             new UpdateStatus
             {
-                Installed = "0.6.1",
+                Installed = installed,
                 State = state,
                 Latest = latest,
                 CheckedAtMs = Handoff.NowMs,

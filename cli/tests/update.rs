@@ -83,7 +83,14 @@ impl Drop for Home {
     }
 }
 
-/// A release server that redirects `releases/latest` to a tag and answers 404 to the rest.
+/// What the server answers for one path.
+enum Reply {
+    Redirect(String),
+    Json(String),
+}
+
+/// A release server that redirects `releases/latest` to a tag, may list releases, and answers 404
+/// to the rest.
 struct Server {
     port: u16,
     stop: Arc<AtomicBool>,
@@ -92,10 +99,29 @@ struct Server {
 
 impl Server {
     fn latest(tag: &str) -> Self {
-        Self::start(Some(HashMap::from([(
+        Self::start(Some(HashMap::from([Self::latest_route(tag)])))
+    }
+
+    /// A server whose newest stable release is `stable`, with the pre-release `beta` beside it.
+    fn with_beta(stable: &str, beta: &str) -> Self {
+        let list = serde_json::json!([
+            {"tag_name": beta, "draft": false},
+            {"tag_name": stable, "draft": false},
+        ]);
+        Self::start(Some(HashMap::from([
+            Self::latest_route(stable),
+            (
+                "/releases?per_page=20".to_owned(),
+                Reply::Json(list.to_string()),
+            ),
+        ])))
+    }
+
+    fn latest_route(tag: &str) -> (String, Reply) {
+        (
             "/releases/latest".to_owned(),
-            format!("/releases/tag/{tag}"),
-        )])))
+            Reply::Redirect(format!("/releases/tag/{tag}")),
+        )
     }
 
     /// Accepts connections and hangs up without an answer. A closed port would do, but a port
@@ -104,7 +130,7 @@ impl Server {
         Self::start(None)
     }
 
-    fn start(routes: Option<HashMap<String, String>>) -> Self {
+    fn start(routes: Option<HashMap<String, Reply>>) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let stop = Arc::new(AtomicBool::new(false));
@@ -144,7 +170,7 @@ impl Drop for Server {
     }
 }
 
-fn serve(mut stream: TcpStream, routes: &HashMap<String, String>) {
+fn serve(mut stream: TcpStream, routes: &HashMap<String, Reply>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut request = [0_u8; 2048];
     let Ok(read) = stream.read(&mut request) else {
@@ -153,8 +179,12 @@ fn serve(mut stream: TcpStream, routes: &HashMap<String, String>) {
     let text = String::from_utf8_lossy(&request[..read]);
     let path = text.split_whitespace().nth(1).unwrap_or_default();
     let reply = match routes.get(path) {
-        Some(to) => format!(
+        Some(Reply::Redirect(to)) => format!(
             "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        ),
+        Some(Reply::Json(json)) => format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}",
+            json.len()
         ),
         None => {
             "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
@@ -233,6 +263,64 @@ fn test_update_with_nothing_newer_installs_nothing_and_writes_no_record() {
     );
     assert!(!home.paths().update_outcome_file().exists());
     assert!(!home.paths().updates_dir().exists());
+}
+
+/// The `state` and `latest` of `allot update --check --json` with `args` added.
+fn checked(home: &Home, args: &[&str], server: &Server) -> (String, String) {
+    let output = home.update(&[&["--check", "--json"], args].concat(), &server.base());
+    assert!(output.status.success(), "{output:?}");
+    let status: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    let text = |key: &str| status[key].as_str().unwrap().to_owned();
+    (text("state"), text("latest"))
+}
+
+fn pair(state: &str, latest: &str) -> (String, String) {
+    (state.to_owned(), latest.to_owned())
+}
+
+#[test]
+fn test_check_counts_a_beta_by_flag_or_by_setting_and_otherwise_ignores_it() {
+    let home = Home::new("check-beta");
+    let server = Server::with_beta(&format!("v{CURRENT_RELEASE}"), "v99.0.0-beta.1");
+
+    let ignored = checked(&home, &[], &server);
+    assert_eq!(ignored, pair("up_to_date", CURRENT_RELEASE));
+    let by_flag = checked(&home, &["--beta"], &server);
+    assert_eq!(by_flag, pair("available", "99.0.0-beta.1"));
+    let text = stdout(&home.update(&["--check", "--beta"], &server.base()));
+    assert!(text.contains("run `allot update --beta`"), "{text}");
+
+    fs::write(home.paths().config_file(), "[update]\nbeta = true\n").unwrap();
+    let by_setting = checked(&home, &[], &server);
+    assert_eq!(by_setting, pair("available", "99.0.0-beta.1"));
+    let text = stdout(&home.update(&["--check"], &server.base()));
+    assert!(text.contains("run `allot update` to"), "{text}");
+}
+
+#[test]
+fn test_check_with_an_unreadable_config_warns_and_looks_at_stable_releases() {
+    let home = Home::new("check-bad-config");
+    let server = Server::with_beta("v99.0.0", "v99.1.0-beta.1");
+    fs::write(home.paths().config_file(), "[update]\nnope = true\n").unwrap();
+
+    assert_eq!(checked(&home, &[], &server), pair("available", "99.0.0"));
+
+    let output = home.update(&["--check"], &server.base());
+    let warning = stderr(&output);
+    assert!(warning.contains("betas do not count"), "{warning}");
+}
+
+#[test]
+fn test_update_with_betas_goes_for_the_beta() {
+    let home = Home::new("update-beta");
+    let server = Server::with_beta(&format!("v{CURRENT_RELEASE}"), "v99.0.0-beta.1");
+
+    // The server has no files, so the run ends at the download.
+    let output = home.update(&["--beta"], &server.base());
+
+    assert!(!output.status.success(), "{output:?}");
+    let outcome = UpdateOutcome::read(&home.paths().update_outcome_file()).unwrap();
+    assert_eq!(outcome.version, "99.0.0-beta.1");
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! A stand-in for github.com's releases, which the update check of an in-process allotd reads
 //! through its `ALLOT_UPDATE_BASE` equivalent: `GET /releases/latest` redirects to a tag's
-//! page, and every request that arrives is written down.
+//! page, `GET /releases` lists the releases, and every request that arrives is written down.
 
 use std::{
     path::Path,
@@ -17,15 +17,29 @@ use axum::{
     http::{StatusCode, Uri, header::LOCATION},
     response::Response,
 };
+use serde_json::json;
 use tokio::{net::TcpListener, task::JoinHandle};
 
 /// What the server answers to every request.
 #[derive(Debug, Clone)]
 enum Answer {
-    /// `releases/latest` redirects to this tag, everything else is a 404.
-    Tag(String),
+    /// `releases/latest` redirects to the stable tag, the list names both, newest first, and
+    /// everything else is a 404.
+    Releases {
+        stable: String,
+        beta: Option<String>,
+    },
     /// Every request fails with this status.
     Failing(u16),
+}
+
+impl Answer {
+    fn stable(tag: &str) -> Self {
+        Self::Releases {
+            stable: tag.to_owned(),
+            beta: None,
+        }
+    }
 }
 
 struct Shared {
@@ -44,7 +58,16 @@ pub struct ReleaseServer {
 impl ReleaseServer {
     /// A server whose newest release is `tag`, such as `v99.0.0`.
     pub async fn start(tag: &str) -> Self {
-        Self::start_with(Answer::Tag(tag.to_owned())).await
+        Self::start_with(Answer::stable(tag)).await
+    }
+
+    /// A server whose newest stable release is `stable`, with the pre-release `beta` beside it.
+    pub async fn with_beta(stable: &str, beta: &str) -> Self {
+        Self::start_with(Answer::Releases {
+            stable: stable.to_owned(),
+            beta: Some(beta.to_owned()),
+        })
+        .await
     }
 
     /// A server that answers every request with `status`.
@@ -68,7 +91,7 @@ impl ReleaseServer {
 
     /// Makes `tag` the newest release from now on.
     pub fn publish(&self, tag: &str) {
-        *self.shared.answer.lock().unwrap() = Answer::Tag(tag.to_owned());
+        *self.shared.answer.lock().unwrap() = Answer::stable(tag);
     }
 
     /// The paths asked for so far, in order.
@@ -98,16 +121,26 @@ impl Drop for ReleaseServer {
 async fn respond(State(shared): State<Arc<Shared>>, uri: Uri) -> Response {
     shared.requests.lock().unwrap().push(uri.path().to_owned());
     let answer = shared.answer.lock().unwrap().clone();
-    let (status, location) = match answer {
-        Answer::Tag(tag) if uri.path() == "/releases/latest" => {
-            (StatusCode::FOUND, Some(format!("/releases/tag/{tag}")))
+    let (status, location, body) = match answer {
+        Answer::Releases { stable, .. } if uri.path() == "/releases/latest" => (
+            StatusCode::FOUND,
+            Some(format!("/releases/tag/{stable}")),
+            Body::empty(),
+        ),
+        Answer::Releases { stable, beta } if uri.path() == "/releases" => {
+            let listed: Vec<_> = beta
+                .iter()
+                .chain([&stable])
+                .map(|tag| json!({"tag_name": tag, "draft": false}))
+                .collect();
+            (StatusCode::OK, None, Body::from(json!(listed).to_string()))
         }
-        Answer::Tag(_) => (StatusCode::NOT_FOUND, None),
-        Answer::Failing(status) => (StatusCode::from_u16(status).unwrap(), None),
+        Answer::Releases { .. } => (StatusCode::NOT_FOUND, None, Body::empty()),
+        Answer::Failing(status) => (StatusCode::from_u16(status).unwrap(), None, Body::empty()),
     };
     let mut response = Response::builder().status(status);
     if let Some(location) = location {
         response = response.header(LOCATION, location);
     }
-    response.body(Body::empty()).unwrap()
+    response.body(body).unwrap()
 }

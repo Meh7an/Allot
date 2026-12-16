@@ -11,7 +11,7 @@
 use std::{env, fs, path::PathBuf};
 
 use allot_shared::{paths::Paths, release::Asset};
-use allot_updater::{Check, Limits, Source, Updater, Version};
+use allot_updater::{Channel, Check, Limits, Source, Updater, Version};
 
 fn updater() -> Updater {
     Updater::new(Source::github(), Limits::default())
@@ -20,13 +20,27 @@ fn updater() -> Updater {
 #[test]
 #[ignore = "contacts github.com"]
 fn test_github_latest_redirect_names_a_stable_release() {
-    let outcome = updater().check(&Version::new(0, 0, 1)).unwrap();
+    let outcome = updater()
+        .check(&Version::new(0, 0, 1), Channel::Stable)
+        .unwrap();
     let Check::Newer(release) = outcome else {
         panic!("expected a release newer than 0.0.1, got {outcome:?}");
     };
     println!("latest: {} at {}", release.tag, release.page_url);
     assert!(release.version >= Version::new(0, 6, 0));
     assert!(release.version.pre.is_empty());
+}
+
+#[test]
+#[ignore = "contacts github.com"]
+fn test_github_list_names_a_release_at_least_as_new_as_the_latest() {
+    let newest = |channel| match updater().check(&Version::new(0, 0, 1), channel).unwrap() {
+        Check::Newer(release) => release.version,
+        other => panic!("expected a release newer than 0.0.1, got {other:?}"),
+    };
+    let beta = newest(Channel::Beta);
+    println!("newest with betas: {beta}");
+    assert!(beta >= newest(Channel::Stable));
 }
 
 #[test]

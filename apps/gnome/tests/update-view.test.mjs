@@ -161,7 +161,19 @@ test("the last check names its day when it was not today", () => {
   assert.notEqual(earlier.checked, "Last checked at -259200000");
 });
 
-test("a release is newer by its numbers, and a suffix never decides", () => {
+test("betas are ordered before their release and among themselves", () => {
+  assert.equal(isNewer("0.7.0-beta.1", "0.6.1"), true);
+  assert.equal(isNewer("0.7.0-beta.2", "0.7.0-beta.1"), true);
+  assert.equal(isNewer("0.7.0-beta.10", "0.7.0-beta.9"), true);
+  assert.equal(isNewer("0.7.0-rc.1", "0.7.0-beta.2"), true);
+  assert.equal(isNewer("0.7.0-beta.1", "0.7.0-beta"), true);
+  assert.equal(isNewer("0.7.0-beta", "0.7.0-1"), true);
+  assert.equal(isNewer("0.7.0", "0.7.0-beta.2"), true);
+  assert.equal(isNewer("0.7.0-beta.1", "0.7.0-beta.1"), false);
+  assert.equal(isNewer("0.6.1", "0.7.0-beta.1"), false);
+});
+
+test("a release is newer by its numbers", () => {
   assert.equal(isNewer("0.7.0", "0.6.1"), true);
   assert.equal(isNewer("0.10.0", "0.9.0"), true);
   assert.equal(isNewer("0.6.1", "0.6.1"), false);

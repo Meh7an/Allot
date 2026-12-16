@@ -93,6 +93,10 @@ pub struct UpdateCheck {
     /// The newest version a notice went out for, so no restart repeats it.
     #[serde(default)]
     pub notified: Option<String>,
+    /// Whether the check counted pre-releases. A check made with the other setting is stale, and
+    /// the beta it may have found is not offered once betas are off.
+    #[serde(default)]
+    pub beta: bool,
 }
 
 impl UpdateCheck {
@@ -205,6 +209,7 @@ mod tests {
             release_url: Some("https://github.com/meh7an/allot/releases/tag/v0.7.0".into()),
             error: None,
             notified: Some("0.7.0".into()),
+            beta: false,
         }
     }
 
@@ -274,7 +279,7 @@ mod tests {
             concat!(
                 r#"{"checked_at_ms":1792824720000,"latest":"0.7.0","#,
                 r#""release_url":"https://github.com/meh7an/allot/releases/tag/v0.7.0","#,
-                r#""error":null,"notified":"0.7.0"}"#
+                r#""error":null,"notified":"0.7.0","beta":false}"#
             )
         );
     }
@@ -314,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn test_update_check_read_file_without_notified_key_reads_as_never_notified() {
+    fn test_update_check_read_file_without_the_later_keys_takes_their_defaults() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("update-check.json");
         fs::write(
@@ -323,7 +328,10 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(UpdateCheck::read(&path).unwrap().notified, None);
+        let read = UpdateCheck::read(&path).unwrap();
+
+        assert_eq!(read.notified, None);
+        assert!(!read.beta);
     }
 
     #[test]

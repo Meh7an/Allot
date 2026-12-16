@@ -596,22 +596,28 @@ impl Default for WindowsConfig {
     }
 }
 
-/// Whether allotd looks for newer releases.
+/// Whether allotd looks for newer releases, and which ones count.
 ///
-/// The config writer drops a switch that is set back to its default, so the file holds
-/// `[update]` only while checking is off, and an allotd that predates the table still reads
-/// every file that has not turned it off.
+/// The config writer drops a switch that is set back to its default, so the file holds a key of
+/// `[update]` only while it differs, and an allotd that predates the key still reads every file
+/// that has not changed it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UpdateConfig {
     /// Ask github.com once a day whether a newer release exists. Off means allotd never
     /// contacts it.
     pub check: bool,
+    /// Count published pre-releases (betas) as releases too, for allotd's check and for
+    /// `allot update`. Turning it off never replaces an installed beta with an older release.
+    pub beta: bool,
 }
 
 impl Default for UpdateConfig {
     fn default() -> Self {
-        Self { check: true }
+        Self {
+            check: true,
+            beta: false,
+        }
     }
 }
 
@@ -1122,6 +1128,15 @@ mod tests {
         assert!(!config.update.check);
         let result = Config::from_toml("[update]\ninterval_hours = 6\n");
         assert!(matches!(result, Err(Error::ConfigParse(_))));
+    }
+
+    #[test]
+    fn test_config_update_beta_is_off_until_turned_on() {
+        assert!(!Config::from_toml("").unwrap().update.beta);
+        assert!(!Config::default().update.beta);
+        let config = Config::from_toml("[update]\nbeta = true\n").unwrap();
+        assert!(config.update.beta);
+        assert!(config.update.check);
     }
 
     #[test]

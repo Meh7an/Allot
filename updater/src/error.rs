@@ -72,6 +72,14 @@ pub enum UpdateError {
         /// What it answered instead.
         reason: String,
     },
+    /// The list of releases could not be read.
+    #[error("{url} did not answer with a list of releases: {reason}")]
+    BadList {
+        /// The address asked for.
+        url: String,
+        /// What is wrong with the answer.
+        reason: String,
+    },
     /// The answer is bigger than the limit for this kind of file.
     #[error("{url} is larger than the limit of {limit} bytes")]
     TooLarge {

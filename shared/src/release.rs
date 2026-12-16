@@ -7,6 +7,8 @@
 
 use std::env::consts::{ARCH, OS};
 
+use serde::Deserialize;
+
 /// The ending of a checksum file's name, appended to the name of the file it covers.
 pub const CHECKSUM_SUFFIX: &str = ".sha256";
 
@@ -133,6 +135,27 @@ pub fn tag(version: &str) -> String {
     format!("v{version}")
 }
 
+/// One entry of the release list GitHub's API serves, with only what the updater needs of it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ListedRelease {
+    /// The git tag, such as `v0.7.0-beta.1`.
+    pub tag_name: String,
+    /// Not published yet. GitHub shows drafts only to the repository's owners, and an entry
+    /// that does not say is refused rather than taken for published.
+    pub draft: bool,
+}
+
+impl ListedRelease {
+    /// Every entry of the list in `json`, in its order.
+    ///
+    /// # Errors
+    ///
+    /// Fails when `json` is not a list of releases.
+    pub fn parse_list(json: &[u8]) -> serde_json::Result<Vec<Self>> {
+        serde_json::from_slice(json)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{fs, path::PathBuf};
@@ -208,6 +231,33 @@ mod tests {
     #[test]
     fn test_tag_prefixes_the_version_with_v() {
         assert_eq!(tag("0.6.1"), "v0.6.1");
+    }
+
+    #[test]
+    fn test_listed_release_reads_githubs_list_and_ignores_the_rest_of_an_entry() {
+        let json = br#"[
+            {"tag_name": "v0.7.0-beta.1", "draft": false, "prerelease": true, "assets": []},
+            {"tag_name": "v0.6.1", "draft": true, "name": null}
+        ]"#;
+
+        let listed = ListedRelease::parse_list(json).unwrap();
+
+        let expected =
+            [("v0.7.0-beta.1", false), ("v0.6.1", true)].map(|(tag, draft)| ListedRelease {
+                tag_name: tag.to_owned(),
+                draft,
+            });
+        assert_eq!(listed, expected);
+    }
+
+    #[test]
+    fn test_listed_release_refuses_an_entry_that_does_not_say_whether_it_is_a_draft() {
+        for json in [r#"[{"tag_name": "v0.7.0"}]"#, r#"{"message": "Not Found"}"#] {
+            assert!(
+                ListedRelease::parse_list(json.as_bytes()).is_err(),
+                "{json}"
+            );
+        }
     }
 
     fn workflow(file: &str) -> String {

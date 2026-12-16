@@ -111,7 +111,8 @@ allot install
 allotd asks github.com once a day whether a newer release exists, and the panels and `allot status`
 say so when one does. Nothing installs until you press Update in a panel or run `allot update`
 (`allot update --check` only looks). Settings > Service > Updates, or `[update] check = false`,
-turns the daily request off. An older copy from Homebrew, npm or cargo that comes first on your
+turns the daily request off. Beta releases are offered only once you turn on "Include beta releases"
+there. An older copy from Homebrew, npm or cargo that comes first on your
 PATH is updated by its own tool, and `allot update` names the command.
 [docs/install.md](docs/install.md#updating) has each case.
 

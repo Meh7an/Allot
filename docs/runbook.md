@@ -528,19 +528,41 @@ install. For what a user sees and runs, see [install.md](install.md#updating).
   environment; it does not read the Windows system proxy, so behind a proxy that is set only
   there the check fails until the variable is set or checks are turned off.
 - **What counts as newer.** A stable release with a higher version than allotd's own. GitHub's
-  `latest` skips drafts and pre-releases, so they never count.
+  `latest` skips drafts and pre-releases, so they never count unless beta releases are on (below).
 - **A failed check** keeps the release found before, so a panel goes on offering it, and shows
-  "Could not check for updates" with the reason. A check that finds no stable release keeps what
-  was known.
+  "Could not check for updates" with the reason. A check that finds no release that counts keeps
+  what was known.
 - **Off.** `[update] check = false` (Settings > Service > Updates) stops the schedule, answers
   `POST /update/check` and `POST /update/start` with 409, and puts `update.state` at `disabled`.
   `allot update` still works from a terminal. The setting is written only while it is off, so an older
   allotd, which rejects keys it does not know, still reads the file.
 
+### Beta releases
+
+`[update] beta = true` (Settings > Service > Updates, "Include beta releases") counts published
+pre-releases such as `0.11.0-beta.2` too. It is off for everyone until turned on, also for an
+install that is itself a beta. `allot update --beta` counts them for that run only.
+
+- **What it sends.** The check asks `https://api.github.com/repos/meh7an/allot/releases?per_page=20`
+  instead of `releases/latest`: still one `GET`, with the same User-Agent and nothing else. The
+  answer lists the newest published releases. GitHub leaves drafts out of it, and a tag whose
+  release is not published yet is not in it either. (`releases.atom` does name such tags, so
+  it is not used.) GitHub answers 60 of these requests an hour per address and 403 after that,
+  which shows as a failed check.
+- **What is offered.** The highest version in the list, stable or not, so a beta leads to the next
+  beta and then to its stable release. The tag decides: a version with a suffix is a beta,
+  whatever the release page is marked as.
+- **Changing it** makes allotd check again at once. Once it is off, a beta found earlier is no
+  longer offered, even if that check fails. An installed beta stays until a stable release newer
+  than it is out; nothing is downgraded.
+- **The config file** holds `beta` only while it is on. An allotd before 0.11.0-beta.1 rejects the
+  key, so turn it off before going back to one.
+
 ### The update itself
 
-A panel's Update calls `POST /update/start`, and allotd starts `~/.allot/bin/allot update` for the
-release the last check found. The run is detached from allotd, because the update restarts allotd
+A panel's Update calls `POST /update/start`, and allotd starts `~/.allot/bin/allot update
+--version <version>` for the release the last check found, so what was offered is what gets
+installed, even when a newer release came out meanwhile. The run is detached from allotd, because the update restarts allotd
 and the supervisors allotd runs under end whatever it started:
 
 | OS | How the run is detached |
@@ -587,7 +609,7 @@ All in `~/.allot`:
 
 | File | Written by | Holds |
 |------|------------|-------|
-| `update-check.json` | allotd | The last check: when it finished, the release found and its page, the error, and the newest version a panel announced. |
+| `update-check.json` | allotd | The last check: when it finished, the release found and its page, the error, the newest version a panel announced, and whether betas counted. |
 | `update-install.json` | `allot update` | The last run that installed: `installing`, `succeeded` or `failed`, the version, the process id, start and end, the reason, and notes for panels. |
 | `updates\<version>\` | `allot update` | The download and what was unpacked. |
 | `updates\update.lock` | `allot update` | Held while a run is going, so a second run refuses with "another `allot update` is running". |
@@ -628,14 +650,16 @@ banner and the Settings card whether or not the notification is on.
 ### Testing against a release of your own
 
 `ALLOT_UPDATE_BASE` replaces `https://github.com/meh7an/allot/releases`. `<base>/latest` has to
-redirect to `<base>/tag/v<version>`, and the files lie at `<base>/download/v<version>/<file>`. It
-must be `https`, or `http` for `localhost` and a loopback address only, with no credentials,
+redirect to `<base>/tag/v<version>`, and the files lie at `<base>/download/v<version>/<file>`.
+With beta releases on, `<base>?per_page=20` has to answer with a JSON list in the shape of GitHub's
+API, of which `tag_name` and `draft` are read. The base must be `https`, or `http` for `localhost` and a loopback address only, with no credentials,
 query or fragment; anything else makes every check fail with that reason. allotd reads it once, at
 start, and Allot.app reads it from its own environment.
 
 `.cargo/config.toml` sets it to `http://127.0.0.1:9/releases`, a closed port, so `cargo test` and
 `cargo run` never reach github.com. `.github/scripts/serve-release.py <folder> <port> <tag>`
-serves a folder of that shape on a loopback port, and CI's `update` job uses it with
+serves a folder of that shape on a loopback port (its list of releases is the folders in
+`download`), and CI's `update` job uses it with
 `test-update.sh` (Linux and macOS) and `test-update.ps1` (Windows): the job installs an older
 release (0.6.0 unless `OLD_VERSION` says otherwise), starts allotd with a lease, updates it to
 this tree's build, and checks that the lease survived the restart. A wrong checksum is tried first
@@ -651,6 +675,7 @@ is for CI's runners only.
 |---------|---------------|
 | `allot update` says there is nothing to update | There is no `allot` in `~/.allot/bin`. Run `allot install` from a release folder, or the one-line install. |
 | "another `allot update` is running" | One holds `updates\update.lock`, a panel's included. Wait for it; a run that died frees the lock itself. |
+| A check with beta releases on fails with "answered 403" | GitHub's limit of 60 API requests an hour for your address, which others behind the same address share. allotd tries again within the hour. |
 | "does not match its checksum" | The archive and its `.sha256` disagree. Nothing was installed. Run it again; if it persists, the release's assets are wrong, so report it. |
 | A panel says the update did not finish | Read `logs\update.log` and `update-install.json`, whose `reason` says where it stopped. `allot update` in a terminal tries again with its output on screen. |
 | Every check fails with a TLS or certificate error | The check trusts the operating system's certificates, not a list of its own. A minimal Linux image (a container) without the `ca-certificates` package has none, so install it. Behind a proxy that re-signs HTTPS, the proxy's certificate has to be in the system store. |
@@ -695,6 +720,7 @@ are rejected. `allot classes` prints the classifier rules and class profiles in 
 | `retention.keep_runs_per_job`, `max_job_runs` | 20, 5000 | Runs kept per job regardless of age, and in total. |
 | `hook.fail_open` | true | See Fail-open behavior. |
 | `update.check` | true | Ask github.com once a day whether a newer release exists: one `GET` of `https://github.com/meh7an/allot/releases/latest` with the User-Agent `allot-updater/<version>`, no cookies and no machine identifiers. Off means allotd never contacts it. The Settings window writes the key only while it is off, so an older allotd, which rejects keys it does not know, still reads the file. See Updates. |
+| `update.beta` | false | Count published pre-releases (betas) as releases, for the daily check and for `allot update`. The check then asks `https://api.github.com/repos/meh7an/allot/releases?per_page=20` instead. Turning it off keeps an installed beta until a newer stable release is out. Written only while it is on, since an allotd before 0.11.0-beta.1 rejects the key. See Beta releases. |
 | `linux.scopes` | true | Linux: run each lease's command in a systemd scope of its own (`allot-<id>-<grant time>-<tag>.scope`), which gives its exact CPU time and memory and a kill that ends it at once. Needs cgroup v2 and a systemd user session; without them leases follow their process tree. |
 | `linux.enforce_cpu` | false | Linux: cap a lease's scope at its reserved cores (`CPUQuota`). |
 | `linux.enforce_memory` | false | Linux: throttle a lease's scope above the RAM it was granted (`MemoryHigh`); it is never killed for memory. A resize does not move the throttle. |
@@ -802,8 +828,9 @@ A version like `0.6.0-beta.1` goes through the same steps and reaches no channel
 version 0.6.0-beta.1` sets every place except the install snippet in `docs/install.md`, which
 keeps the last release, and leaves the notes under `[Unreleased]`, where `release.yml` reads
 them. The draft is marked as a pre-release, and it stays one when published, so `distribute.yml`
-skips it and the install scripts keep installing the latest release. Install it from the
-release page's assets.
+skips it and the install scripts keep installing the latest release. Once published, it is offered
+to the installs that have beta releases on (see Beta releases) and to nobody else. Anyone else
+installs it from the release page's assets, or with `allot update --beta` from 0.11.0-beta.1 on.
 
 To ship the checked pre-release, `cargo xtask version 0.6.0` promotes `[Unreleased]` with a
 compare link from the last release, and its tag goes through the steps above.

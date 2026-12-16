@@ -25,11 +25,17 @@ All notable changes to this project are documented in this file. The format foll
 - The Windows tray app, the macOS menu bar app, the GNOME extension and the KDE widget show a
   lease short of RAM ("2 of 4 GB"), name RAM in resize lines and on More, Keep and Pin, and edit
   a pin's RAM in Settings > Admission. GNOME's cards now show their detail on hover.
+- Beta releases, for those who turn them on: "Include beta releases" in Settings > Service >
+  Updates of all four panels (`update.beta`, off by default) offers published pre-releases too,
+  and `allot update --beta` counts them for one run. The check then asks GitHub's API for the list
+  of releases instead of `releases/latest`. Turning it off keeps an installed beta until a newer
+  stable release is out.
 - `windows.lease_peaks` (off by default) measures each lease's memory in a job of its own, which
   RAM growth then reads in place of the whole session's.
 
 ### Changed
 
+- Update in a panel installs the version it offered, even when a newer release came out since.
 - The `resource-guard` skill has Claude name `min_ram_mb` only when `can_fit` says a build, test
   run or other command it can narrow would wait for RAM, at about half the RAM requested. When
   the grant is short it narrows the command and says so in one line, and a command it cannot
@@ -42,6 +48,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- The Windows tray app, the GNOME extension and the KDE widget keep offering an update to or from
+  a pre-release while a check runs.
 - Leaving a number box in Settings that shows a rounded value no longer saves the rounded
   number. On GNOME and KDE 5533 MB shown in GB became 5120 MB and 100 s shown in minutes 120 s,
   and their boxes now show two decimals there; in the Windows tray app 5533 MB became 5530 MB.

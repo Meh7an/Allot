@@ -4,15 +4,18 @@
 //! that has an app which takes the hand-off. What a run does is recorded in
 //! `~/.allot/update-install.json` for allotd. On Linux, a current install whose panels Allot owns
 //! are older (a reinstall of the same version brings no panel files) gets only its panels.
+//!
+//! Pre-releases count while `update.beta` is on in the config, or for one run with `--beta`.
 
 use std::{cmp::Ordering, fs, io::ErrorKind, path::Path};
 
 use allot_shared::{
+    config::Config,
     paths::Paths,
     platform::CLI_EXE,
     update::{UpdateState, UpdateStatus},
 };
-use allot_updater::{Check, Release, Updater, Version, folder, platform_asset};
+use allot_updater::{Channel, Check, Release, Updater, Version, folder, platform_asset};
 use anyhow::bail;
 
 use crate::{
@@ -64,6 +67,8 @@ pub struct Options {
     pub version: Option<Version>,
     /// Allow installing a release older than the installed one.
     pub allow_downgrade: bool,
+    /// Count pre-releases in this run, whatever the `update.beta` setting says.
+    pub beta: bool,
 }
 
 /// Everything one install needs to know.
@@ -88,6 +93,38 @@ enum Choice {
     Nothing(String),
 }
 
+/// Where this run looks for releases.
+struct Lookup {
+    channel: Channel,
+    /// The command that installs what `--check` found.
+    install_with: &'static str,
+}
+
+impl Lookup {
+    fn new(flag: bool, setting: bool) -> Self {
+        Self {
+            channel: Channel::with_beta(flag || setting),
+            install_with: if flag && !setting {
+                "allot update --beta"
+            } else {
+                "allot update"
+            },
+        }
+    }
+}
+
+/// Whether the config counts betas. A config that cannot be read must not keep a broken install
+/// from updating, so it counts as off, with a warning.
+fn beta_setting(paths: &Paths) -> bool {
+    match Config::load(&paths.config_file()) {
+        Ok(config) => config.update.beta,
+        Err(error) => {
+            eprintln!("warning: the config cannot be read, so betas do not count: {error}");
+            false
+        }
+    }
+}
+
 /// Reports whether a newer release exists (`--check`), or updates to the latest release or the
 /// one asked for.
 ///
@@ -101,7 +138,8 @@ pub fn update(options: Options) -> anyhow::Result<()> {
     let updater = Updater::from_env()?;
     let installed = installed_version(&paths)?;
     if options.check {
-        return check(&paths, &updater, &installed, options.json);
+        let lookup = Lookup::new(options.beta, beta_setting(&paths));
+        return check(&paths, &updater, &installed, &lookup, options.json);
     }
     let release = match choose(&paths, &updater, &installed, &options)? {
         Choice::Install(release) => release,
@@ -166,7 +204,8 @@ fn choose(
             },
         );
     }
-    match updater.check(installed)? {
+    let lookup = Lookup::new(options.beta, beta_setting(paths));
+    match updater.check(installed, lookup.channel)? {
         Check::Newer(release) => Ok(Choice::Install(release)),
         Check::NotNewer { latest } => {
             let line = up_to_date(installed, latest.as_ref());
@@ -200,7 +239,7 @@ fn up_to_date(installed: &Version, latest: Option<&Release>) -> String {
             "allot {installed} is up to date (the latest release is {})",
             latest.version
         ),
-        None => format!("allot {installed} is up to date: there is no newer stable release"),
+        None => format!("allot {installed} is up to date: there is no newer release"),
     }
 }
 
@@ -226,8 +265,14 @@ fn pin_changes(
 }
 
 /// `--check`: looks up the latest release and says whether it is newer, installing nothing.
-fn check(paths: &Paths, updater: &Updater, installed: &Version, json: bool) -> anyhow::Result<()> {
-    let found = updater.check(installed)?;
+fn check(
+    paths: &Paths,
+    updater: &Updater,
+    installed: &Version,
+    lookup: &Lookup,
+    json: bool,
+) -> anyhow::Result<()> {
+    let found = updater.check(installed, lookup.channel)?;
     let notes = channel::older_copy_on_path(paths, installed)
         .map(|copy| copy.notice())
         .into_iter()
@@ -236,7 +281,7 @@ fn check(paths: &Paths, updater: &Updater, installed: &Version, json: bool) -> a
     if json {
         return print_json(&status);
     }
-    print!("{}", describe(&status));
+    print!("{}", describe(&status, lookup.install_with));
     Ok(())
 }
 
@@ -264,10 +309,10 @@ fn status_of(
     })
 }
 
-fn describe(status: &UpdateStatus) -> String {
+fn describe(status: &UpdateStatus, install_with: &str) -> String {
     let mut text = match (&status.state, &status.latest, &status.release_url) {
         (UpdateState::Available, Some(latest), Some(url)) => format!(
-            "allot {} is installed; {latest} is available: {url}\nrun `allot update` to install it\n",
+            "allot {} is installed; {latest} is available: {url}\nrun `{install_with}` to install it\n",
             status.installed
         ),
         (_, Some(latest), _) => format!(
@@ -275,7 +320,7 @@ fn describe(status: &UpdateStatus) -> String {
             status.installed
         ),
         _ => format!(
-            "allot {} is up to date: there is no newer stable release\n",
+            "allot {} is up to date: there is no newer release\n",
             status.installed
         ),
     };
@@ -548,13 +593,28 @@ mod tests {
         let found = Check::Newer(release("0.7.0"));
         let status = status_of(&version("0.6.1"), &found, 1, Vec::new()).unwrap();
 
-        let text = describe(&status);
+        let text = describe(&status, "allot update");
 
         assert!(
             text.starts_with("allot 0.6.1 is installed; 0.7.0 is available: "),
             "{text}"
         );
         assert!(text.contains("run `allot update`"), "{text}");
+    }
+
+    #[test]
+    fn test_lookup_counts_betas_by_flag_or_setting_and_names_the_flag_when_it_is_needed() {
+        let cases = [
+            (false, false, Channel::Stable, "allot update"),
+            (false, true, Channel::Beta, "allot update"),
+            (true, true, Channel::Beta, "allot update"),
+            (true, false, Channel::Beta, "allot update --beta"),
+        ];
+        for (flag, setting, channel, install_with) in cases {
+            let lookup = Lookup::new(flag, setting);
+            assert_eq!(lookup.channel, channel, "{flag} {setting}");
+            assert_eq!(lookup.install_with, install_with, "{flag} {setting}");
+        }
     }
 
     #[test]
@@ -571,7 +631,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            describe(&status),
+            describe(&status, "allot update"),
             "allot 0.6.1 is up to date (the latest release is 0.6.1)\n\
              note: allot on PATH is old\n"
         );
@@ -581,7 +641,7 @@ mod tests {
     fn test_up_to_date_without_a_latest_release_says_so() {
         assert_eq!(
             up_to_date(&version("0.6.1"), None),
-            "allot 0.6.1 is up to date: there is no newer stable release"
+            "allot 0.6.1 is up to date: there is no newer release"
         );
     }
 

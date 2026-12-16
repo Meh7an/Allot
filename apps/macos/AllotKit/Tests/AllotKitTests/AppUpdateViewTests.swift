@@ -50,6 +50,20 @@ private func view(
         #expect(shown.checked.hasPrefix("Last checked "))
     }
 
+    @Test func aBetaAppIsOfferedTheNextBetaAndThenTheStableRelease() throws {
+        for latest in ["0.7.0-beta.2", "0.7.0"] {
+            let update = try status("checking", latest: latest, installed: "0.7.0-beta.1")
+            let shown = view(update, app: "0.7.0-beta.1")
+
+            #expect(shown.title == "Allot \(latest) is available")
+            #expect(shown.version == ServiceVersion(latest))
+        }
+        let older = view(
+            try status("up_to_date", latest: "0.6.0", installed: "0.7.0-beta.1"),
+            app: "0.7.0-beta.1")
+        #expect(older.title == "Allot 0.7.0-beta.1 is up to date")
+    }
+
     @Test func anAppBehindItsServiceIsOfferedTheReleaseToo() throws {
         let shown = view(try status("up_to_date", installed: "0.7.0"))
 

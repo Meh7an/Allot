@@ -162,8 +162,8 @@ function lastChecked(checkedAtMs, clock) {
     return isToday ? `Last checked ${time}` : `Last checked ${then.toLocaleDateString()} ${time}`;
 }
 /**
- * Whether `latest` is a later release than `installed`, by release numbers alone: only stable
- * releases are offered, so a suffix never decides.
+ * Whether `latest` is a later release than `installed`, as semantic versioning orders them: a
+ * pre-release such as `0.7.0-beta.1` comes before its release.
  *
  * @param {string | null} latest
  * @param {string} installed
@@ -171,24 +171,60 @@ function lastChecked(checkedAtMs, clock) {
  */
 export function isNewer(latest, installed) {
     var _a, _b;
-    const offered = release(latest);
-    const current = release(installed);
+    const offered = parseVersion(latest);
+    const current = parseVersion(installed);
     if (offered === null || current === null) {
         return false;
     }
-    for (let index = 0; index < Math.max(offered.length, current.length); index += 1) {
-        const difference = ((_a = offered[index]) !== null && _a !== void 0 ? _a : 0) - ((_b = current[index]) !== null && _b !== void 0 ? _b : 0);
+    for (let index = 0; index < Math.max(offered.release.length, current.release.length); index += 1) {
+        const difference = ((_a = offered.release[index]) !== null && _a !== void 0 ? _a : 0) - ((_b = current.release[index]) !== null && _b !== void 0 ? _b : 0);
         if (difference !== 0) {
             return difference > 0;
         }
     }
-    return false;
+    if (offered.preRelease.length === 0 || current.preRelease.length === 0) {
+        return offered.preRelease.length < current.preRelease.length;
+    }
+    return comparePreReleases(offered.preRelease, current.preRelease) > 0;
+}
+/**
+ * Numbers compare as numbers and come before text; a shorter list that the longer one starts with
+ * comes first.
+ *
+ * @param {string[]} left
+ * @param {string[]} right
+ * @returns {number} Above zero when `left` is the later one.
+ */
+function comparePreReleases(left, right) {
+    var _a, _b;
+    for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+        const one = (_a = left[index]) !== null && _a !== void 0 ? _a : "";
+        const two = (_b = right[index]) !== null && _b !== void 0 ? _b : "";
+        if (one === two) {
+            continue;
+        }
+        const oneIsNumber = /^\d+$/.test(one);
+        const twoIsNumber = /^\d+$/.test(two);
+        if (oneIsNumber && twoIsNumber) {
+            return Number(one) - Number(two);
+        }
+        if (oneIsNumber !== twoIsNumber) {
+            return oneIsNumber ? -1 : 1;
+        }
+        return one < two ? -1 : 1;
+    }
+    return left.length - right.length;
 }
 /**
  * @param {string | null} text
- * @returns {number[] | null}
+ * @returns {{ release: number[], preRelease: string[] } | null}
  */
-function release(text) {
-    const match = /^\d+(\.\d+)*/.exec(text !== null && text !== void 0 ? text : "");
-    return match === null ? null : match[0].split(".").map(Number);
+function parseVersion(text) {
+    var _a;
+    const match = /^(\d+(?:\.\d+)*)(?:-([^+]+))?/.exec(text !== null && text !== void 0 ? text : "");
+    if (match === null) {
+        return null;
+    }
+    const release = ((_a = match[1]) !== null && _a !== void 0 ? _a : "").split(".").map(Number);
+    return { release, preRelease: match[2] === undefined ? [] : match[2].split(".") };
 }

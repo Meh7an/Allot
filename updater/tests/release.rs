@@ -10,10 +10,13 @@ use allot_shared::{
     release::{Asset, Target},
 };
 use allot_updater::{
-    Check, Limits, Release, Source, UnsafeReason, UpdateError, Updater, Version, folder,
+    Channel, Check, Limits, Release, Source, UnsafeReason, UpdateError, Updater, Version, folder,
 };
 use flate2::{Compression, write::GzEncoder};
-use support::{Reply, Server, asset_path, asset_routes, closed_base, latest_route, sha256_hex};
+use support::{
+    LIST_PATH, Reply, Server, asset_path, asset_routes, closed_base, latest_route, list_route,
+    sha256_hex,
+};
 use tempfile::TempDir;
 
 const ASSET: Asset = Asset::Archive(Target::LinuxX64);
@@ -55,7 +58,9 @@ fn folder_listing(paths: &Paths) -> Vec<String> {
 fn check(tag: &str, installed_version: &str) -> (Check, Vec<String>) {
     let server = Server::start(vec![latest_route(tag)]);
     let updater = updater(&server.base(), Limits::default());
-    let outcome = updater.check(&installed(installed_version)).unwrap();
+    let outcome = updater
+        .check(&installed(installed_version), Channel::Stable)
+        .unwrap();
     (outcome, server.requests())
 }
 
@@ -99,6 +104,127 @@ fn test_check_release_after_an_installed_prerelease_is_newer() {
     assert!(matches!(outcome, Check::Newer(_)));
 }
 
+/// A check with betas on, against a server that also has a `latest` to ignore.
+fn check_beta(releases: &[(&str, bool)], installed_version: &str) -> (Check, Vec<String>) {
+    let server = Server::start(vec![latest_route("v0.1.0"), list_route(releases)]);
+    let updater = updater(&server.base(), Limits::default());
+    let outcome = updater
+        .check(&installed(installed_version), Channel::Beta)
+        .unwrap();
+    (outcome, server.requests())
+}
+
+/// The tag a check with betas on offers, or `None` when it offers nothing.
+fn offered_beta(releases: &[(&str, bool)], installed_version: &str) -> Option<String> {
+    match check_beta(releases, installed_version).0 {
+        Check::Newer(release) => Some(release.tag),
+        _ => None,
+    }
+}
+
+#[test]
+fn test_check_beta_offers_a_pre_release_with_one_request() {
+    let (outcome, requests) = check_beta(&[("v0.7.0-beta.1", false), ("v0.6.1", false)], "0.6.1");
+
+    let Check::Newer(release) = outcome else {
+        panic!("expected a newer release, got {outcome:?}");
+    };
+    assert_eq!(release.version, installed("0.7.0-beta.1"));
+    assert!(release.page_url.ends_with("/releases/tag/v0.7.0-beta.1"));
+    assert_eq!(requests, [LIST_PATH]);
+}
+
+#[test]
+fn test_check_beta_goes_from_beta_to_beta_and_then_to_the_stable_release() {
+    let two = [("v0.7.0-beta.2", false), ("v0.7.0-beta.1", false)];
+    assert_eq!(
+        offered_beta(&two, "0.7.0-beta.1").as_deref(),
+        Some("v0.7.0-beta.2")
+    );
+
+    let stable = [("v0.7.0", false), two[0], two[1]];
+    assert_eq!(
+        offered_beta(&stable, "0.7.0-beta.2").as_deref(),
+        Some("v0.7.0")
+    );
+    assert_eq!(offered_beta(&stable, "0.7.0"), None);
+}
+
+#[test]
+fn test_check_beta_takes_the_highest_version_whatever_the_order() {
+    let releases = [
+        ("v0.6.2", false),
+        ("v0.7.0-beta.2", false),
+        ("v0.7.0-beta.10", false),
+        ("nightly", false),
+    ];
+    assert_eq!(
+        offered_beta(&releases, "0.6.1").as_deref(),
+        Some("v0.7.0-beta.10")
+    );
+}
+
+#[test]
+fn test_check_beta_never_offers_a_draft() {
+    let releases = [
+        ("v0.8.0", true),
+        ("v0.7.0-beta.2", true),
+        ("v0.7.0-beta.1", false),
+    ];
+    assert_eq!(
+        offered_beta(&releases, "0.6.1").as_deref(),
+        Some("v0.7.0-beta.1")
+    );
+    assert_eq!(offered_beta(&releases, "0.7.0-beta.1"), None);
+}
+
+#[test]
+fn test_check_beta_with_no_release_listed_knows_of_none() {
+    let (outcome, _) = check_beta(&[("v0.7.0", true), ("nightly", false)], "0.6.1");
+    assert_eq!(outcome, Check::NotNewer { latest: None });
+}
+
+#[test]
+fn test_check_stable_on_a_beta_offers_only_a_newer_stable_release() {
+    let (older, requests) = check("v0.6.1", "0.7.0-beta.1");
+    assert!(matches!(older, Check::NotNewer { latest: Some(_) }));
+    assert_eq!(requests, ["/releases/latest"]);
+}
+
+#[test]
+fn test_check_beta_answer_that_is_no_list_is_an_error() {
+    let check = |reply, limits| {
+        let server = Server::start(vec![(LIST_PATH.to_owned(), reply)]);
+        updater(&server.base(), limits).check(&installed("0.6.1"), Channel::Beta)
+    };
+
+    let page = check(Reply::Body(b"<html>".to_vec()), Limits::default());
+    assert!(matches!(page, Err(UpdateError::BadList { .. })), "{page:?}");
+    // A rate limit, and a redirect, which is not followed.
+    let limited = check(Reply::Status(403), Limits::default());
+    assert!(
+        matches!(limited, Err(UpdateError::Status { status: 403, .. })),
+        "{limited:?}"
+    );
+    let moved = check(
+        Reply::Redirect("/releases/latest".to_owned()),
+        Limits::default(),
+    );
+    assert!(
+        matches!(moved, Err(UpdateError::Status { status: 302, .. })),
+        "{moved:?}"
+    );
+    let small = Limits {
+        max_list_bytes: 16,
+        ..Limits::default()
+    };
+    let large = check(Reply::Unbounded { bytes: 64 }, small);
+    assert!(
+        matches!(large, Err(UpdateError::TooLarge { limit: 16, .. })),
+        "{large:?}"
+    );
+}
+
 #[test]
 fn test_check_answer_that_is_no_redirect_to_a_tag_is_an_error() {
     let cases = [
@@ -108,7 +234,8 @@ fn test_check_answer_that_is_no_redirect_to_a_tag_is_an_error() {
     ];
     for reply in cases {
         let server = Server::start(vec![("/releases/latest".to_owned(), reply)]);
-        let result = updater(&server.base(), Limits::default()).check(&installed("0.6.1"));
+        let result =
+            updater(&server.base(), Limits::default()).check(&installed("0.6.1"), Channel::Stable);
         assert!(
             matches!(result, Err(UpdateError::BadLatest { .. })),
             "{result:?}"
@@ -119,7 +246,8 @@ fn test_check_answer_that_is_no_redirect_to_a_tag_is_an_error() {
 #[test]
 fn test_check_error_status_is_reported_with_the_status() {
     let server = Server::start(vec![("/releases/latest".to_owned(), Reply::Status(503))]);
-    let result = updater(&server.base(), Limits::default()).check(&installed("0.6.1"));
+    let result =
+        updater(&server.base(), Limits::default()).check(&installed("0.6.1"), Channel::Stable);
     assert!(matches!(
         result,
         Err(UpdateError::Status { status: 503, .. })
@@ -128,7 +256,8 @@ fn test_check_error_status_is_reported_with_the_status() {
 
 #[test]
 fn test_check_nothing_listening_is_a_network_error() {
-    let result = updater(&closed_base(), Limits::default()).check(&installed("0.6.1"));
+    let result =
+        updater(&closed_base(), Limits::default()).check(&installed("0.6.1"), Channel::Stable);
     assert!(
         matches!(result, Err(UpdateError::Network { .. })),
         "{result:?}"

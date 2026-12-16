@@ -4,12 +4,13 @@
 //!
 //! One request leaves the machine a day, from allotd alone, so every panel, `allot status` and
 //! `allot doctor` read the same answer. The `update.check` setting turns it all off: no check,
-//! and no update started from a panel.
+//! and no update started from a panel. `update.beta` makes the check count pre-releases too.
 
 mod start;
 mod status;
 
 use std::{
+    ffi::OsString,
     path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
@@ -20,14 +21,17 @@ use allot_shared::{
     platform::CLI_EXE,
     update::{AnnounceRequest, UpdateCheck, UpdateOutcome, UpdateState, UpdateStatus},
 };
-use allot_updater::{Check, Updater, Version};
+use allot_updater::{Channel, Check, Updater, Version};
 use anyhow::anyhow;
 use axum::{
     Json,
     extract::{State, rejection::JsonRejection},
     http::StatusCode,
 };
-use tokio::time::{self, MissedTickBehavior};
+use tokio::{
+    sync::Notify,
+    time::{self, MissedTickBehavior},
+};
 
 pub use self::start::{LaunchError, UpdateRun};
 use self::status::{Inputs, Launched, START_GRACE_MS, version_of};
@@ -68,7 +72,7 @@ pub struct UpdateOptions {
     pub retry_after: Duration,
     /// How often the clock is looked at.
     pub poll: Duration,
-    /// The run a panel's Update starts.
+    /// The run a panel's Update starts; `--version` and the release it is for are added.
     pub run: UpdateRun,
 }
 
@@ -121,6 +125,8 @@ pub struct Updates {
     memory: Mutex<Memory>,
     /// Held while a start is checked and launched, so a double click starts one run.
     starting: tokio::sync::Mutex<()>,
+    /// Wakes the schedule when the user changed an update setting.
+    setting_changed: Notify,
 }
 
 #[derive(Debug, Default)]
@@ -144,7 +150,13 @@ impl Updates {
                 ..Memory::default()
             }),
             starting: tokio::sync::Mutex::new(()),
+            setting_changed: Notify::new(),
         }
+    }
+
+    /// Has the schedule look at the settings now rather than at its next poll.
+    pub(crate) fn setting_changed(&self) {
+        self.setting_changed.notify_one();
     }
 
     fn memory(&self) -> MutexGuard<'_, Memory> {
@@ -193,10 +205,12 @@ fn installed() -> Version {
 /// What `GET /ui/state` says about updates.
 pub(crate) fn status(state: &Shared) -> UpdateStatus {
     let updates = &state.updates;
+    let setting = state.settings().config.update.clone();
+    let channel = Channel::with_beta(setting.beta);
     let (check, checking, launched) = {
         let memory = updates.memory();
         (
-            memory.last.clone(),
+            memory.last.as_ref().map(|last| known_in(last, channel)),
             memory.checking,
             memory.launched.clone(),
         )
@@ -219,7 +233,8 @@ pub(crate) fn status(state: &Shared) -> UpdateStatus {
     };
     status::build(&Inputs {
         installed: &installed(),
-        enabled: state.settings().config.update.check,
+        enabled: setting.check,
+        channel,
         checking,
         check: check.as_ref(),
         outcome: outcome.as_ref(),
@@ -260,11 +275,41 @@ fn last_error_line(log: &Path) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Whether the schedule asks for a check now.
-fn is_due(last: Option<&UpdateCheck>, now_ms: i64, every: Duration, retry_after: Duration) -> bool {
+/// What `check` found, as far as it counts in `channel`: once betas are off, a beta found before
+/// is neither offered nor remembered as announced, or it would keep the next stable release, when
+/// that is a lower version, from being announced.
+fn known_in(check: &UpdateCheck, channel: Channel) -> UpdateCheck {
+    let counts = |version: &Option<String>| {
+        version
+            .as_deref()
+            .and_then(version_of)
+            .is_none_or(|version| channel.includes(&version))
+    };
+    let mut known = check.clone();
+    if !counts(&known.latest) {
+        known.latest = None;
+        known.release_url = None;
+    }
+    if !counts(&known.notified) {
+        known.notified = None;
+    }
+    known
+}
+
+/// Whether the schedule asks for a check in `channel` now.
+fn is_due(
+    last: Option<&UpdateCheck>,
+    channel: Channel,
+    now_ms: i64,
+    every: Duration,
+    retry_after: Duration,
+) -> bool {
     let Some(last) = last else {
         return true;
     };
+    if Channel::with_beta(last.beta) != channel {
+        return true;
+    }
     let wait = if last.error.is_some() {
         retry_after
     } else {
@@ -278,18 +323,22 @@ fn is_due(last: Option<&UpdateCheck>, now_ms: i64, every: Duration, retry_after:
 /// The check file's next content: what `result` found, over what `previous` knew.
 ///
 /// A failed check keeps the release found before, so a panel goes on offering it, and a check
-/// that finds no stable release keeps what was known.
+/// that finds no release of `channel` keeps what was known. Neither keeps a beta when `channel`
+/// is stable.
 fn record_of(
     previous: Option<&UpdateCheck>,
     result: Result<Check, String>,
+    channel: Channel,
     now_ms: i64,
 ) -> UpdateCheck {
+    let known = previous.map(|check| known_in(check, channel));
     let mut record = UpdateCheck {
         checked_at_ms: now_ms,
-        latest: previous.and_then(|check| check.latest.clone()),
-        release_url: previous.and_then(|check| check.release_url.clone()),
+        latest: known.as_ref().and_then(|check| check.latest.clone()),
+        release_url: known.as_ref().and_then(|check| check.release_url.clone()),
         error: None,
-        notified: previous.and_then(|check| check.notified.clone()),
+        notified: known.and_then(|check| check.notified),
+        beta: channel == Channel::Beta,
     };
     match result {
         Ok(Check::Newer(release)) => {
@@ -309,17 +358,23 @@ fn record_of(
     record
 }
 
-/// Runs the checks the schedule asks for until allotd stops.
+/// Runs the checks the schedule asks for until allotd stops. A changed setting is looked at right
+/// away, also in the first minutes, when no check runs by itself yet.
 pub(crate) async fn run(state: AppState) {
     let options = &state.updates.options;
     let mut ticks = time::interval(options.poll);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
-        ticks.tick().await;
-        let due = state.settings().config.update.check
-            && state.started.elapsed() >= options.first_check_after
+        let asked = tokio::select! {
+            _ = ticks.tick() => false,
+            () = state.updates.setting_changed.notified() => true,
+        };
+        let setting = state.settings().config.update.clone();
+        let due = setting.check
+            && (asked || state.started.elapsed() >= options.first_check_after)
             && is_due(
                 state.updates.memory().last.as_ref(),
+                Channel::with_beta(setting.beta),
                 now_ms(),
                 options.every,
                 options.retry_after,
@@ -334,12 +389,15 @@ pub(crate) async fn run(state: AppState) {
 /// memory and in the file.
 async fn perform(state: &AppState) {
     let updates = &state.updates;
+    let channel = Channel::with_beta(state.settings().config.update.beta);
     let answer = match &updates.options.updater {
         Ok(updater) => {
             let updater = updater.clone();
             let installed = installed();
             tokio::task::spawn_blocking(move || {
-                updater.check(&installed).map_err(|error| error.to_string())
+                updater
+                    .check(&installed, channel)
+                    .map_err(|error| error.to_string())
             })
             .await
             .unwrap_or_else(|error| Err(format!("the check stopped: {error}")))
@@ -354,7 +412,7 @@ async fn perform(state: &AppState) {
     let kept = state.clone();
     let stored = tokio::task::spawn_blocking(move || {
         kept.updates
-            .store(|previous| Some(record_of(previous, answer, now_ms())))
+            .store(|previous| Some(record_of(previous, answer, channel, now_ms())))
     })
     .await;
     match stored {
@@ -390,7 +448,8 @@ pub(crate) async fn check_now(
 }
 
 /// `POST /update/start`: starts `allot update` detached for the release the last check found,
-/// and answers at once with the status, which says `installing`.
+/// and answers at once with the status, which says `installing`. The run gets that version rather
+/// than looking for the newest again, so it installs what the panel offered.
 pub(crate) async fn start_update(
     State(state): State<AppState>,
 ) -> Result<(StatusCode, Json<UpdateStatus>), AppError> {
@@ -410,7 +469,9 @@ pub(crate) async fn start_update(
             ));
         }
     };
-    let run = state.updates.options.run.clone();
+    let mut run = state.updates.options.run.clone();
+    run.args
+        .extend([OsString::from("--version"), OsString::from(&version)]);
     let started_at_ms = now_ms();
     let launched = tokio::task::spawn_blocking(move || start::launch(&run))
         .await
@@ -475,6 +536,18 @@ mod tests {
             release_url: Some("https://example.test/tag/v0.7.0".into()),
             error: error.map(Into::into),
             notified: Some("0.7.0".into()),
+            beta: false,
+        }
+    }
+
+    /// A check with betas on that found `0.8.0-beta.1` and told the user about it.
+    fn beta_check() -> UpdateCheck {
+        UpdateCheck {
+            latest: Some("0.8.0-beta.1".into()),
+            release_url: Some("https://example.test/tag/v0.8.0-beta.1".into()),
+            notified: Some("0.8.0-beta.1".into()),
+            beta: true,
+            ..check_at(NOW - HOUR, None)
         }
     }
 
@@ -488,7 +561,11 @@ mod tests {
     }
 
     fn due(last: Option<&UpdateCheck>, now: i64) -> bool {
-        is_due(last, now, CHECK_EVERY, RETRY_AFTER)
+        is_due(last, Channel::Stable, now, CHECK_EVERY, RETRY_AFTER)
+    }
+
+    fn record(previous: Option<&UpdateCheck>, result: Result<Check, String>) -> UpdateCheck {
+        record_of(previous, result, Channel::Stable, NOW)
     }
 
     #[test]
@@ -517,10 +594,56 @@ mod tests {
     }
 
     #[test]
+    fn test_is_due_a_check_made_with_the_other_setting_is_due_at_once() {
+        let stable = check_at(NOW - 60_000, None);
+        let due_for = |last: &UpdateCheck, channel| {
+            is_due(Some(last), channel, NOW, CHECK_EVERY, RETRY_AFTER)
+        };
+
+        assert!(due_for(&stable, Channel::Beta));
+        assert!(due_for(&beta_check(), Channel::Stable));
+        assert!(!due_for(&beta_check(), Channel::Beta));
+    }
+
+    #[test]
+    fn test_known_in_drops_a_beta_and_its_notice_once_betas_are_off() {
+        let stable = known_in(&beta_check(), Channel::Stable);
+        assert_eq!(stable.latest, None);
+        assert_eq!(stable.release_url, None);
+        assert_eq!(stable.notified, None);
+
+        assert_eq!(known_in(&beta_check(), Channel::Beta), beta_check());
+        let released = check_at(NOW, None);
+        assert_eq!(known_in(&released, Channel::Stable), released);
+    }
+
+    #[test]
+    fn test_record_of_a_failure_after_betas_were_turned_off_forgets_the_beta() {
+        let record = record(Some(&beta_check()), Err("offline".into()));
+
+        assert_eq!(record.latest, None);
+        assert_eq!(record.release_url, None);
+        assert_eq!(record.notified, None);
+        assert_eq!(record.error.as_deref(), Some("offline"));
+        assert!(!record.beta);
+    }
+
+    #[test]
+    fn test_record_of_a_check_with_betas_says_so() {
+        let found = Ok(Check::Newer(release("0.8.0-beta.2")));
+
+        let record = record_of(Some(&beta_check()), found, Channel::Beta, NOW);
+
+        assert!(record.beta);
+        assert_eq!(record.latest.as_deref(), Some("0.8.0-beta.2"));
+        assert_eq!(record.notified.as_deref(), Some("0.8.0-beta.1"));
+    }
+
+    #[test]
     fn test_record_of_a_newer_release_keeps_it_and_the_notice_already_sent() {
         let previous = check_at(NOW - 25 * HOUR, None);
 
-        let record = record_of(Some(&previous), Ok(Check::Newer(release("0.8.0"))), NOW);
+        let record = record(Some(&previous), Ok(Check::Newer(release("0.8.0"))));
 
         assert_eq!(record.checked_at_ms, NOW);
         assert_eq!(record.latest.as_deref(), Some("0.8.0"));
@@ -536,11 +659,7 @@ mod tests {
     fn test_record_of_a_failure_keeps_the_release_found_before_and_says_why() {
         let previous = check_at(NOW - 25 * HOUR, None);
 
-        let record = record_of(
-            Some(&previous),
-            Err("could not reach github.com".into()),
-            NOW,
-        );
+        let record = record(Some(&previous), Err("could not reach github.com".into()));
 
         assert_eq!(record.latest.as_deref(), Some("0.7.0"));
         assert_eq!(record.error.as_deref(), Some("could not reach github.com"));
@@ -551,7 +670,7 @@ mod tests {
     fn test_record_of_no_stable_release_keeps_what_was_known() {
         let previous = check_at(NOW - 25 * HOUR, Some("offline"));
 
-        let record = record_of(Some(&previous), Ok(Check::NotNewer { latest: None }), NOW);
+        let record = record(Some(&previous), Ok(Check::NotNewer { latest: None }));
 
         assert_eq!(record.latest.as_deref(), Some("0.7.0"));
         assert_eq!(record.error, None);
@@ -559,7 +678,7 @@ mod tests {
 
     #[test]
     fn test_record_of_the_first_check_has_nothing_to_keep() {
-        let record = record_of(None, Ok(Check::NotNewer { latest: None }), NOW);
+        let record = record(None, Ok(Check::NotNewer { latest: None }));
 
         assert_eq!(record.latest, None);
         assert_eq!(record.notified, None);

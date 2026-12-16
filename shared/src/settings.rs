@@ -996,13 +996,22 @@ fn service(config: &Config) -> SettingsPageSpec {
             group(
                 "updates",
                 "Updates",
-                vec![setting(
-                    "update.check",
-                    "Check for a newer release once a day",
-                    "The service asks github.com whether a newer release exists, and sends \
-                     nothing but that request. Off means it never contacts github.com.",
-                    switch(config.update.check),
-                )],
+                vec![
+                    setting(
+                        "update.check",
+                        "Check for a newer release once a day",
+                        "The service asks github.com whether a newer release exists, and sends \
+                         nothing but that request. Off means it never contacts github.com.",
+                        switch(config.update.check),
+                    ),
+                    setting(
+                        "update.beta",
+                        "Include beta releases",
+                        "Offers test versions before they are finished. Turning this off keeps \
+                         an installed beta until a newer stable release is out.",
+                        switch(config.update.beta),
+                    ),
+                ],
             ),
             group(
                 "linux",

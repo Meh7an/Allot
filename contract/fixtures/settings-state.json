@@ -1233,6 +1233,18 @@
                 "advanced": false,
                 "needs_restart": false,
                 "platforms": []
+              },
+              {
+                "key": "update.beta",
+                "label": "Include beta releases",
+                "help": "Offers test versions before they are finished. Turning this off keeps an installed beta until a newer stable release is out.",
+                "control": {
+                  "kind": "switch",
+                  "default": false
+                },
+                "advanced": false,
+                "needs_restart": false,
+                "platforms": []
               }
             ]
           },
@@ -1626,6 +1638,11 @@
       "kind": "switch_value",
       "key": "update.check",
       "value": true
+    },
+    {
+      "kind": "switch_value",
+      "key": "update.beta",
+      "value": false
     },
     {
       "kind": "switch_value",

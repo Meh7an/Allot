@@ -4,7 +4,7 @@
 //! Nothing here reads a file or a clock, so every rule is a plain function of its inputs.
 
 use allot_shared::update::{OutcomeState, UpdateCheck, UpdateOutcome, UpdateState, UpdateStatus};
-use allot_updater::Version;
+use allot_updater::{Channel, Version};
 
 /// How long after allotd started `allot update` it waits for the run to write its record
 /// before calling the start a failure: the run takes its lock and looks up the release first.
@@ -36,9 +36,11 @@ pub(super) struct Inputs<'a> {
     pub(super) installed: &'a Version,
     /// Whether the setting lets allotd check.
     pub(super) enabled: bool,
+    /// The releases that count now.
+    pub(super) channel: Channel,
     /// Whether a check is running now.
     pub(super) checking: bool,
-    /// The last check, from memory or `update-check.json`.
+    /// The last check, from memory or `update-check.json`, without what `channel` leaves out.
     pub(super) check: Option<&'a UpdateCheck>,
     /// What `allot update` wrote about its last run.
     pub(super) outcome: Option<&'a UpdateOutcome>,
@@ -117,8 +119,17 @@ fn from_check(inputs: &Inputs, status: &mut UpdateStatus) -> UpdateState {
 }
 
 /// `Installing` or `InstallFailed`, with the release the run is for and the reason, when the
-/// run allotd started or the record `allot update` left says so.
+/// run allotd started or the record `allot update` left says so. A failure offers its release
+/// again, so one of a release that no longer counts, a beta once betas are off, says nothing.
 fn install_state(inputs: &Inputs) -> Option<(UpdateState, String, Option<String>)> {
+    run_state(inputs).filter(|(state, version, _)| {
+        *state != UpdateState::InstallFailed
+            || version_of(version).is_none_or(|version| inputs.channel.includes(&version))
+    })
+}
+
+/// What the run allotd started, or the record of the last run, says.
+fn run_state(inputs: &Inputs) -> Option<(UpdateState, String, Option<String>)> {
     let record = inputs
         .outcome
         .filter(|outcome| {
@@ -204,6 +215,7 @@ mod tests {
             release_url: latest.map(|latest| format!("https://example.test/tag/v{latest}")),
             error: error.map(Into::into),
             notified: None,
+            beta: false,
         }
     }
 
@@ -222,6 +234,7 @@ mod tests {
     struct Scene {
         installed: Version,
         enabled: bool,
+        channel: Channel,
         checking: bool,
         check: Option<UpdateCheck>,
         outcome: Option<UpdateOutcome>,
@@ -233,6 +246,7 @@ mod tests {
         Scene {
             installed: installed(),
             enabled: true,
+            channel: Channel::Stable,
             checking: false,
             check: None,
             outcome: None,
@@ -246,6 +260,7 @@ mod tests {
             build(&Inputs {
                 installed: &self.installed,
                 enabled: self.enabled,
+                channel: self.channel,
                 checking: self.checking,
                 check: self.check.as_ref(),
                 outcome: self.outcome.as_ref(),
@@ -449,6 +464,42 @@ mod tests {
 
         assert_eq!(status.state, UpdateState::Available);
         assert_eq!(status.latest.as_deref(), Some("0.8.0"));
+    }
+
+    #[test]
+    fn test_status_a_failed_beta_is_offered_again_only_while_betas_count() {
+        let mut scene = scene();
+        scene.channel = Channel::Beta;
+        scene.check = Some(check(Some("0.6.1"), None));
+        scene.outcome = Some(outcome(OutcomeState::Failed, "0.7.0-beta.1", MINUTE));
+        assert_eq!(scene.status().state, UpdateState::InstallFailed);
+
+        scene.channel = Channel::Stable;
+        let status = scene.status();
+
+        assert_eq!(status.state, UpdateState::UpToDate);
+        assert_eq!(status.latest.as_deref(), Some("0.6.1"));
+
+        // A run that goes on is shown whatever the setting says.
+        scene.outcome = Some(outcome(OutcomeState::Installing, "0.7.0-beta.1", MINUTE));
+        assert_eq!(scene.status().state, UpdateState::Installing);
+    }
+
+    #[test]
+    fn test_status_a_beta_gives_way_to_a_newer_beta_and_to_its_stable_release() {
+        for latest in ["0.7.0-beta.2", "0.7.0"] {
+            let mut scene = scene();
+            scene.channel = Channel::Beta;
+            scene.installed = Version::parse("0.7.0-beta.1").unwrap();
+            let mut found = check(Some(latest), None);
+            found.notified = Some("0.7.0-beta.1".into());
+            scene.check = Some(found);
+
+            let status = scene.status();
+
+            assert_eq!(status.state, UpdateState::Available, "{latest}");
+            assert_eq!(status.announce.as_deref(), Some(latest));
+        }
     }
 
     #[test]

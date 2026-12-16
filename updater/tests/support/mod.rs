@@ -15,6 +15,9 @@ use std::{
 use allot_shared::release::Asset;
 use sha2::{Digest, Sha256};
 
+/// Where the list of releases is asked for.
+pub const LIST_PATH: &str = "/releases?per_page=20";
+
 /// What the server answers for one path.
 pub enum Reply {
     /// 200 with this body.
@@ -198,6 +201,19 @@ pub fn asset_routes(
 
 pub fn asset_path(version: &str, file: &str) -> String {
     format!("/releases/download/v{version}/{file}")
+}
+
+/// The list of releases, newest first: each tag, and whether it is still a draft.
+pub fn list_route(releases: &[(&str, bool)]) -> (String, Reply) {
+    let entries: Vec<String> = releases
+        .iter()
+        .map(|(tag, draft)| {
+            let prerelease = tag.contains('-');
+            format!(r#"{{"tag_name":"{tag}","draft":{draft},"prerelease":{prerelease}}}"#)
+        })
+        .collect();
+    let body = format!("[{}]", entries.join(","));
+    (LIST_PATH.to_owned(), Reply::Body(body.into_bytes()))
 }
 
 pub fn latest_route(tag: &str) -> (String, Reply) {

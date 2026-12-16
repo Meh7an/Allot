@@ -309,6 +309,7 @@ Examples:
   allot update --check
   allot update --check --json
   allot update
+  allot update --beta
   allot update --version 0.6.0 --allow-downgrade")]
     Update {
         /// Only say whether a newer release exists; install nothing.
@@ -328,6 +329,10 @@ Examples:
         /// Allow --version to name a release older than the installed one.
         #[arg(long, requires = "version")]
         allow_downgrade: bool,
+        /// Count beta releases too, in this run only. Include beta releases in Settings
+        /// (`update.beta`) counts them always, for allotd's daily check as well.
+        #[arg(long, conflicts_with = "version")]
+        beta: bool,
     },
     /// Stop allotd and remove its systemd user unit or LaunchAgent, the binaries, the link in
     /// ~/.local/bin, the skill copy, and on Linux the allot icon and the KDE widget's
@@ -511,11 +516,13 @@ fn main() -> ExitCode {
             json,
             version,
             allow_downgrade,
+            beta,
         } => update::update(update::Options {
             check,
             json,
             version,
             allow_downgrade,
+            beta,
         }),
         Command::Uninstall { purge } => install::uninstall(purge),
         Command::Probe(args) => probe::run(&args),
@@ -646,6 +653,9 @@ mod tests {
         assert!(parse(&["allot", "update", "--check", "--json"]).is_ok());
         assert!(parse(&["allot", "update", "--json"]).is_err());
         assert!(parse(&["allot", "update", "--check", "--version", "0.6.0"]).is_err());
+        assert!(parse(&["allot", "update", "--beta"]).is_ok());
+        assert!(parse(&["allot", "update", "--beta", "--check", "--json"]).is_ok());
+        assert!(parse(&["allot", "update", "--beta", "--version", "0.6.0"]).is_err());
         assert!(parse(&["allot", "update"]).is_ok());
     }
 

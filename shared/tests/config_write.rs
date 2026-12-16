@@ -543,6 +543,24 @@ fn test_edit_writes_update_check_only_while_it_is_off() {
     assert_eq!(unchanged.text, "");
 }
 
+#[test]
+fn test_edit_writes_update_beta_only_while_it_is_on() {
+    let on = config_write::edit("", &[switch("update.beta", true)]).unwrap();
+    assert_eq!(on.text, "[update]\nbeta = true\n");
+    assert!(on.config.update.beta);
+
+    let off = config_write::edit(&on.text, &[switch("update.beta", false)]).unwrap();
+    assert_eq!(off.text, "");
+    assert!(!off.config.update.beta);
+
+    // The other switch of the table stays.
+    let both = config_write::edit(
+        "[update]\ncheck = false\nbeta = true\n",
+        &[switch("update.beta", false)],
+    );
+    assert_eq!(both.unwrap().text, "[update]\ncheck = false\n");
+}
+
 fn invalid(text: &str, changes: &[Change]) -> Vec<(String, String)> {
     match config_write::edit(text, changes) {
         Err(WriteError::Invalid(problems)) => problems

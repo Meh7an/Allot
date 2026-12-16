@@ -10,6 +10,10 @@ pub const BASE_VARIABLE: &str = "ALLOT_UPDATE_BASE";
 /// `ALLOT_DOWNLOAD_BASE`.
 pub const GITHUB_BASE: &str = "https://github.com/meh7an/allot/releases";
 
+/// How many releases the list is asked for, newest first. The highest version is among the last
+/// few; the rest only covers patch releases of an older line.
+const LIST_LENGTH: u32 = 20;
+
 /// The address the updater reads releases from.
 ///
 /// The real one is HTTPS. A plain `http` address is accepted only for a loopback host, so a
@@ -103,6 +107,19 @@ impl Source {
         format!("{}/latest", self.base)
     }
 
+    /// The address of the list of releases, pre-releases included.
+    ///
+    /// GitHub serves it from its API, at the path its site has the releases at. Any other base
+    /// answers for itself, in the same shape: `<base>?per_page=20`. The `releases.atom` of
+    /// GitHub's site would not do: it also names tags that have no published release.
+    pub(crate) fn list_url(&self) -> String {
+        let list = match self.base.strip_prefix("https://github.com/") {
+            Some(path) => format!("https://api.github.com/repos/{path}"),
+            None => self.base.clone(),
+        };
+        format!("{list}?per_page={LIST_LENGTH}")
+    }
+
     /// The release's page.
     pub(crate) fn page_url(&self, tag: &str) -> String {
         format!("{}/tag/{tag}", self.base)
@@ -149,6 +166,20 @@ mod tests {
             "https://github.com/meh7an/allot/releases/download/v0.7.0/allot-0.7.0-setup.exe"
         );
         assert!(source.is_https());
+    }
+
+    #[test]
+    fn test_source_list_url_is_githubs_api_or_the_base_itself() {
+        assert_eq!(
+            Source::github().list_url(),
+            "https://api.github.com/repos/meh7an/allot/releases?per_page=20"
+        );
+        assert_eq!(
+            Source::new("http://127.0.0.1:8080/releases")
+                .unwrap()
+                .list_url(),
+            "http://127.0.0.1:8080/releases?per_page=20"
+        );
     }
 
     #[test]
