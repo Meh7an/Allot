@@ -358,6 +358,9 @@ mod tests {
     }
 
     const BURN_MS_VAR: &str = "ALLOT_SAMPLER_TEST_BURN_MS";
+    /// How long a child burns in the sampling tests, which stop it once they have their sample. A
+    /// loaded CI machine can take seconds to get there.
+    const BURN_MS: u64 = 30_000;
     /// CPU time a child must have used before it counts as busy; start-up alone stays below.
     const BUSY_CPU_MS: u64 = 100;
 
@@ -421,7 +424,7 @@ mod tests {
     #[test]
     fn test_system_sampler_counts_a_process_started_since_the_previous_sample() {
         let mut sampler = SystemSampler::new().unwrap();
-        let mut burner = busy_child(3_000);
+        let mut burner = busy_child(BURN_MS);
         thread::sleep(Duration::from_millis(1_500));
         let raw = sampler.sample().unwrap();
         burner.kill().ok();
@@ -433,7 +436,7 @@ mod tests {
 
     #[test]
     fn test_system_sampler_first_sample_reads_a_process_that_was_already_running() {
-        let mut burner = busy_child(4_000);
+        let mut burner = busy_child(BURN_MS);
         thread::sleep(Duration::from_millis(1_000));
         let mut sampler = SystemSampler::new().unwrap();
         thread::sleep(Duration::from_millis(1_000));
