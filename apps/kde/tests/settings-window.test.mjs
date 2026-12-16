@@ -89,6 +89,9 @@ test("a number row: the port is never grouped, and a duration offers its units",
   assert.equal(numberView(portModel, english, false, null, false).resetVisible, false);
   assert.equal(numberView(quiet, english, false, null).units.join(","), "seconds,minutes,hours");
   assert.equal(numberView(idle, english, false, null).indented, true);
+  assert.equal(numberView(idle, english, false, null).decimals, 2, "in minutes");
+  idle.setUnit("seconds");
+  assert.equal(numberView(idle, english, false, null).decimals, 0);
   assert.equal(numberView(quiet, english, true, null).enabled, false);
 });
 

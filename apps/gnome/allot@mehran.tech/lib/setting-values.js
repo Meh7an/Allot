@@ -334,9 +334,12 @@ export class NumberModel extends ValueModel {
     return this.value === null;
   }
 
-  /** How many decimals a number box shows. */
+  /**
+   * How many decimals a number box shows. A value is seldom whole in a larger unit than the file's,
+   * such as 5533 MB in GB or 100 s in minutes.
+   */
   get decimals() {
-    return this.control.integer ? 0 : 2;
+    return this.control.integer && this.unit.factor === 1 ? 0 : 2;
   }
 
   /**
@@ -358,7 +361,22 @@ export class NumberModel extends ValueModel {
    * @param {number} shown
    */
   commit(shown) {
-    const value = this.#units.length > 0 ? round(shown * this.unit.factor) : shown;
+    // A box that shows 5.40 GB for 5533 MB reads 5.4 back when it is left, which is no edit.
+    const held = this.shown;
+    const rounded = held !== null && shown !== held;
+    if (rounded && shown.toFixed(this.decimals) === held.toFixed(this.decimals)) {
+      return;
+    }
+    this.assign(this.#units.length > 0 ? round(shown * this.unit.factor) : shown);
+  }
+
+  /**
+   * Gives the number a value in the file's unit.
+   *
+   * @protected
+   * @param {number} value
+   */
+  assign(value) {
     this.apply(value, this.check(value), { kind: "set_number", key: this.key, value }, false);
   }
 
@@ -374,7 +392,7 @@ export class NumberModel extends ValueModel {
       this.apply(null, null, { kind: "reset", key: this.key }, false);
     } else if (value !== undefined) {
       this.unit = bestUnit(this.#units, value);
-      this.commit(value / this.unit.factor);
+      this.assign(value);
     }
   }
 
@@ -479,8 +497,7 @@ export class DurationModel extends NumberModel {
       this.apply(off.value, null, { kind: "set_number", key: this.key, value: off.value }, false);
       return;
     }
-    const value = this.#lastOn ?? this.control.default ?? MINUTE_SECS;
-    this.commit(value / this.unit.factor);
+    this.assign(this.#lastOn ?? this.control.default ?? MINUTE_SECS);
   }
 
   /** @protected */
@@ -501,22 +518,6 @@ export class MemoryModel extends NumberModel {
    */
   constructor(spec, host, value) {
     super(spec, host, value, MEMORY_UNITS);
-  }
-
-  /** A size is seldom whole gigabytes, such as the 5.40 GB of a past run. */
-  get decimals() {
-    return this.unit.factor === 1 ? 0 : 2;
-  }
-
-  /** @param {number} shown */
-  commit(shown) {
-    // A box that shows 5.40 GB for 5533 MB reads 5.4 back when it is left, which is no edit.
-    const held = this.shown;
-    const rounded = held !== null && shown !== held;
-    if (rounded && shown.toFixed(this.decimals) === held.toFixed(this.decimals)) {
-      return;
-    }
-    super.commit(shown);
   }
 }
 

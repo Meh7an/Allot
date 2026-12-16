@@ -24,6 +24,7 @@ import {
   fixtureState,
   loaded,
   presetRow,
+  setValue,
   withRender,
 } from "./settings-support.mjs";
 import { fixtureText } from "./support.mjs";
@@ -319,6 +320,54 @@ test("durations show their largest whole unit and save seconds", async () => {
   assert.deepEqual(client.patches[0]?.changes, [
     { kind: "set_number", key: "leases.idle_release_secs", value: 300 },
   ]);
+});
+
+test("leaving a duration box keeps a time that is not whole in its unit", async () => {
+  const state = fixtureState((json) => setValue(json, "leases.idle_release_secs", 100));
+  const { session, client, timers } = await loaded({ state });
+  const idle = as(session.setting("leases.idle_release_secs"), DurationModel);
+
+  idle.setUnit("minutes");
+  assert.equal(boxText(idle), "1.67");
+  leaveBox(idle);
+  idle.setUnit("hours");
+  assert.equal(boxText(idle), "0.03");
+  leaveBox(idle);
+  await fire(timers);
+  assert.equal(idle.value, 100);
+  assert.equal(client.patches.length, 0);
+
+  idle.commit(1.5);
+  leaveBox(idle);
+  assert.equal(idle.value, 5400);
+  idle.setUnit("seconds");
+  assert.equal(boxText(idle), "5400");
+});
+
+test("leaving a cores box keeps more decimals than it shows", async () => {
+  const state = fixtureState((json) => setValue(json, "leases.unleased_cores", 0.125));
+  const { session, client, timers } = await loaded({ state });
+  const cores = as(session.setting("leases.unleased_cores"), NumberModel);
+
+  assert.equal(boxText(cores), "0.13");
+  leaveBox(cores);
+  await fire(timers);
+
+  assert.equal(cores.value, 0.125);
+  assert.equal(client.patches.length, 0);
+});
+
+test("a duration turned back on comes back even when its unit shows it as 0", async () => {
+  const state = fixtureState((json) => setValue(json, "leases.idle_release_secs", 10));
+  const { session } = await loaded({ state });
+  const idle = as(session.setting("leases.idle_release_secs"), DurationModel);
+
+  idle.setUnit("hours");
+  idle.setOn(false);
+  idle.setOn(true);
+
+  assert.equal(idle.value, 10);
+  assert.equal(idle.isOn, true);
 });
 
 test("turning a duration off writes its off value", async () => {
