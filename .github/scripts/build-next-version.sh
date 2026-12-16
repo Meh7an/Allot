@@ -6,6 +6,7 @@
 # target/update/tree, raises the version in the checkout's manifests (bump-version.py; CI's
 # throwaway checkout only, never committed), builds again and copies the result to
 # target/update/next. Only this tree's own crates compile twice; every dependency is reused.
+# No update installs a pre-release, so a tree at 0.5.0-beta.1 is first built again as 0.5.0.
 #   build-next-version.sh
 set -euo pipefail
 
@@ -28,6 +29,12 @@ for exe in "${exes[@]}"; do
     [[ -f $root/target/release/$exe$ext ]] ||
         { echo "error: target/release/$exe$ext is missing: run cargo build --release --locked first" >&2; exit 1; }
 done
+version=$("$root/target/release/allot$ext" --version | awk '{ print $2 }')
+if [[ $version == *-* ]]; then
+    echo "--- building the release that $version leads to"
+    "$python" "$root/.github/scripts/bump-version.py" --release
+    cargo build --release --offline
+fi
 rm -rf "$out"
 mkdir -p "$out/tree" "$out/next"
 for exe in "${exes[@]}"; do

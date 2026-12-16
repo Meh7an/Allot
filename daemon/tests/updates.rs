@@ -20,6 +20,14 @@ use common::{ALICE_PID, Daemon, eventually, releases::ReleaseServer, send};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
+/// The newest release a build of this version is up to date with: its own, or an older one when it
+/// is a pre-release, since `releases/latest` never names one.
+const CURRENT_RELEASE: &str = if env!("CARGO_PKG_VERSION_PRE").is_empty() {
+    env!("CARGO_PKG_VERSION")
+} else {
+    "0.1.0"
+};
+
 /// The `update` object of `GET /ui/state`.
 async fn update_of(daemon: &Daemon) -> Value {
     let state: Value = daemon.get("/ui/state").await.json().await.unwrap();
@@ -116,13 +124,12 @@ async fn test_update_a_newer_release_appears_in_the_ui_state() {
 
 #[tokio::test]
 async fn test_update_the_installed_release_is_up_to_date() {
-    let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
-    let server = ReleaseServer::start(&tag).await;
+    let server = ReleaseServer::start(&format!("v{CURRENT_RELEASE}")).await;
 
     let daemon = Daemon::start_updating(Config::default(), |dir| server.options(dir)).await;
 
     let update = wait_for_state(&daemon, "up_to_date").await;
-    assert_eq!(update["latest"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(update["latest"], CURRENT_RELEASE);
     assert_eq!(update["announce"], Value::Null);
     daemon.stop().await;
 }
@@ -344,8 +351,7 @@ async fn test_update_start_runs_a_detached_update_that_outlives_a_daemon_restart
 
 #[tokio::test]
 async fn test_update_start_refuses_without_a_known_newer_release() {
-    let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
-    let server = ReleaseServer::start(&tag).await;
+    let server = ReleaseServer::start(&format!("v{CURRENT_RELEASE}")).await;
     let daemon = Daemon::start_updating(Config::default(), |dir| server.options(dir)).await;
     wait_for_state(&daemon, "up_to_date").await;
 

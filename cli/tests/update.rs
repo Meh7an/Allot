@@ -25,6 +25,13 @@ use allot_shared::{
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The newest release a build of this version is up to date with: its own, or an older one when it
+/// is a pre-release, since `releases/latest` never names one.
+const CURRENT_RELEASE: &str = if env!("CARGO_PKG_VERSION_PRE").is_empty() {
+    env!("CARGO_PKG_VERSION")
+} else {
+    "0.1.0"
+};
 
 /// A home directory with the built allot installed in it.
 struct Home(PathBuf);
@@ -199,12 +206,12 @@ fn test_check_says_how_to_install_a_newer_release() {
 #[test]
 fn test_check_reports_the_installed_release_as_up_to_date() {
     let home = Home::new("check-current");
-    let server = Server::latest(&format!("v{VERSION}"));
+    let server = Server::latest(&format!("v{CURRENT_RELEASE}"));
 
     let json = home.update(&["--check", "--json"], &server.base());
     let status: serde_json::Value = serde_json::from_str(&stdout(&json)).unwrap();
     assert_eq!(status["state"], "up_to_date");
-    assert_eq!(status["latest"], VERSION);
+    assert_eq!(status["latest"], CURRENT_RELEASE);
 
     let text = home.update(&["--check"], &server.base());
     assert!(text.status.success(), "{text:?}");
@@ -214,7 +221,7 @@ fn test_check_reports_the_installed_release_as_up_to_date() {
 #[test]
 fn test_update_with_nothing_newer_installs_nothing_and_writes_no_record() {
     let home = Home::new("nothing-newer");
-    let server = Server::latest(&format!("v{VERSION}"));
+    let server = Server::latest(&format!("v{CURRENT_RELEASE}"));
 
     let output = home.update(&[], &server.base());
 
