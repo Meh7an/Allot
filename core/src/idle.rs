@@ -117,7 +117,10 @@ pub fn quick_overruns(leases: &[Lease], now_ms: i64) -> Vec<LeaseId> {
 
 #[cfg(test)]
 mod tests {
-    use allot_shared::types::{BoundProcess, JobProfile, LeaseBinding, SessionUsage};
+    use allot_shared::{
+        platform::CLI_EXE,
+        types::{BoundProcess, JobProfile, LeaseBinding, SessionUsage},
+    };
 
     use super::*;
     use crate::test_support::{active_lease, holder, profile, raw_process, session_usage};
@@ -239,7 +242,8 @@ mod tests {
 
     #[test]
     fn test_observe_ends_a_lease_beside_a_shell_that_runs_nothing() {
-        let table = shell_table(13, &[("bash.exe", 13), ("conhost.exe", 17)]);
+        // Allot's own programs are no work of a command, on every platform.
+        let table = shell_table(13, &[("bash.exe", 13), (CLI_EXE, 17)]);
         let mut watch = IdleWatch::new();
         let leases = [waiting_shell_lease(10_200)];
         let due = run(&mut watch, &leases, &table, 27_000, 207_000, 0.1);
