@@ -2,7 +2,8 @@
 //!
 //! Every function takes a plain connection so callers decide the transaction scope. Functions
 //! that write a lease and its event do so in one transaction, so the audit trail cannot drift
-//! from the lease row.
+//! from the lease row. Functions that read a lease do too, so its size, bindings and resizes
+//! are of one moment.
 
 use std::collections::HashMap;
 
@@ -103,19 +104,21 @@ pub fn insert_lease(conn: &mut SqliteConnection, draft: &LeaseDraft) -> anyhow::
 ///
 /// Returns an error when the query fails or the row holds values the shared types reject.
 pub fn get_lease(conn: &mut SqliteConnection, id: LeaseId) -> anyhow::Result<Option<Lease>> {
-    let Some(row) = leases::table
-        .find(id.0)
-        .select(LeaseRow::as_select())
-        .first(conn)
-        .optional()?
-    else {
-        return Ok(None);
-    };
-    let mut lease = [Lease::try_from(row)?];
-    add_bindings(conn, &mut lease)?;
-    add_resizes(conn, &mut lease)?;
-    let [lease] = lease;
-    Ok(Some(lease))
+    conn.transaction(|conn| {
+        let Some(row) = leases::table
+            .find(id.0)
+            .select(LeaseRow::as_select())
+            .first(conn)
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let mut lease = [Lease::try_from(row)?];
+        add_bindings(conn, &mut lease)?;
+        add_resizes(conn, &mut lease)?;
+        let [lease] = lease;
+        Ok(Some(lease))
+    })
 }
 
 /// Returns the leases matching every filter in `query`, oldest first.
@@ -134,14 +137,16 @@ pub fn list_leases(conn: &mut SqliteConnection, query: &LeaseQuery) -> anyhow::R
     if let Some(state) = query.state {
         select = select.filter(leases::state.eq(state.as_str()));
     }
-    let mut found = select
-        .load(conn)?
-        .into_iter()
-        .map(Lease::try_from)
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    add_bindings(conn, &mut found)?;
-    add_resizes(conn, &mut found)?;
-    Ok(found)
+    conn.transaction(|conn| {
+        let mut found = select
+            .load(conn)?
+            .into_iter()
+            .map(Lease::try_from)
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        add_bindings(conn, &mut found)?;
+        add_resizes(conn, &mut found)?;
+        Ok(found)
+    })
 }
 
 /// The working directory of the newest lease of `session` that named one, which names the
@@ -1834,6 +1839,33 @@ mod tests {
             to_ram_mb: None,
             measured_ram_mb: None,
         }
+    }
+
+    #[test]
+    fn test_leases_read_during_a_resize_pair_the_size_with_its_resize() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let pool = crate::db::open_pool(&dir.path().join("allot.db")).unwrap();
+        let mut conn = pool.get().unwrap();
+        let id = active_lease(&mut conn, "s1");
+        let mut writing = pool.get().unwrap();
+        let writer = std::thread::spawn(move || {
+            let mut from = get_lease(&mut writing, id).unwrap().unwrap().profile.cores;
+            for step in 0..200_i64 {
+                let to = if step % 2 == 0 { 3.0 } else { 6.5 };
+                resize_lease(&mut writing, id, &lowered(400_000 + step, from, to)).unwrap();
+                from = to;
+            }
+        });
+        while !writer.is_finished() {
+            let one = get_lease(&mut conn, id).unwrap();
+            let listed = list_leases(&mut conn, &LeaseQuery::default()).unwrap();
+            for lease in one.iter().chain(&listed) {
+                if let Some(last) = lease.resizes.last() {
+                    assert_eq!(lease.profile.cores, last.to_cores);
+                }
+            }
+        }
+        writer.join().unwrap();
     }
 
     #[test]
