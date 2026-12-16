@@ -24,7 +24,7 @@ const PROGRAM_EXTENSIONS: [&str; 6] = [".exe", ".cmd", ".bat", ".com", ".ps1", "
 const PACKAGE_MANAGERS: [&str; 4] = ["npm", "pnpm", "yarn", "bun"];
 const SCRIPT_RUNNERS: [&str; 4] = ["uv", "poetry", "pipenv", "pdm"];
 /// Programs that run the script they read from stdin.
-const SHELLS: [&str; 7] = ["bash", "sh", "zsh", "dash", "powershell", "pwsh", "cmd"];
+pub(crate) const SHELLS: [&str; 7] = ["bash", "sh", "zsh", "dash", "powershell", "pwsh", "cmd"];
 
 // Nested shells deeper than this are not looked into; real commands never get close.
 const MAX_NESTING: usize = 4;
@@ -805,7 +805,7 @@ fn first_positional<'a>(program: &str, args: &'a [String]) -> Option<&'a str> {
 
 /// Lowercase file name of a program path without its extension: `C:\bin\Cargo.EXE` is
 /// `cargo`.
-fn program_name(word: &str) -> String {
+pub(crate) fn program_name(word: &str) -> String {
     let name = file_name(word).to_lowercase();
     PROGRAM_EXTENSIONS
         .iter()

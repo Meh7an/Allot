@@ -18,6 +18,9 @@ All notable changes to this project are documented in this file. The format foll
   and so are the `$(...)` and backticks in a body whose delimiter is not quoted.
 - The hooks no longer block a command because of a stray quote in its text: a double quote in
   `git commit -m "$(cat <<'EOF' ...)"`, or an apostrophe in a PowerShell here-string.
+- allotd no longer ends a lease as forgotten while its command runs in a shell that Claude Code
+  started before the call, when that command does its work outside the session's process tree,
+  such as in WSL.
 
 ## [0.10.0] - 2026-12-11
 

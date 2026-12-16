@@ -36,9 +36,10 @@ impl IdleWatch {
     /// Feeds one sample and returns the active leases idle for at least `after`, each with
     /// the time it went idle. A zero `after` turns the watch off.
     ///
-    /// A lease is idle while none of the commands bound to it runs or may still start, and its
-    /// holder's session stays below [`IDLE_CORES`] and [`IDLE_GPU_PCT`]. A lease no command
-    /// was bound to only needs the idle session. Any busy sample starts the wait over.
+    /// A lease is idle while none of the commands bound to it runs or may still start, no shell
+    /// that waited for one [may run it](binding::waiting_shell_may_run), and its holder's
+    /// session stays below [`IDLE_CORES`] and [`IDLE_GPU_PCT`]. A lease no command was bound to
+    /// only needs the idle session. Any busy sample starts the wait over.
     pub fn observe(
         &mut self,
         leases: &[Lease],
@@ -58,6 +59,7 @@ impl IdleWatch {
             .filter(|lease| lease.state == LeaseState::Active)
         {
             if binding::command_may_run(lease, leases, table, now_ms)
+                || binding::waiting_shell_may_run(lease, leases, table)
                 || !is_idle(&session_usage(lease, snapshot))
             {
                 continue;
@@ -194,6 +196,84 @@ mod tests {
         let mut watch = IdleWatch::new();
         let leases = [lease(bound())];
         assert!(run(&mut watch, &leases, &table(true), 10_000, 400_000, 0.0).is_empty());
+    }
+
+    /// The holder, a shell that started at `shell_start` under it, and `children` of that
+    /// shell as name and start time.
+    fn shell_table(shell_start: u64, children: &[(&str, u64)]) -> ProcessTable {
+        let session = holder(SESSION);
+        let mut processes = vec![
+            raw_process(session.pid, None, "claude.exe", 1),
+            raw_process(SHELL, Some(session.pid), "bash.exe", shell_start),
+        ];
+        processes.extend(
+            (SHELL + 1..)
+                .zip(children)
+                .map(|(pid, &(name, start))| raw_process(pid, Some(SHELL), name, start)),
+        );
+        ProcessTable::new(&processes)
+    }
+
+    /// A lease granted at `granted_at_ms` whose command was reported 6.4 s later and never got
+    /// a root.
+    fn waiting_shell_lease(granted_at_ms: i64) -> Lease {
+        Lease {
+            granted_at_ms: Some(granted_at_ms),
+            ..lease(Some(LeaseBinding {
+                tool_use_id: "toolu_01".into(),
+                bound_at_ms: granted_at_ms + 6_400,
+                root: None,
+                guard: false,
+            }))
+        }
+    }
+
+    #[test]
+    fn test_observe_keeps_a_lease_while_a_shell_older_than_the_report_runs_its_command() {
+        // Claude Code started the shell at 13 s, while the call was still streaming.
+        let table = shell_table(13, &[("bash.exe", 13), ("wsl.exe", 17)]);
+        let mut watch = IdleWatch::new();
+        let leases = [waiting_shell_lease(10_200)];
+        assert!(run(&mut watch, &leases, &table, 17_000, 400_000, 0.1).is_empty());
+    }
+
+    #[test]
+    fn test_observe_ends_a_lease_beside_a_shell_that_runs_nothing() {
+        let table = shell_table(13, &[("bash.exe", 13), ("conhost.exe", 17)]);
+        let mut watch = IdleWatch::new();
+        let leases = [waiting_shell_lease(10_200)];
+        let due = run(&mut watch, &leases, &table, 27_000, 207_000, 0.1);
+        assert_eq!(due, [(LeaseId(1), 27_000)]);
+    }
+
+    #[test]
+    fn test_observe_ends_a_lease_beside_a_shell_far_older_than_it() {
+        let table = shell_table(13, &[("node.exe", 101)]);
+        let mut watch = IdleWatch::new();
+        let leases = [waiting_shell_lease(100_200)];
+        let due = run(&mut watch, &leases, &table, 117_000, 297_000, 0.1);
+        assert_eq!(due, [(LeaseId(1), 117_000)]);
+    }
+
+    #[test]
+    fn test_observe_ends_a_lease_beside_a_shell_another_lease_runs() {
+        let table = shell_table(13, &[("wsl.exe", 17)]);
+        let other = Lease {
+            bindings: vec![LeaseBinding {
+                tool_use_id: "toolu_02".into(),
+                bound_at_ms: 13_000,
+                root: Some(BoundProcess {
+                    pid: SHELL,
+                    start_time: 13,
+                }),
+                guard: false,
+            }],
+            ..active_lease(2, SESSION, profile(1.0, 0))
+        };
+        let mut watch = IdleWatch::new();
+        let leases = [waiting_shell_lease(10_200), other];
+        let due = run(&mut watch, &leases, &table, 27_000, 207_000, 0.1);
+        assert_eq!(due, [(LeaseId(1), 27_000)]);
     }
 
     #[test]

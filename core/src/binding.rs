@@ -1,6 +1,6 @@
 //! Finding the process tree a reported command runs as.
 //!
-//! Claude Code starts every Bash and PowerShell command as a fresh direct child of the
+//! Claude Code runs every Bash and PowerShell command in its own direct child of the
 //! session's `claude.exe`: Git's `bash.exe` launcher, or `cmd.exe` running `pwsh.exe`. Hooks
 //! start short-lived children in the same second, and start times are whole seconds, so the
 //! earliest new child may be a hook. It exits within a moment, and the next sample then binds
@@ -12,6 +12,9 @@
 //! Calls of one lease reported within a second of each other may swap roots, which keeps both
 //! under that lease.
 //!
+//! A shell may also be started before its command is reported, to wait for it. No rule here
+//! takes such a shell as a root; [`waiting_shell_may_run`] only tells that it may be at work.
+//!
 //! `allot guard` reports its own process as the root of the command it starts, so a guard
 //! binding has its root from the start, keeps it, and ends with it.
 
@@ -20,7 +23,11 @@ use allot_shared::{
     types::{BoundProcess, Holder, Lease, LeaseBinding, LeaseState},
 };
 
-use crate::{ancestry::ProcessNode, process::ProcessTable};
+use crate::{
+    ancestry::ProcessNode,
+    classifier::{SHELLS, program_name},
+    process::ProcessTable,
+};
 
 /// How long after the report a new child of the holder may still be the command's root.
 /// Later children are other commands the session ran while it held the lease.
@@ -39,6 +46,10 @@ pub const START_TOLERANCE_MS: i64 = if cfg!(target_os = "linux") {
 } else {
     1_000
 };
+
+/// How long before its lease was granted a shell may have started and still be the one that
+/// runs a command of the lease.
+pub const WAITING_SHELL_MS: i64 = 60_000;
 
 /// Where a lease's command stands after looking at one process table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,11 +102,14 @@ impl Claims {
         claims
     }
 
-    fn allows(&self, node: &ProcessNode) -> bool {
-        !self
-            .taken
+    fn takes(&self, node: &ProcessNode) -> bool {
+        self.taken
             .iter()
             .any(|root| root.pid == node.pid && root.start_time == node.start_time)
+    }
+
+    fn allows(&self, node: &ProcessNode) -> bool {
+        !self.takes(node)
             && self
                 .next_report_ms
                 .is_none_or(|next| started_before(node, next))
@@ -177,6 +191,40 @@ pub fn command_runs(lease: &Lease, leases: &[Lease], table: &ProcessTable, now_m
     })
 }
 
+/// Whether a shell of `lease`'s holder that [`resolve`] cannot tie to a report may be running
+/// a command of the lease, one of `leases`.
+///
+/// Claude Code starts a shell when a call begins to stream and hands it the command once the
+/// call is let through, so the command's shell can be older than its report by as long as that
+/// took.
+///
+/// A shell counts while it started at most [`WAITING_SHELL_MS`] before the grant, no other
+/// binding claims it, and a process under it started since the grant and later than the shell:
+/// a shell that only waits starts its processes at once.
+pub fn waiting_shell_may_run(lease: &Lease, leases: &[Lease], table: &ProcessTable) -> bool {
+    let Some(granted_at_ms) = lease.granted_at_ms else {
+        return false;
+    };
+    let Some(report) = lease.bindings.iter().rfind(|binding| !binding.guard) else {
+        return false;
+    };
+    if !table.is_running(lease.holder.pid, lease.holder.pid_start_time) {
+        return false;
+    }
+    let claims = Claims::of(leases, lease, report);
+    let earliest_ms = granted_at_ms.saturating_sub(WAITING_SHELL_MS);
+    table.children(lease.holder.pid).any(|shell| {
+        SHELLS.contains(&program_name(&shell.name).as_str())
+            && !started_before(shell, earliest_ms)
+            && !claims.takes(shell)
+            && descendants(table, shell.pid).any(|node| {
+                !is_excluded(&node.name)
+                    && node.start_time > shell.start_time
+                    && !started_before(node, granted_at_ms)
+            })
+    })
+}
+
 /// The busiest descendant of `holder` by `load`, for showing what a lease with no bound root
 /// is doing. Never a kill target: nothing ties it to the lease's command.
 ///
@@ -193,9 +241,7 @@ where
         return None;
     }
     let mut busiest: Option<(&ProcessNode, f32)> = None;
-    let mut pending: Vec<&ProcessNode> = table.children(holder.pid).collect();
-    while let Some(node) = pending.pop() {
-        pending.extend(table.children(node.pid));
+    for node in descendants(table, holder.pid) {
         if is_excluded(&node.name) {
             continue;
         }
@@ -205,6 +251,16 @@ where
         }
     }
     busiest.map(|(node, _)| node)
+}
+
+/// Every process under the process `pid`, in no particular order.
+fn descendants(table: &ProcessTable, pid: u32) -> impl Iterator<Item = &ProcessNode> {
+    let mut pending: Vec<&ProcessNode> = table.children(pid).collect();
+    std::iter::from_fn(move || {
+        let node = pending.pop()?;
+        pending.extend(table.children(node.pid));
+        Some(node)
+    })
 }
 
 /// Whether `node` started early enough before `cutoff_ms` that it cannot belong to a command
