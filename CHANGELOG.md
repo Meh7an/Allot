@@ -30,10 +30,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
-- The `resource-guard` skill has Claude name `min_ram_mb`, at about half the RAM it asks for, on
-  builds, test runs and other commands it can narrow. When the grant is short it narrows the
-  command and says so in one line, and a command it cannot narrow waits for all its RAM. Builds
-  and tests may therefore start with fewer parallel jobs where they queued before.
+- The `resource-guard` skill has Claude name `min_ram_mb` only when `can_fit` says a build, test
+  run or other command it can narrow would wait for RAM, at about half the RAM requested. When
+  the grant is short it narrows the command and says so in one line, and a command it cannot
+  narrow waits for all its RAM. Builds and tests may therefore start with fewer parallel jobs
+  where they queued before.
 - The database gains three migrations for RAM sizes and each lease's memory peak. Going back to
   0.10.0 was not tried; reset the database if its allotd refuses it (see the runbook).
 - The hooks also check the commands in a `$(...)` inside double quotes, and in bash backticks
@@ -41,9 +42,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
-- On GNOME and KDE, leaving a number box that shows a rounded value no longer saves the rounded
-  number: 5533 MB shown in GB became 5120 MB, and 100 s shown in minutes became 120 s. Memory in
-  GB and durations in minutes and hours show two decimals.
+- Leaving a number box in Settings that shows a rounded value no longer saves the rounded
+  number. On GNOME and KDE 5533 MB shown in GB became 5120 MB and 100 s shown in minutes 120 s,
+  and their boxes now show two decimals there; in the Windows tray app 5533 MB became 5530 MB.
 - A pinned job's number box in Settings on macOS, GNOME and KDE no longer puts the old number
   back after an edit is saved.
 - `GET /leases` and `list_leases` no longer pair a lease's new resize with its size from before

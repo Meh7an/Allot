@@ -89,9 +89,10 @@ pub struct ProfileParams {
     pub min_cores: Option<f32>,
     /// The least RAM in MB the job can start with, above 0 and at most its RAM; goes with any
     /// form (default: the class or preset's, if it has one; otherwise RAM fits whole).
-    /// Give it, at about half of ram_mb, for every command you can narrow to fewer jobs or
-    /// threads, and no other; when profile.ram_mb, the grant, is less than asked, lower its -j
-    /// or --test-threads to fit.
+    /// Leave it out by default: history never lowers a request below it. For a command you can
+    /// narrow to fewer jobs or threads, call can_fit without it first, and give it only when a
+    /// reason starts "RAM:", at about half the MB requested there; when the reasons then say
+    /// "granted X of Y GB RAM", lower its -j or --test-threads to fit.
     #[serde(default)]
     pub min_ram_mb: Option<u64>,
 }

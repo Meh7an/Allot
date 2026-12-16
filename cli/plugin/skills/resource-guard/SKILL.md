@@ -124,36 +124,34 @@ cores. Set it when this command differs:
 - **A single-threaded job** (one script, one compiler or linker process) needs only 1 core:
   ask for a custom profile with `cores: 1` instead of a class whose minimum is higher.
 
-**RAM** shrinks only when a minimum is named. Name `min_ram_mb`, at about half of `ram_mb`, on
-every command you can narrow to fewer jobs or threads, such as a build or a test run; leave it
-out otherwise. A class or preset can also carry its own (`allot classes` does not show it), so
-compare every grant with what you asked, one that started after a wait too. When the grant has
-less RAM:
+**RAM** shrinks only when a minimum is named. Leave `min_ram_mb` out by default, since history
+never lowers a request below a named one. For a command you can narrow, such as a build or a
+test run, call `can_fit` without it first, and name it only when a reason starts "RAM:": about
+half the MB requested there, at most the profile's `ram_mb`. A class or preset can carry its
+own (`allot classes` does not show it). Only reasons saying "granted X of Y GB RAM" mean a
+short grant, after a wait too; a smaller `profile.ram_mb` alone can be history's. Then:
 
-- **Narrow the command to fit it** before you run it, since nothing holds a command to its grant
-  (only Linux can be set to throttle it) and one that ignores it can exhaust the machine. Lower
-  its parallelism in proportion (`cargo build -j 4`, `cargo test -j 4 -- --test-threads=4`,
-  `make -j4`), and tell the user in one line.
-- **If it cannot be narrowed,** release the lease and acquire again as a custom profile of what
-  you asked for, with `min_ram_mb` equal to `ram_mb`, so it waits for all of it.
+- **Narrow the command to fit it:** by default nothing holds it to the grant, so one that
+  ignores it can exhaust the machine. Lower its parallelism to match (`cargo build -j 4`,
+  `cargo test -j 4 -- --test-threads=4`, `make -j4`), and tell the user in one line.
+- **If it cannot be narrowed,** release the lease and acquire a custom profile with `ram_mb`
+  and `min_ram_mb` both at the reason's Y, to wait for all of it.
 
 ## The loop: check, lease, run, release
 
 1. **Classify** the command (above). Light: just run it.
-2. **Optionally check** with `can_fit` (same profile, `kind`, and the command as
-   `label`) when the answer changes what you do, for example to choose between a full build
-   now and a narrower one (`-p <crate>`), or to tell the user up front that the machine is
-   busy. It changes nothing and holds no place in the queue.
+2. **Check** with `can_fit` (same profile, `kind`, `cwd`, and the command as `label`) when the
+   answer changes what you do: naming `min_ram_mb`, running a narrower command (`-p <crate>`),
+   or warning the user of a busy machine. It changes nothing and holds no place.
 3. **Acquire**: `acquire_lease` with a profile sized as in "Sizing the lease" (`class`,
    `preset`, or custom), `min_cores` when the class or preset's minimum does not suit the
-   command, `min_ram_mb` when the command can be narrowed (see "Starting with fewer cores or
-   less RAM"), and `label` set to the exact command, for example `cargo test -p allot-core`.
-   `wait_secs` defaults to 60, at most 120. When the command runs somewhere other than the
-   session's directory, pass that directory as `cwd`.
-4. **Run** the command only when the result's `state` is `active`, narrowed first when
-   `profile.ram_mb` is less than you asked. A `queued` result keeps its place: follow "Waiting
-   on a queued lease" below. Never acquire a second lease for the same work while one is
-   queued.
+   command, `min_ram_mb` only as step 2 found (see "Starting with fewer cores or less RAM"),
+   and `label` set to the exact command, for example `cargo test -p allot-core`. `wait_secs`
+   defaults to 60, at most 120. When the command runs somewhere other than the session's
+   directory, pass that directory as `cwd`.
+4. **Run** the command only when the result's `state` is `active`, narrowed first after a short
+   RAM grant. A `queued` result keeps its place: follow "Waiting on a queued lease" below.
+   Never acquire a second lease for the same work while one is queued.
 5. **Release** with `release_lease` as soon as the heavy command (or a tight batch of them,
    such as build then test) finishes, whether it passed, failed, or was cancelled. Do not hold
    a lease while you read output, think, or edit for more than a minute or two; acquire again
