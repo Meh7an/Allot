@@ -9,10 +9,11 @@
 //! by then or leaves the head enough room at that time.
 //!
 //! A normal lease with a minimum shrinks to fit: when its cores are not all free it starts on
-//! what is, down to its `min_cores`, and holds only those. The head waits only until its
-//! minimum fits, and a backfilled lease that would still run then may take only what the head
-//! leaves. Benchmarks and leases from before minimums were recorded never shrink; RAM, GPU and
-//! VRAM never do.
+//! what is, down to its `min_cores`, and holds only those. Its RAM shrinks the same way, down to
+//! its `min_ram_mb`, when the request, class or preset named one. The head waits only until its
+//! minimums fit, and a backfilled lease that would still run then may take only what the head
+//! leaves. Benchmarks and leases from before minimums were recorded never shrink; GPU and VRAM
+//! never do.
 //!
 //! A running normal lease with a minimum may also be resized: lowered to what it measures by
 //! [`crate::resize`], never below its `min_cores`, so the room it gave back goes to the queue on
@@ -36,7 +37,7 @@ use allot_shared::{
 };
 
 use crate::{
-    admission::{self, Extra, Room, Running},
+    admission::{self, Extra, Minimum, Room, Running},
     benchmark::{Quiet, QuietLimits, QuietWindow},
     meter::{MeteredRun, RunMeter, ScopeUsage},
 };
@@ -98,8 +99,8 @@ pub struct Transition {
     pub to: LeaseState,
     /// Why, for the audit trail.
     pub reason: String,
-    /// The cores a grant shrank the lease to; `None` when it keeps the cores it asked for.
-    pub granted_cores: Option<f32>,
+    /// The profile a grant shrank the lease to; `None` when it keeps all it asked for.
+    pub shrunk_to: Option<JobProfile>,
 }
 
 /// Requests the ledger refuses.
@@ -158,8 +159,8 @@ struct Candidate<'a> {
     profile: &'a JobProfile,
     /// Cores declared before history lowered them, held for a while after the grant.
     declared_cores: Option<f32>,
-    /// The fewest cores it may start with.
-    min_cores: f32,
+    /// The least it may start with.
+    minimum: Minimum,
     kind: LeaseKind,
     label: String,
     requested_at_ms: i64,
@@ -167,7 +168,7 @@ struct Candidate<'a> {
 
 #[derive(Debug, Default)]
 struct Decision {
-    /// What the candidate is granted, its cores possibly shrunk; `None` while it waits.
+    /// What the candidate is granted, possibly shrunk; `None` while it waits.
     grant: Option<JobProfile>,
     reasons: Vec<String>,
     /// Where a waiting benchmark stands.
@@ -614,7 +615,7 @@ impl Ledger {
             let Some(lease) = self.leases.iter_mut().find(|lease| lease.id == id) else {
                 continue;
             };
-            let note = shrink_note(profile.cores, lease.asked_profile().cores);
+            let note = shrink_note(&profile, &lease.asked_profile());
             lease.state = LeaseState::Active;
             lease.granted_at_ms = Some(now_ms);
             lease.profile = profile;
@@ -635,7 +636,7 @@ impl Ledger {
                 id,
                 to: LeaseState::Active,
                 reason,
-                granted_cores: note.map(|_| profile.cores),
+                shrunk_to: note.map(|_| profile),
             });
         }
         self.mark_overlaps();
@@ -666,26 +667,28 @@ impl Ledger {
 
     /// Whether a new request for `profile` would start now if it joined the back of the
     /// queue, with the reasons when it would not. A request that would start with fewer
-    /// cores than `profile` asks for, down to `min_cores`, says how many.
+    /// cores or less RAM than `profile` asks for, down to `min_cores` and `min_ram_mb`, says how
+    /// much; without a minimum a resource fits whole.
     ///
     /// The wait estimate assumes active leases end when expected. It is `None` when the wait
     /// depends on the queue rather than on resources, or the request can never fit.
     pub fn can_fit(
         &self,
         profile: &JobProfile,
-        min_cores: f32,
+        min_cores: Option<f32>,
+        min_ram_mb: Option<u64>,
         kind: LeaseKind,
         snapshot: &Snapshot,
         now_ms: i64,
     ) -> Verdict {
-        let min_cores = start_minimum(kind, profile, Some(min_cores));
+        let minimum = Minimum::of(kind, profile, min_cores, min_ram_mb);
         let mut candidates = self.queued_candidates();
         let queued_ahead = candidates.len();
         candidates.push(Candidate {
             id: None,
             profile,
             declared_cores: None,
-            min_cores,
+            minimum,
             kind,
             label: "this request".to_owned(),
             requested_at_ms: now_ms,
@@ -696,9 +699,7 @@ impl Ledger {
             .unwrap_or_default();
         let mut reasons = decision.reasons;
         if let Some(granted) = decision.grant {
-            reasons.extend(
-                shrink_note(granted.cores, profile.cores).map(|note| format!("would be {note}")),
-            );
+            reasons.extend(shrink_note(&granted, profile).map(|note| format!("would be {note}")));
             return fitting(reasons);
         }
         if queued_ahead > 0 {
@@ -708,7 +709,7 @@ impl Ledger {
             fits: false,
             reasons,
             wait_estimate_secs: self
-                .wait_estimate(profile, min_cores, kind, now_ms, snapshot, now_ms),
+                .wait_estimate(profile, &minimum, kind, now_ms, snapshot, now_ms),
             benchmark: decision.progress,
         }
     }
@@ -719,7 +720,7 @@ impl Ledger {
     pub fn verdict_for(&self, id: LeaseId, snapshot: &Snapshot, now_ms: i64) -> Option<Verdict> {
         let lease = self.leases.iter().find(|lease| lease.id == id)?;
         if lease.state != LeaseState::Queued {
-            let note = shrink_note(lease.profile.cores, lease.asked_profile().cores);
+            let note = shrink_note(&lease.profile, &lease.asked_profile());
             return Some(fitting(note.into_iter().collect()));
         }
         let position = self
@@ -735,8 +736,7 @@ impl Ledger {
         let mut reasons = decision.reasons;
         if let Some(granted) = decision.grant {
             reasons.extend(
-                shrink_note(granted.cores, lease.profile.cores)
-                    .map(|note| format!("would be {note}")),
+                shrink_note(&granted, &lease.profile).map(|note| format!("would be {note}")),
             );
             return Some(fitting(reasons));
         }
@@ -745,7 +745,7 @@ impl Ledger {
         }
         let wait_estimate_secs = self.wait_estimate(
             &lease.profile,
-            start_minimum(lease.kind, &lease.profile, lease.min_cores),
+            &lease_minimum(lease),
             lease.kind,
             lease.requested_at_ms,
             snapshot,
@@ -814,7 +814,7 @@ impl Ledger {
                 id: lease.id,
                 to: LeaseState::Expired,
                 reason,
-                granted_cores: None,
+                shrunk_to: None,
             });
             false
         });
@@ -861,7 +861,7 @@ impl Ledger {
                 id: Some(lease.id),
                 profile: &lease.profile,
                 declared_cores: lease.declared_cores,
-                min_cores: start_minimum(lease.kind, &lease.profile, lease.min_cores),
+                minimum: lease_minimum(lease),
                 kind: lease.kind,
                 label: format!("lease {}", lease.id.0),
                 requested_at_ms: lease.requested_at_ms,
@@ -957,7 +957,7 @@ impl Ledger {
                 quiet = Some(status);
             }
         }
-        let fit = match pass.room.fit(candidate.profile, candidate.min_cores) {
+        let fit = match pass.room.fit(candidate.profile, &candidate.minimum) {
             Ok(granted) if reasons.is_empty() => Some(granted),
             Ok(_) => None,
             Err(shortfalls) => {
@@ -973,17 +973,17 @@ impl Ledger {
                 spare,
             } = &mut pass.hold
             {
-                let asked_cores = candidate.profile.cores;
-                let ends_ms = now_ms.saturating_add(admission::est_ms(&granted, asked_cores));
+                let ends_ms = now_ms.saturating_add(admission::est_ms(&granted, candidate.profile));
                 // A lease still running when the head starts may only take what the head
                 // leaves; shrinking further only makes it end later, so this stays true.
                 if ends_ms > *at_ms {
-                    let Ok(beside) = spare.fit(candidate.profile, candidate.min_cores) else {
+                    let Ok(beside) = spare.fit(candidate.profile, &candidate.minimum) else {
                         return blocked(vec![format!(
                             "starting now would delay {label}, queued ahead"
                         )]);
                     };
                     granted.cores = granted.cores.min(beside.cores);
+                    granted.ram_mb = granted.ram_mb.min(beside.ram_mb);
                     spare.reserve(&granted);
                 }
             }
@@ -999,7 +999,7 @@ impl Ledger {
             }
             pass.running.push(Running {
                 extra,
-                ..Running::starting(now_ms, &granted, candidate.profile.cores)
+                ..Running::starting(now_ms, &granted, candidate.profile)
             });
             if !low_impact {
                 pass.draining += 1;
@@ -1026,12 +1026,12 @@ impl Ledger {
                     pass.room,
                     &pass.running,
                     candidate.profile,
-                    candidate.min_cores,
+                    &candidate.minimum,
                     now_ms,
                 ) {
                     Some((at_ms, mut spare)) => {
                         // The head starts as soon as its minimum fits, with what is free then.
-                        if let Ok(granted) = spare.fit(candidate.profile, candidate.min_cores) {
+                        if let Ok(granted) = spare.fit(candidate.profile, &candidate.minimum) {
                             spare.reserve(&granted);
                         }
                         Hold::Shadow {
@@ -1059,7 +1059,7 @@ impl Ledger {
     fn wait_estimate(
         &self,
         profile: &JobProfile,
-        min_cores: f32,
+        minimum: &Minimum,
         kind: LeaseKind,
         requested_at_ms: i64,
         snapshot: &Snapshot,
@@ -1086,7 +1086,7 @@ impl Ledger {
             return Some(admission::ms_to_secs_ceil(wait_ms)).filter(|&secs| secs > 0);
         }
         let room = Room::measure(snapshot, &active, self.settings.headroom_pct);
-        admission::wait_estimate_secs(room, &running, profile, min_cores, now_ms)
+        admission::wait_estimate_secs(room, &running, profile, minimum, now_ms)
             .filter(|&secs| secs > 0)
     }
 }
@@ -1161,14 +1161,14 @@ fn grant_reason(limits: &QuietLimits, quiet: Option<Quiet>) -> String {
     }
 }
 
-/// The fewest cores a request of `kind` for `profile` may start with: all of them for a
-/// benchmark, which keeps its full request so measurements stay comparable, and for a lease
-/// from before minimums were recorded, which has no `min_cores`.
-fn start_minimum(kind: LeaseKind, profile: &JobProfile, min_cores: Option<f32>) -> f32 {
-    match (kind, min_cores) {
-        (LeaseKind::Normal, Some(min_cores)) => min_cores.min(profile.cores),
-        _ => profile.cores,
-    }
+/// The least the queued `lease` may start with, from the minimums it recorded.
+fn lease_minimum(lease: &Lease) -> Minimum {
+    Minimum::of(
+        lease.kind,
+        &lease.profile,
+        lease.min_cores,
+        lease.min_ram_mb,
+    )
 }
 
 /// `cores` rounded down to a tenth, as [`Room::fit`] rounds a shrunk grant, so a 3.9999
@@ -1177,10 +1177,25 @@ fn floor_to_tenth(cores: f64) -> f32 {
     (((cores + EPSILON) * 10.0).floor() / 10.0) as f32
 }
 
-/// "granted 3.8 of 4.0 cores" when a grant of `granted` cores shrank a request for `asked`,
-/// or `None` when it did not.
-fn shrink_note(granted: f32, asked: f32) -> Option<String> {
-    (granted < asked).then(|| format!("granted {granted:.1} of {asked:.1} cores"))
+/// "granted 3.8 of 4.0 cores and 2.0 of 4.0 GB RAM" when `granted` shrank a request for
+/// `asked`, naming only what shrank, or `None` when nothing did.
+fn shrink_note(granted: &JobProfile, asked: &JobProfile) -> Option<String> {
+    let cores = (granted.cores < asked.cores)
+        .then(|| format!("{:.1} of {:.1} cores", granted.cores, asked.cores));
+    let ram = (granted.ram_mb < asked.ram_mb).then(|| ram_share(granted.ram_mb, asked.ram_mb));
+    let shrunk: Vec<String> = cores.into_iter().chain(ram).collect();
+    (!shrunk.is_empty()).then(|| format!("granted {}", shrunk.join(" and ")))
+}
+
+/// "2.0 of 4.0 GB RAM", or in MB when both round to the same tenth of a GB.
+fn ram_share(granted_mb: u64, asked_mb: u64) -> String {
+    let gb = |mb: u64| format!("{:.1}", mb as f64 / 1_024.0);
+    let (granted, asked) = (gb(granted_mb), gb(asked_mb));
+    if granted == asked {
+        format!("{granted_mb} of {asked_mb} MB RAM")
+    } else {
+        format!("{granted} of {asked} GB RAM")
+    }
 }
 
 /// Whether a lease of `kind` and `profile` runs beside a benchmark.
@@ -1309,7 +1324,7 @@ mod tests {
 
     fn can_fit_benchmark(ledger: &Ledger, now_ms: i64) -> Verdict {
         let kind = LeaseKind::BenchmarkExclusive;
-        ledger.can_fit(&profile(1.0, 1_000), 1.0, kind, &idle(), now_ms)
+        ledger.can_fit(&profile(1.0, 1_000), None, None, kind, &idle(), now_ms)
     }
 
     fn granted(transitions: &[Transition]) -> Vec<i64> {
@@ -1431,7 +1446,14 @@ mod tests {
         enqueue(&mut ledger, 5, 2.0, 600, 0);
         assert_eq!(granted(&ledger.tick(1_000, &idle(), &alive())), [3, 4]);
 
-        let verdict = ledger.can_fit(&timed(2.0, 600), 2.0, LeaseKind::Normal, &idle(), 1_000);
+        let verdict = ledger.can_fit(
+            &timed(2.0, 600),
+            None,
+            None,
+            LeaseKind::Normal,
+            &idle(),
+            1_000,
+        );
         assert!(!verdict.fits);
         assert!(has_reason(&verdict, "delay lease 2"), "{verdict:?}");
     }
@@ -1783,7 +1805,8 @@ mod tests {
         assert!(granted(&ledger.tick(20_000, &idle(), &alive())).is_empty());
         let waiting = ledger.can_fit(
             &profile(1.0, 1_000),
-            1.0,
+            None,
+            None,
             LeaseKind::Normal,
             &idle(),
             20_000,
@@ -1805,7 +1828,8 @@ mod tests {
 
         let held = ledger.can_fit(
             &profile(1.0, 1_000),
-            1.0,
+            None,
+            None,
             LeaseKind::Normal,
             &idle(),
             41_000,
@@ -1903,7 +1927,8 @@ mod tests {
 
         let verdict = ledger.can_fit(
             &profile(8.0, 1_000),
-            8.0,
+            None,
+            None,
             LeaseKind::Normal,
             &idle(),
             100_000,
@@ -1916,14 +1941,28 @@ mod tests {
         );
         assert_eq!(verdict.wait_estimate_secs, Some(200));
 
-        let small = ledger.can_fit(&timed(1.0, 30), 1.0, LeaseKind::Normal, &idle(), 100_000);
+        let small = ledger.can_fit(
+            &timed(1.0, 30),
+            None,
+            None,
+            LeaseKind::Normal,
+            &idle(),
+            100_000,
+        );
         assert_eq!((small.fits, small.wait_estimate_secs), (true, None));
     }
 
     #[test]
     fn test_can_fit_never_fitting_request_has_no_estimate() {
         let ledger = Ledger::new(settings());
-        let verdict = ledger.can_fit(&profile(64.0, 1_000), 64.0, LeaseKind::Normal, &idle(), 0);
+        let verdict = ledger.can_fit(
+            &profile(64.0, 1_000),
+            None,
+            None,
+            LeaseKind::Normal,
+            &idle(),
+            0,
+        );
         assert!(!verdict.fits);
         assert!(has_reason(&verdict, REASON_BEYOND_LEASES), "{verdict:?}");
         assert_eq!(verdict.wait_estimate_secs, None);
@@ -1936,12 +1975,26 @@ mod tests {
         // A Mac at normal pressure with a model wired: only 12000 of the 31000 MB used is held.
         machine.memory.used_mb = 31_000;
         machine.memory.reclaimable_mb = 19_000;
-        let verdict = ledger.can_fit(&profile(4.0, 4_096), 4.0, LeaseKind::Normal, &machine, 0);
+        let verdict = ledger.can_fit(
+            &profile(4.0, 4_096),
+            None,
+            None,
+            LeaseKind::Normal,
+            &machine,
+            0,
+        );
         assert!(verdict.fits, "{verdict:?}");
 
         // Under pressure the same machine reclaims nothing, and no lease can make room.
         machine.memory.reclaimable_mb = 0;
-        let verdict = ledger.can_fit(&profile(4.0, 4_096), 4.0, LeaseKind::Normal, &machine, 0);
+        let verdict = ledger.can_fit(
+            &profile(4.0, 4_096),
+            None,
+            None,
+            LeaseKind::Normal,
+            &machine,
+            0,
+        );
         assert!(!verdict.fits);
         assert!(has_reason(&verdict, REASON_BEYOND_LEASES), "{verdict:?}");
         assert_eq!(verdict.wait_estimate_secs, None);
@@ -1960,7 +2013,7 @@ mod tests {
             id: LeaseId(id),
             to: LeaseState::Expired,
             reason: "no heartbeat for 60s".into(),
-            granted_cores: None,
+            shrunk_to: None,
         });
         assert_eq!(transitions, expired);
         assert!(ledger.leases().is_empty());
@@ -1992,7 +2045,7 @@ mod tests {
             id: LeaseId(1),
             to: LeaseState::Expired,
             reason: "holder process exited".into(),
-            granted_cores: None,
+            shrunk_to: None,
         };
         assert_eq!(transitions[0], reaped);
         assert_eq!(granted(&transitions), [2]);
@@ -2234,7 +2287,7 @@ mod tests {
         let transitions = ledger.tick(1_000, &idle(), &alive());
         assert_eq!(granted(&transitions), [2]);
         assert_eq!(transitions[0].reason, "granted 6.4 of 8.0 cores");
-        assert!(approx(transitions[0].granted_cores.unwrap(), 6.4));
+        assert!(approx(transitions[0].shrunk_to.unwrap().cores, 6.4));
         assert!(approx(cores_of(&ledger, 2), 6.4));
         let lease = &ledger.leases()[1];
         assert_eq!(lease.asked_cores, Some(8.0));
@@ -2253,7 +2306,7 @@ mod tests {
             .unwrap();
         let transitions = ledger.tick(0, &idle(), &alive());
         assert_eq!(transitions[0].reason, "granted");
-        assert_eq!(transitions[0].granted_cores, None);
+        assert_eq!(transitions[0].shrunk_to, None);
         assert_eq!(cores_of(&ledger, 1), 8.0);
     }
 
@@ -2290,7 +2343,7 @@ mod tests {
         let ledger = Ledger::new(settings());
         // Half the machine is busy outside leases: 6.4 of 14.4 cores are free.
         let kind = LeaseKind::BenchmarkExclusive;
-        let verdict = ledger.can_fit(&profile(8.0, 1_000), 4.0, kind, &busy(), 0);
+        let verdict = ledger.can_fit(&profile(8.0, 1_000), Some(4.0), None, kind, &busy(), 0);
         assert!(!verdict.fits);
         assert!(
             has_reason(&verdict, "cores: 8.0 requested, 6.4 free"),
@@ -2391,10 +2444,24 @@ mod tests {
         enqueue(&mut ledger, 1, 8.0, 300, 0);
         ledger.tick(0, &idle(), &alive());
 
-        let verdict = ledger.can_fit(&profile(8.0, 1_000), 4.0, LeaseKind::Normal, &idle(), 0);
+        let verdict = ledger.can_fit(
+            &profile(8.0, 1_000),
+            Some(4.0),
+            None,
+            LeaseKind::Normal,
+            &idle(),
+            0,
+        );
         assert!(verdict.fits);
         assert_eq!(verdict.reasons, ["would be granted 6.4 of 8.0 cores"]);
-        let verdict = ledger.can_fit(&profile(8.0, 1_000), 8.0, LeaseKind::Normal, &idle(), 0);
+        let verdict = ledger.can_fit(
+            &profile(8.0, 1_000),
+            None,
+            None,
+            LeaseKind::Normal,
+            &idle(),
+            0,
+        );
         assert!(!verdict.fits);
     }
 
@@ -2417,6 +2484,279 @@ mod tests {
             has_reason(&verdict, "1 other lease(s) still active"),
             "{verdict:?}"
         );
+    }
+
+    /// A normal 2-core lease asking for `ram_mb` that may start with as little as `min_ram_mb`.
+    fn ram_shrinkable(id: i64, ram_mb: u64, min_ram_mb: u64, est_secs: u64) -> Lease {
+        let asked = JobProfile {
+            est_secs,
+            ..profile(2.0, ram_mb)
+        };
+        Lease {
+            asked_ram_mb: Some(ram_mb),
+            min_ram_mb: Some(min_ram_mb),
+            ..shrinkable(id, asked, 2.0, 0)
+        }
+    }
+
+    /// A ledger whose lease 1 holds `cores` and 23,200 MB for 300 s: 6,291 of the 29,491 MB
+    /// usable are free, 6,144 in whole steps.
+    fn short_of_ram(cores: f32) -> Ledger {
+        let mut ledger = Ledger::new(settings());
+        let holding = queued_lease(1, "x", profile(cores, 23_200), LeaseKind::Normal, 0);
+        ledger.enqueue(holding).unwrap();
+        assert_eq!(granted(&ledger.tick(0, &idle(), &alive())), [1]);
+        ledger
+    }
+
+    fn ram_of(ledger: &Ledger, id: i64) -> u64 {
+        let mut leases = ledger.leases().iter();
+        let lease = leases.find(|lease| lease.id.0 == id).unwrap();
+        lease.profile.ram_mb
+    }
+
+    #[test]
+    fn test_head_shrinks_to_the_free_ram() {
+        let mut ledger = short_of_ram(2.0);
+        ledger
+            .enqueue(ram_shrinkable(2, 8_192, 2_048, 300))
+            .unwrap();
+
+        let transitions = ledger.tick(1_000, &idle(), &alive());
+        assert_eq!(granted(&transitions), [2]);
+        assert_eq!(transitions[0].reason, "granted 6.0 of 8.0 GB RAM");
+        let shrunk_to = transitions[0].shrunk_to.unwrap();
+        assert_eq!((shrunk_to.cores, shrunk_to.ram_mb), (2.0, 6_144));
+        assert_eq!(ram_of(&ledger, 2), 6_144);
+        assert_eq!(ledger.leases()[1].asked_profile().ram_mb, 8_192);
+        let verdict = ledger.verdict_for(LeaseId(2), &idle(), 1_000).unwrap();
+        assert_eq!(verdict.reasons, ["granted 6.0 of 8.0 GB RAM"]);
+    }
+
+    #[test]
+    fn test_head_shrinks_both_cores_and_ram() {
+        let mut ledger = short_of_ram(8.0);
+        ledger
+            .enqueue(Lease {
+                asked_ram_mb: Some(8_192),
+                min_ram_mb: Some(2_048),
+                ..shrinkable(2, profile(8.0, 8_192), 4.0, 0)
+            })
+            .unwrap();
+        let transitions = ledger.tick(1_000, &idle(), &alive());
+        assert_eq!(
+            transitions[0].reason,
+            "granted 6.4 of 8.0 cores and 6.0 of 8.0 GB RAM"
+        );
+        assert!(approx(cores_of(&ledger, 2), 6.4));
+        assert_eq!(ram_of(&ledger, 2), 6_144);
+    }
+
+    #[test]
+    fn test_request_below_its_ram_minimum_waits() {
+        let mut ledger = short_of_ram(2.0);
+        ledger
+            .enqueue(ram_shrinkable(2, 8_192, 7_000, 300))
+            .unwrap();
+
+        assert!(granted(&ledger.tick(1_000, &idle(), &alive())).is_empty());
+        let verdict = ledger.verdict_for(LeaseId(2), &idle(), 1_000).unwrap();
+        assert!(
+            has_reason(
+                &verdict,
+                "RAM: 8192 MB requested (at least 7000), 6291 MB free"
+            ),
+            "{verdict:?}"
+        );
+        assert_eq!(verdict.wait_estimate_secs, Some(299));
+        assert_eq!(ram_of(&ledger, 2), 8_192);
+    }
+
+    #[test]
+    fn test_ram_without_a_minimum_fits_whole_or_waits() {
+        let mut ledger = short_of_ram(2.0);
+        // Its cores may shrink, which says nothing about its RAM.
+        ledger
+            .enqueue(shrinkable(2, profile(8.0, 8_192), 1.0, 0))
+            .unwrap();
+        assert!(granted(&ledger.tick(1_000, &idle(), &alive())).is_empty());
+        let verdict = ledger.verdict_for(LeaseId(2), &idle(), 1_000).unwrap();
+        assert!(
+            has_reason(&verdict, "RAM: 8192 MB requested, 6291 MB free"),
+            "{verdict:?}"
+        );
+    }
+
+    #[test]
+    fn test_benchmark_never_shrinks_its_ram() {
+        let kind = LeaseKind::BenchmarkExclusive;
+        let loaded = snapshot(0.0, 23_200, None);
+        let whole = "RAM: 8192 MB requested, 6291 MB free";
+        let asked = profile(2.0, 8_192);
+        let verdict = Ledger::new(settings()).can_fit(&asked, None, Some(1_024), kind, &loaded, 0);
+        assert!(has_reason(&verdict, whole), "{verdict:?}");
+
+        let mut ledger = Ledger::new(settings());
+        ledger
+            .enqueue(Lease {
+                kind,
+                ..ram_shrinkable(1, 8_192, 1_024, 300)
+            })
+            .unwrap();
+        assert!(granted(&ledger.tick(0, &loaded, &alive())).is_empty());
+        let verdict = ledger.verdict_for(LeaseId(1), &loaded, 0).unwrap();
+        assert!(has_reason(&verdict, whole), "{verdict:?}");
+    }
+
+    #[test]
+    fn test_release_of_a_ram_shrunk_lease_frees_what_it_held() {
+        let mut ledger = short_of_ram(2.0);
+        ledger
+            .enqueue(ram_shrinkable(2, 8_192, 2_048, 300))
+            .unwrap();
+        assert_eq!(granted(&ledger.tick(1_000, &idle(), &alive())), [2]);
+        ledger
+            .enqueue(queued_lease(
+                3,
+                "y",
+                profile(2.0, 6_144),
+                LeaseKind::Normal,
+                1_000,
+            ))
+            .unwrap();
+        assert!(granted(&ledger.tick(2_000, &idle(), &alive())).is_empty());
+
+        let released = ledger.release(LeaseId(2), &session("s"), 3_000).unwrap();
+        assert_eq!(released.lease.profile.ram_mb, 6_144);
+        assert_eq!(released.lease.asked_ram_mb, Some(8_192));
+        assert_eq!(granted(&ledger.tick(4_000, &idle(), &alive())), [3]);
+        // 29,491 usable less 23,200 and 6,144: nothing more came back than it held.
+        let left = ledger.room_with(&idle(), 10.0).ram_mb;
+        assert!((left - 147.2).abs() < 1e-6, "{left}");
+    }
+
+    #[test]
+    fn test_backfill_shrinks_ram_only_into_room_the_head_leaves() {
+        let mut ledger = Ledger::new(settings());
+        let holding = queued_lease(1, "x", profile(2.0, 16_000), LeaseKind::Normal, 0);
+        ledger.enqueue(holding).unwrap();
+        ledger.tick(0, &idle(), &alive());
+        // The head needs 24,000 MB, so it starts once lease 1 ends at 300 s, takes 28,000 of
+        // 29,491 and leaves 1,491 for jobs still running then. 13,491 MB are free until then.
+        ledger
+            .enqueue(ram_shrinkable(2, 28_000, 24_000, 300))
+            .unwrap();
+        ledger
+            .enqueue(ram_shrinkable(3, 8_192, 1_024, 600))
+            .unwrap();
+        ledger
+            .enqueue(ram_shrinkable(4, 2_048, 1_024, 600))
+            .unwrap();
+        ledger
+            .enqueue(ram_shrinkable(5, 8_192, 1_024, 100))
+            .unwrap();
+
+        // Lease 3 outlasts the head's start, lease 4 finds nothing left beside it, and lease 5
+        // ends before it.
+        assert_eq!(granted(&ledger.tick(1_000, &idle(), &alive())), [3, 5]);
+        assert_eq!(ram_of(&ledger, 3), 1_280);
+        assert_eq!(ram_of(&ledger, 5), 8_192);
+        let verdict = ledger.verdict_for(LeaseId(4), &idle(), 1_000).unwrap();
+        assert!(has_reason(&verdict, "delay lease 2"), "{verdict:?}");
+        let head = ledger.verdict_for(LeaseId(2), &idle(), 1_000).unwrap();
+        assert_eq!(head.wait_estimate_secs, Some(299));
+    }
+
+    #[test]
+    fn test_ram_shrunk_backfill_is_expected_to_run_longer() {
+        let start = |est_secs: u64| {
+            let mut ledger = short_of_ram(2.0);
+            // The head starts at 300 s with 29,000 of 29,491 MB, leaving less than lease 3's
+            // minimum.
+            ledger
+                .enqueue(ram_shrinkable(2, 29_000, 29_000, 300))
+                .unwrap();
+            ledger
+                .enqueue(ram_shrinkable(3, 8_192, 512, est_secs))
+                .unwrap();
+            granted(&ledger.tick(1_000, &idle(), &alive()))
+        };
+        // On 6,144 of 8,192 MB, 200 s become 267 s and end before the head starts; 230 s
+        // become 307 s and would delay it.
+        assert_eq!(start(200), [3]);
+        assert!(start(230).is_empty());
+    }
+
+    #[test]
+    fn test_can_fit_reports_the_ram_it_would_grant() {
+        let ledger = short_of_ram(2.0);
+        let asked = profile(2.0, 8_192);
+        let can_fit =
+            |min_ram_mb| ledger.can_fit(&asked, None, min_ram_mb, LeaseKind::Normal, &idle(), 0);
+        let verdict = can_fit(Some(2_048));
+        assert!(verdict.fits);
+        assert_eq!(verdict.reasons, ["would be granted 6.0 of 8.0 GB RAM"]);
+        assert!(!can_fit(None).fits);
+        assert!(!can_fit(Some(7_000)).fits);
+    }
+
+    #[test]
+    fn test_shrink_note_names_ram_in_mb_when_the_tenths_match() {
+        let note = |granted, asked| shrink_note(&profile(2.0, granted), &profile(2.0, asked));
+        assert_eq!(
+            note(8_960, 9_000).as_deref(),
+            Some("granted 8960 of 9000 MB RAM")
+        );
+        assert_eq!(
+            note(2_048, 4_096).as_deref(),
+            Some("granted 2.0 of 4.0 GB RAM")
+        );
+        assert_eq!(note(4_096, 4_096), None);
+    }
+
+    #[test]
+    fn test_ram_shrunk_lease_counts_as_what_it_asked_for_beside_a_benchmark() {
+        let mut ledger = Ledger::new(settings());
+        let big = queued_lease(1, "big", profile(1.0, 29_100), LeaseKind::Normal, 0);
+        ledger.enqueue(big).unwrap();
+        ledger.tick(0, &idle(), &alive());
+        // Shrunk to 256 MB it looks low-impact, but it asked for 512.
+        ledger
+            .enqueue(Lease {
+                asked_ram_mb: Some(512),
+                min_ram_mb: Some(100),
+                ..shrinkable(2, profile(0.25, 512), 0.25, 0)
+            })
+            .unwrap();
+        assert_eq!(granted(&ledger.tick(1_000, &idle(), &alive())), [2]);
+        assert_eq!(ram_of(&ledger, 2), 256);
+        ledger.release(LeaseId(1), &session("big"), 2_000).unwrap();
+
+        let verdict = can_fit_benchmark(&ledger, 3_000);
+        assert!(
+            has_reason(&verdict, "1 other lease(s) still active"),
+            "{verdict:?}"
+        );
+    }
+
+    #[test]
+    fn test_growing_cores_leaves_shrunk_ram_alone() {
+        let mut ledger = short_of_ram(10.0);
+        ledger
+            .enqueue(Lease {
+                asked_ram_mb: Some(8_192),
+                min_ram_mb: Some(2_048),
+                ..shrinkable_in(2, "a", profile(8.0, 8_192), 2.0)
+            })
+            .unwrap();
+        assert_eq!(granted(&ledger.tick(1_000, &idle(), &alive())), [2]);
+        ledger.release(LeaseId(1), &session("x"), 2_000).unwrap();
+
+        assert_eq!(grow(&mut ledger, 2, 8.0, 7.0, 300_000), Some(8.0));
+        let lease = &ledger.leases()[0];
+        assert_eq!(lease.profile.ram_mb, 6_144);
+        assert_eq!(lease.resizes[0].to_ram_mb, None);
+        assert_eq!(lease.granted_profile().ram_mb, 6_144);
     }
 
     /// An 8-core normal lease that may go down to 2 cores, granted at 0 ms.

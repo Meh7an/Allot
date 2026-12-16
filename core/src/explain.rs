@@ -11,11 +11,11 @@ pub use allot_shared::explain::{
 };
 use allot_shared::{
     config::{Config, FieldError, Sizing},
-    types::{JobClass, JobProfile, Snapshot},
+    types::{JobClass, JobProfile, LeaseKind, Snapshot},
 };
 
 use crate::{
-    admission::{self, Room},
+    admission::{self, Minimum, Room},
     classifier::{Classification, Classifier, CommandMatch, Shell},
     ledger::Ledger,
 };
@@ -52,7 +52,7 @@ pub fn fit_preview(
     let idle = ledger.ceiling_with(snapshot, headroom_pct);
     let size_fit = |name: &str, sizing: &Sizing| SizeFit {
         name: name.to_owned(),
-        min_cores: start_minimum(sizing),
+        min_cores: start_minimum(sizing).cores,
         now: count(now, sizing),
         idle: count(idle, sizing),
     };
@@ -86,7 +86,7 @@ pub fn test_command(proposed: &Config, line: &str, shell: Shell) -> Result<Comma
         ClassSize {
             class,
             profile: sizing.profile,
-            min_cores: start_minimum(sizing),
+            min_cores: start_minimum(sizing).cores,
         }
     };
     let commands = classifier
@@ -138,27 +138,34 @@ fn join(problems: &[FieldError]) -> String {
     texts.join("; ")
 }
 
-/// The fewest cores a job of `sizing` starts with; [`Room::fit`] never goes below it.
-fn start_minimum(sizing: &Sizing) -> f32 {
-    sizing.minimum().min(sizing.profile.cores)
+/// The least a job of `sizing` starts with; [`Room::fit`] never goes below it.
+fn start_minimum(sizing: &Sizing) -> Minimum {
+    Minimum::of(
+        LeaseKind::Normal,
+        &sizing.profile,
+        Some(sizing.minimum()),
+        sizing.min_ram_mb,
+    )
 }
 
 /// Starts jobs of `sizing` in `room` until one no longer fits. A shrunk start holds only its
-/// minimum cores, so the count says how many could start shrunk, not what one arrival takes.
+/// minimum cores and RAM, so the count says how many could start shrunk, not what one arrival
+/// takes.
 fn count(mut room: Room, sizing: &Sizing) -> Fits {
     let profile = &sizing.profile;
     let minimum = start_minimum(sizing);
     let at_minimum = JobProfile {
-        cores: minimum,
+        cores: minimum.cores,
+        ram_mb: minimum.ram_mb,
         ..*profile
     };
     let mut fits = Fits::default();
-    while let Ok(granted) = room.fit(profile, minimum) {
+    while let Ok(granted) = room.fit(profile, &minimum) {
         if fits.full + fits.shrunk == FIT_LIMIT {
             fits.more = true;
             break;
         }
-        if granted.cores < profile.cores {
+        if granted != *profile {
             fits.shrunk += 1;
             room.reserve(&at_minimum);
         } else {
@@ -308,7 +315,7 @@ mod tests {
     }
 
     #[test]
-    fn test_fit_preview_memory_never_shrinks() {
+    fn test_fit_preview_memory_shrinks_only_with_a_minimum() {
         let mut config = with_headroom(0.0);
         config
             .presets
@@ -319,6 +326,12 @@ mod tests {
         let big = preset_fit(&preview, "big_memory");
         assert_eq!(big.now, fits(1, 0));
         assert_eq!(big.idle, fits(1, 0));
+
+        // The 2,768 MB left hold two more at 1,024 MB each.
+        let sizing = config.presets.0.get_mut("big_memory").unwrap();
+        sizing.min_ram_mb = Some(1_024);
+        let preview = fit_preview(&config, &ledger(&[]), &snapshot(0.0, 10_000, None)).unwrap();
+        assert_eq!(preset_fit(&preview, "big_memory").now, fits(1, 2));
     }
 
     #[test]

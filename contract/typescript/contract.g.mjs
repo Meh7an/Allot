@@ -571,7 +571,7 @@
  * @property {boolean} more
  *   Whether more would still fit after the count's limit of 99 jobs.
  * @property {number} shrunk
- *   Jobs after those that start shrunk, each counted at its minimum cores.
+ *   Jobs after those that start shrunk, each counted at its minimum cores and RAM.
  */
 
 /**
@@ -750,6 +750,9 @@
  * @property {number | null} asked_cores
  *   Cores the request asked for, after history raised them; `null` for leases from before
  *   minimums were recorded, which asked for `profile.cores`.
+ * @property {number | null} asked_ram_mb
+ *   RAM the request asked for, in MB, after history raised or lowered it; `null` for leases
+ *   from before it was recorded, which asked for `profile.ram_mb`.
  * @property {LeaseBinding[]} bindings
  *   The commands the lease's holder reported running under it, oldest report first: every
  *   one that runs or may still start, and the newest even after it ended. Empty until the
@@ -789,8 +792,8 @@
  *   The least RAM the lease may start with, in MB; `null` when nothing named a minimum, so
  *   its RAM fits whole.
  * @property {JobProfile} profile
- *   Resources reserved while the lease is active. Its cores are what the lease was granted,
- *   which is fewer than `asked_cores` when the grant shrank to fit.
+ *   Resources reserved while the lease is active. Its cores and RAM are what the lease was
+ *   granted, which is less than `asked_cores` and `asked_ram_mb` when the grant shrank to fit.
  * @property {number} requested_at_ms
  *   When the lease was requested, in milliseconds since the Unix epoch.
  * @property {ResizeHold | null} resize_hold
@@ -1176,8 +1179,9 @@
  */
 
 /**
- * Median, p90 and max of what a job's runs used: the newest runs that neither overlapped
- * another lease of their session nor were killed, at most as many as an estimate reads.
+ * Median, p90 and max of what a job's runs used: the newest runs that did not overlap another
+ * lease of their session, start with less RAM than they asked for, or get killed, at most as
+ * many as an estimate reads.
  * Cores and GPU load are each run's average while its session was busy, RAM and VRAM its
  * peak, and `est_secs` its run time.
  *
@@ -2040,6 +2044,7 @@ const TYPES = {
   Lease: {
     fields: {
       asked_cores: { type: "float", nullable: true, absent: null },
+      asked_ram_mb: { type: "uint64", nullable: true, absent: null },
       bindings: { array: { type: "LeaseBinding" }, absent: [] },
       class: { type: "JobClass", nullable: true, absent: null },
       cwd: { type: "string", absent: "" },

@@ -87,10 +87,10 @@ pub struct ProfileParams {
     /// form (default: the class or preset's minimum; half a custom profile's cores, at least 1).
     #[serde(default)]
     pub min_cores: Option<f32>,
-    /// The least RAM in MB the job can run with, above 0 and at most its RAM; goes with any
-    /// form (default: the class or preset's, if it has one; otherwise none). Allot records it
-    /// on the lease and does not lower a request below a named one from past runs; it does not
-    /// yet grant a lease less RAM to start it sooner.
+    /// The least RAM in MB the job can start with, above 0 and at most its RAM; goes with any
+    /// form (default: the class or preset's, if it has one; otherwise its RAM never shrinks).
+    /// Give it only for a command you can narrow, and then lower its -j or --test-threads to
+    /// fit profile.ram_mb, the RAM it was granted.
     #[serde(default)]
     pub min_ram_mb: Option<u64>,
 }

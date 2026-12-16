@@ -106,6 +106,7 @@
           "est_secs": 300
         },
         "asked_cores": 8.0,
+        "asked_ram_mb": 4096,
         "min_cores": 4.0,
         "label": "bash scripts/build.sh",
         "cwd": "E:\\work\\app",

@@ -601,13 +601,17 @@ pub struct Lease {
     pub state: LeaseState,
     /// Class the profile was taken from, or `None` for a custom profile.
     pub class: Option<JobClass>,
-    /// Resources reserved while the lease is active. Its cores are what the lease was granted,
-    /// which is fewer than `asked_cores` when the grant shrank to fit.
+    /// Resources reserved while the lease is active. Its cores and RAM are what the lease was
+    /// granted, which is less than `asked_cores` and `asked_ram_mb` when the grant shrank to fit.
     pub profile: JobProfile,
     /// Cores the request asked for, after history raised them; `None` for leases from before
     /// minimums were recorded, which asked for `profile.cores`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked_cores: Option<f32>,
+    /// RAM the request asked for, in MB, after history raised or lowered it; `None` for leases
+    /// from before it was recorded, which asked for `profile.ram_mb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_ram_mb: Option<u64>,
     /// The fewest cores the lease may start with; `None` for leases from before minimums were
     /// recorded, which may not shrink.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -659,11 +663,28 @@ pub struct Lease {
 }
 
 impl Lease {
-    /// The profile the lease asked for: its reservation with the cores it asked for, which
-    /// differ only when the grant shrank it to fit.
+    /// The profile the lease asked for: its reservation with the cores and RAM it asked for,
+    /// which differ only when the grant shrank it to fit or a resize changed it.
     pub fn asked_profile(&self) -> JobProfile {
         JobProfile {
             cores: self.asked_cores.unwrap_or(self.profile.cores),
+            ram_mb: self.asked_ram_mb.unwrap_or(self.profile.ram_mb),
+            ..self.profile
+        }
+    }
+
+    /// The profile the lease started with, before any resize: what its grant reserved.
+    pub fn granted_profile(&self) -> JobProfile {
+        JobProfile {
+            cores: self
+                .resizes
+                .first()
+                .map_or(self.profile.cores, |resize| resize.from_cores),
+            ram_mb: self
+                .resizes
+                .iter()
+                .find_map(|resize| resize.from_ram_mb)
+                .unwrap_or(self.profile.ram_mb),
             ..self.profile
         }
     }
@@ -941,6 +962,10 @@ pub struct JobRun {
     /// Whether the session held another active lease during the run. Usage is measured per
     /// session, so such a run mixes several jobs and estimates leave it out.
     pub overlapped: bool,
+    /// Whether the lease started with less RAM than it asked for. Its command was narrowed to
+    /// fit, so the run shows less than the job needs and estimates leave it out.
+    #[serde(default)]
+    pub ram_shrunk: bool,
 }
 
 #[cfg(test)]
@@ -1026,6 +1051,7 @@ mod tests {
             measured_ram_mb: Some(900),
         };
         let lease = Lease {
+            asked_ram_mb: Some(8_192),
             min_ram_mb: Some(2_048),
             resizes: vec![resize],
             ..sample_lease()
@@ -1043,12 +1069,50 @@ mod tests {
             ..sample_lease()
         })
         .unwrap();
+        assert!(value.get("asked_ram_mb").is_none());
         assert!(value.get("min_ram_mb").is_none());
         for field in ["from_ram_mb", "to_ram_mb", "measured_ram_mb"] {
             assert!(value["resizes"][0].get(field).is_none(), "{field}");
         }
         let lease: Lease = serde_json::from_value(value).unwrap();
-        assert_eq!((lease.min_ram_mb, lease.resizes), (None, vec![without]));
+        assert_eq!((lease.asked_ram_mb, lease.min_ram_mb), (None, None));
+        assert_eq!(lease.resizes, [without]);
+    }
+
+    #[test]
+    fn test_granted_profile_is_the_size_before_the_first_resize_of_each_resource() {
+        let resize = |from_cores, to_cores, from_ram_mb, to_ram_mb| LeaseResize {
+            at_ms: 1_793_000_300_000,
+            from_cores,
+            to_cores,
+            cause: ResizeCause::MeasuredBelow,
+            measured_cores: None,
+            from_ram_mb,
+            to_ram_mb,
+            measured_ram_mb: None,
+        };
+        // Granted 6 of 8 cores and 3 of 4 GB, then lowered: its cores alone, then its RAM too.
+        let lease = Lease {
+            profile: JobProfile {
+                ram_mb: 2_048,
+                ..profile_with(3.0, 0.0)
+            },
+            asked_cores: Some(8.0),
+            asked_ram_mb: Some(4_096),
+            resizes: vec![
+                resize(6.0, 4.0, None, None),
+                resize(4.0, 3.0, Some(3_072), Some(2_048)),
+            ],
+            ..sample_lease()
+        };
+        let sizes = |profile: JobProfile| (profile.cores, profile.ram_mb);
+        assert_eq!(sizes(lease.granted_profile()), (6.0, 3_072));
+        assert_eq!(sizes(lease.asked_profile()), (8.0, 4_096));
+
+        // Without resizes or recorded sizes, all three are the reservation.
+        let plain = sample_lease();
+        assert_eq!(plain.granted_profile(), plain.profile);
+        assert_eq!(plain.asked_profile(), plain.profile);
     }
 
     #[test]
@@ -1306,6 +1370,7 @@ mod tests {
             ended_at_ms: 1_793_000_095_000,
             noise: None,
             overlapped: true,
+            ram_shrunk: true,
         });
     }
 

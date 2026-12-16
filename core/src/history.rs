@@ -198,10 +198,10 @@ fn normalize_windows_cwd(cwd: &str) -> String {
 }
 
 /// Whether estimates and statistics count `run`: a run that overlapped another lease of its
-/// session measured that lease too, and one the user killed stopped short of what the job
-/// needs.
+/// session measured that lease too, one that started with less RAM than it asked for ran a
+/// command narrowed to fit, and one the user killed stopped short of what the job needs.
 pub fn counts(run: &JobRun) -> bool {
-    !run.overlapped && run.end_cause != Some(EndCause::Killed)
+    !run.overlapped && !run.ram_shrunk && run.end_cause != Some(EndCause::Killed)
 }
 
 /// What `run` used as estimates read it: cores and GPU load while its session was busy, peak
@@ -705,6 +705,7 @@ mod tests {
             ended_at_ms: 1_000 + secs * 1_000,
             noise: None,
             overlapped: false,
+            ram_shrunk: false,
         }
     }
 
@@ -915,6 +916,23 @@ mod tests {
         assert_eq!(learned.runs, 1);
         assert_eq!(learned.profile.est_secs, 60);
         assert_eq!(super::learned(&[killed]), None);
+    }
+
+    #[test]
+    fn test_learned_skips_runs_that_started_short_of_ram() {
+        // Narrowed to fit, so three of them would lower the job to what the narrow run used.
+        let narrowed = JobRun {
+            ram_shrunk: true,
+            ..run(1.0, 1_000, 900)
+        };
+        assert!(!counts(&narrowed));
+        let runs = vec![narrowed.clone(); 3];
+        assert_eq!(learned(&runs), None);
+        assert_eq!(lowered(&runs, lowering()).profile, declared());
+
+        let full = run(6.0, 3_000, 60);
+        let learned = learned(&[narrowed, full]).unwrap();
+        assert_eq!((learned.runs, learned.max.ram_mb), (1, 3_000));
     }
 
     #[test]

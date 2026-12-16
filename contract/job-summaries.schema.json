@@ -60,7 +60,7 @@
           "type": "string"
         },
         "estimate_runs": {
-          "description": "Runs the estimate is based on: the most recent ones without an overlapping lease.",
+          "description": "Runs the estimate is based on: the most recent ones that count, as in `stats`.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
@@ -75,7 +75,7 @@
           "format": "int64"
         },
         "learned": {
-          "description": "What the runs needed: p90 of peak memory, of CPU and GPU load while busy, and of run\ntime. `None` when every run overlapped another lease. The same as `stats.p90`.",
+          "description": "What the runs needed: p90 of peak memory, of CPU and GPU load while busy, and of run\ntime. `None` when no run counts. The same as `stats.p90`.",
           "anyOf": [
             {
               "$ref": "#/definitions/JobProfile"
@@ -92,7 +92,7 @@
           "minimum": 0
         },
         "stats": {
-          "description": "Median, p90 and max over the runs the estimate is based on; `None` when every run\noverlapped another lease, and from older daemons.",
+          "description": "Median, p90 and max over the runs the estimate is based on; `None` when no run counts,\nand from older daemons.",
           "anyOf": [
             {
               "$ref": "#/definitions/RunStats"
@@ -114,7 +114,7 @@
       ]
     },
     "RunStats": {
-      "description": "Median, p90 and max of what a job's runs used: the newest runs that neither overlapped\nanother lease of their session nor were killed, at most as many as an estimate reads.\nCores and GPU load are each run's average while its session was busy, RAM and VRAM its\npeak, and `est_secs` its run time.",
+      "description": "Median, p90 and max of what a job's runs used: the newest runs that did not overlap another\nlease of their session, start with less RAM than they asked for, or get killed, at most as\nmany as an estimate reads.\nCores and GPU load are each run's average while its session was busy, RAM and VRAM its\npeak, and `est_secs` its run time.",
       "type": "object",
       "properties": {
         "max": {

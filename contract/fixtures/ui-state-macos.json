@@ -52,6 +52,7 @@
           "est_secs": 1800
         },
         "asked_cores": 2.0,
+        "asked_ram_mb": 4096,
         "min_cores": 1.0,
         "label": "python train.py --device mps",
         "cwd": "/Users/mehran/work/ml-trainer",
@@ -106,6 +107,7 @@
           "est_secs": 600
         },
         "asked_cores": 6.0,
+        "asked_ram_mb": 8192,
         "min_cores": 3.0,
         "label": "blender -b scene.blend -a",
         "cwd": "/Users/mehran/work/app",

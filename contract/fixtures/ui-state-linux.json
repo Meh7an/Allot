@@ -52,6 +52,7 @@
           "est_secs": 1800
         },
         "asked_cores": 2.0,
+        "asked_ram_mb": 4096,
         "min_cores": 1.0,
         "label": "python train.py --epochs 40",
         "cwd": "/home/mehran/work/ml-trainer",
@@ -104,6 +105,7 @@
           "est_secs": 300
         },
         "asked_cores": 8.0,
+        "asked_ram_mb": 4096,
         "min_cores": 4.0,
         "label": "cargo build --release",
         "cwd": "/home/mehran/work/app",
@@ -158,6 +160,7 @@
           "est_secs": 300
         },
         "asked_cores": 8.0,
+        "asked_ram_mb": 4096,
         "min_cores": 4.0,
         "label": "cargo test --workspace",
         "cwd": "/home/mehran/work/app",

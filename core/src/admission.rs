@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 
 use allot_shared::types::{
-    Accuracy, GpuAdapter, JobProfile, Lease, LeaseId, ResourceUsage, Snapshot,
+    Accuracy, GpuAdapter, JobProfile, Lease, LeaseId, LeaseKind, ResourceUsage, Snapshot,
 };
 
 /// How long after its grant a lowered lease counts at its declared cores. Its job's load needs
@@ -18,12 +18,54 @@ use allot_shared::types::{
 /// containers, shows only as background, after the same delay.
 pub const LOWERED_HOLD_MS: i64 = 15_000;
 
+/// The step of RAM sizes allotd picks itself, in MB: a shrunk grant rounds down to a multiple
+/// of it.
+pub const RAM_STEP_MB: u64 = 256;
+
 // Tolerance for float sums of reservations, so 8.0 cores fit in 8.0 cores of room.
 const EPSILON: f64 = 1e-6;
 // Load below this rounds to 0.0 cores in messages, so it is left out of them.
 const SHOWN_CORES: f64 = 0.05;
 // Memory below this rounds to 0 MB in messages.
 const SHOWN_MB: f64 = 0.5;
+
+/// The least a request may start with. GPU load and VRAM have no minimum: they fit whole.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Minimum {
+    /// Logical cores.
+    pub cores: f32,
+    /// Physical memory.
+    pub ram_mb: u64,
+}
+
+impl Minimum {
+    /// All of `profile`, so nothing shrinks.
+    pub fn whole(profile: &JobProfile) -> Self {
+        Self {
+            cores: profile.cores,
+            ram_mb: profile.ram_mb,
+        }
+    }
+
+    /// The least a request of `kind` for `profile` may start with, given the minimums it
+    /// recorded. A benchmark keeps its full request so measurements stay comparable, and a
+    /// resource without a recorded minimum fits whole.
+    pub fn of(
+        kind: LeaseKind,
+        profile: &JobProfile,
+        min_cores: Option<f32>,
+        min_ram_mb: Option<u64>,
+    ) -> Self {
+        let whole = Self::whole(profile);
+        if kind != LeaseKind::Normal {
+            return whole;
+        }
+        Self {
+            cores: min_cores.map_or(whole.cores, |cores| cores.min(whole.cores)),
+            ram_mb: min_ram_mb.map_or(whole.ram_mb, |ram_mb| ram_mb.min(whole.ram_mb)),
+        }
+    }
+}
 
 /// Resources still free for new leases. Values go negative when the machine is overcommitted.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -162,39 +204,44 @@ impl Room {
         }
     }
 
-    /// What `asked` is granted in this room: all of it when it fits, else its cores lowered to
-    /// what is free, rounded down to a tenth but never below `min_cores`. Only cores shrink;
-    /// RAM, GPU and VRAM fit whole or not at all.
+    /// What `asked` is granted in this room: all of it when it fits, else its cores and its RAM
+    /// each lowered to what is free, rounded down to a tenth and to [`RAM_STEP_MB`] but never
+    /// below `minimum`. One shrinks without the other; GPU and VRAM fit whole or not at all.
     ///
     /// # Errors
     ///
-    /// One message per resource the room lacks even at `min_cores`, as from
-    /// [`Room::shortfalls`].
-    pub fn fit(&self, asked: &JobProfile, min_cores: f32) -> Result<JobProfile, Vec<String>> {
-        let min_cores = min_cores.min(asked.cores);
-        let reasons = self.shortfalls_down_to(asked, min_cores);
+    /// One message per resource the room lacks even at `minimum`, as from [`Room::shortfalls`].
+    pub fn fit(&self, asked: &JobProfile, minimum: &Minimum) -> Result<JobProfile, Vec<String>> {
+        let reasons = self.shortfalls_down_to(asked, minimum);
         if !reasons.is_empty() {
             return Err(reasons);
         }
-        if !exceeds(f64::from(asked.cores), self.cores) {
-            return Ok(*asked);
+        let mut granted = *asked;
+        if exceeds(f64::from(asked.cores), self.cores) {
+            // Tenths keep grants readable; the epsilon keeps a free 3.9999 from becoming 3.9.
+            let tenths = ((self.cores + EPSILON) * 10.0).floor() / 10.0;
+            granted.cores = (tenths as f32).max(minimum.cores);
         }
-        // Tenths keep grants readable; the epsilon keeps a free 3.9999 from becoming 3.9.
-        let tenths = ((self.cores + EPSILON) * 10.0).floor() / 10.0;
-        Ok(JobProfile {
-            cores: (tenths as f32).max(min_cores),
-            ..*asked
-        })
+        let ram_needed_mb = self.ram_needed_mb(asked);
+        if exceeds(ram_needed_mb, self.ram_mb) {
+            // Video memory that is RAM never shrinks, so the rest is what its own RAM can have.
+            let vram_mb = ram_needed_mb - asked.ram_mb as f64;
+            // The cast drops the fraction and takes a negative room as 0.
+            let free_mb = (self.ram_mb - vram_mb + EPSILON) as u64;
+            granted.ram_mb = (free_mb / RAM_STEP_MB * RAM_STEP_MB).max(minimum.ram_mb);
+        }
+        Ok(granted)
     }
 
     /// One message per resource `profile` needs more of than the room has; empty means it
     /// fits. VRAM is not checked when the adapter does not report its size.
     pub fn shortfalls(&self, profile: &JobProfile) -> Vec<String> {
-        self.shortfalls_down_to(profile, profile.cores)
+        self.shortfalls_down_to(profile, &Minimum::whole(profile))
     }
 
-    /// [`Room::shortfalls`] for a profile whose cores may shrink to `min_cores`.
-    fn shortfalls_down_to(&self, profile: &JobProfile, min_cores: f32) -> Vec<String> {
+    /// [`Room::shortfalls`] for a profile whose cores and RAM may shrink to `minimum`.
+    fn shortfalls_down_to(&self, profile: &JobProfile, minimum: &Minimum) -> Vec<String> {
+        let min_cores = minimum.cores;
         let mut reasons = Vec::new();
         if exceeds(f64::from(min_cores), self.cores) {
             let at_least = if min_cores < profile.cores {
@@ -209,15 +256,26 @@ impl Room {
                 self.cores_taken()
             ));
         }
-        let ram_needed_mb = self.ram_needed_mb(profile);
-        if exceeds(ram_needed_mb, self.ram_mb) {
-            let shared = if ram_needed_mb > profile.ram_mb as f64 {
-                format!(
-                    " ({} MB of it video memory, which shares RAM)",
+        let least_mb = self.ram_needed_mb(&JobProfile {
+            ram_mb: minimum.ram_mb,
+            ..*profile
+        });
+        if exceeds(least_mb, self.ram_mb) {
+            let ram_needed_mb = self.ram_needed_mb(profile);
+            let mut notes = Vec::new();
+            if least_mb < ram_needed_mb {
+                notes.push(format!("at least {least_mb:.0}"));
+            }
+            if ram_needed_mb > profile.ram_mb as f64 {
+                notes.push(format!(
+                    "{} MB of it video memory, which shares RAM",
                     profile.vram_mb
-                )
-            } else {
+                ));
+            }
+            let notes = if notes.is_empty() {
                 String::new()
+            } else {
+                format!(" ({})", notes.join(", "))
             };
             let overrun = match self.overrun_ram_mb.named() {
                 Some(by) if self.overrun_ram_mb.amount >= SHOWN_MB => {
@@ -229,7 +287,7 @@ impl Room {
                 _ => String::new(),
             };
             reasons.push(format!(
-                "RAM: {ram_needed_mb:.0} MB requested{shared}, {:.0} MB free{overrun}",
+                "RAM: {ram_needed_mb:.0} MB requested{notes}, {:.0} MB free{overrun}",
                 self.ram_mb.max(0.0)
             ));
         }
@@ -505,24 +563,16 @@ impl Running {
     /// lease lowered while it ran is not taken to run longer: only its grant stretches it.
     pub fn of(lease: &Lease) -> Self {
         let start = lease.granted_at_ms.unwrap_or(lease.requested_at_ms);
-        let granted = JobProfile {
-            cores: lease
-                .resizes
-                .first()
-                .map_or(lease.profile.cores, |resize| resize.from_cores),
-            ..lease.profile
-        };
         Self {
             profile: lease.profile,
-            ..Self::starting(start, &granted, lease.asked_profile().cores)
+            ..Self::starting(start, &lease.granted_profile(), &lease.asked_profile())
         }
     }
 
-    /// A reservation of `profile`, granted for a request of `asked_cores`, that starts at
-    /// `start_ms`.
-    pub fn starting(start_ms: i64, profile: &JobProfile, asked_cores: f32) -> Self {
+    /// A reservation of `profile`, granted for a request of `asked`, that starts at `start_ms`.
+    pub fn starting(start_ms: i64, profile: &JobProfile, asked: &JobProfile) -> Self {
         Self {
-            end_ms: start_ms.saturating_add(est_ms(profile, asked_cores)),
+            end_ms: start_ms.saturating_add(est_ms(profile, asked)),
             profile: *profile,
             extra: Extra::default(),
         }
@@ -542,38 +592,49 @@ pub fn running(snapshot: &Snapshot, active: &[&Lease]) -> Vec<Running> {
 }
 
 /// The estimated run time in milliseconds of a reservation of `profile` granted for a request
-/// of `asked_cores`. A grant shrunk below its request is taken to run longer in proportion,
-/// which overstates it for a job that does not scale, so whatever waits on it starts no later
-/// than planned.
-pub fn est_ms(profile: &JobProfile, asked_cores: f32) -> i64 {
+/// of `asked`. A grant shrunk below its request is taken to run longer in proportion to what it
+/// lacks most of: fewer cores slow a command, and less RAM means it was narrowed to fit. That
+/// overstates it for a job that does not scale, so whatever waits on it starts no later than
+/// planned.
+pub fn est_ms(profile: &JobProfile, asked: &JobProfile) -> i64 {
     let full_ms = i64::try_from(profile.est_secs.saturating_mul(1_000)).unwrap_or(i64::MAX);
-    if profile.cores <= 0.0 || asked_cores <= profile.cores {
+    let stretch = shrink_ratio(f64::from(asked.cores), f64::from(profile.cores))
+        .max(shrink_ratio(asked.ram_mb as f64, profile.ram_mb as f64));
+    if stretch <= 1.0 {
         return full_ms;
     }
-    let stretch = f64::from(asked_cores) / f64::from(profile.cores);
     // The cast saturates, so a huge stretch stays at i64::MAX.
     (full_ms as f64 * stretch).ceil() as i64
 }
 
-/// The earliest time `profile` fits, with its cores shrunk down to `min_cores` if need be, as
-/// the `running` reservations end in order of their expected end, each giving back what it
-/// counts at, with the background unchanged, and the room at that time before `profile` is
-/// taken out. `None` when it does not fit even with every reservation ended.
+/// How many times `granted` goes into `asked`, or 1 when the grant did not shrink.
+fn shrink_ratio(asked: f64, granted: f64) -> f64 {
+    if granted <= 0.0 || asked <= granted {
+        1.0
+    } else {
+        asked / granted
+    }
+}
+
+/// The earliest time `profile` fits, shrunk down to `minimum` if need be, as the `running`
+/// reservations end in order of their expected end, each giving back what it counts at, with
+/// the background unchanged, and the room at that time before `profile` is taken out. `None`
+/// when it does not fit even with every reservation ended.
 pub fn first_fit(
     mut room: Room,
     running: &[Running],
     profile: &JobProfile,
-    min_cores: f32,
+    minimum: &Minimum,
     now_ms: i64,
 ) -> Option<(i64, Room)> {
-    if room.fit(profile, min_cores).is_ok() {
+    if room.fit(profile, minimum).is_ok() {
         return Some((now_ms, room));
     }
     let mut by_end = running.to_vec();
     by_end.sort_by_key(|reservation| reservation.end_ms);
     for reservation in by_end {
         room.end(&reservation);
-        if room.fit(profile, min_cores).is_ok() {
+        if room.fit(profile, minimum).is_ok() {
             return Some((reservation.end_ms.max(now_ms), room));
         }
     }
@@ -585,10 +646,10 @@ pub fn wait_estimate_secs(
     room: Room,
     running: &[Running],
     profile: &JobProfile,
-    min_cores: f32,
+    minimum: &Minimum,
     now_ms: i64,
 ) -> Option<u64> {
-    first_fit(room, running, profile, min_cores, now_ms)
+    first_fit(room, running, profile, minimum, now_ms)
         .map(|(at_ms, _)| ms_to_secs_ceil(at_ms - now_ms))
 }
 
@@ -891,11 +952,12 @@ mod tests {
         let active = [&long, &short];
         let running: Vec<Running> = active.iter().map(|lease| Running::of(lease)).collect();
         let room = Room::measure(&snapshot, &active, 10.0);
+        let wide = profile(8.0, 1_000);
+        let whole = Minimum::whole(&wide);
         // `active_lease` grants at 0 ms; the short lease is expected to end at 300 s.
-        let wait = wait_estimate_secs(room, &running, &profile(8.0, 1_000), 8.0, 100_500);
+        let wait = wait_estimate_secs(room, &running, &wide, &whole, 100_500);
         assert_eq!(wait, Some(200));
-        let (at_ms, room_then) =
-            first_fit(room, &running, &profile(8.0, 1_000), 8.0, 100_500).unwrap();
+        let (at_ms, room_then) = first_fit(room, &running, &wide, &whole, 100_500).unwrap();
         assert_eq!(at_ms, 300_000);
         assert!((room_then.cores - 8.4).abs() < 1e-3);
     }
@@ -904,14 +966,10 @@ mod tests {
     fn test_wait_estimate_impossible_profile_is_none() {
         let snapshot = snapshot(0.0, 0, None);
         let room = Room::measure(&snapshot, &[], 10.0);
-        assert_eq!(
-            wait_estimate_secs(room, &[], &profile(64.0, 1_000), 64.0, 0),
-            None
-        );
-        assert_eq!(
-            wait_estimate_secs(room, &[], &profile(1.0, 1_000), 1.0, 0),
-            Some(0)
-        );
+        let wait =
+            |asked: JobProfile| wait_estimate_secs(room, &[], &asked, &Minimum::whole(&asked), 0);
+        assert_eq!(wait(profile(64.0, 1_000)), None);
+        assert_eq!(wait(profile(1.0, 1_000)), Some(0));
     }
 
     #[test]
@@ -930,45 +988,173 @@ mod tests {
         }
     }
 
+    /// What `asked` is granted in `room` when only its cores may shrink, to `min_cores`.
+    fn fit_cores(
+        room: &Room,
+        asked: JobProfile,
+        min_cores: f32,
+    ) -> Result<JobProfile, Vec<String>> {
+        room.fit(
+            &asked,
+            &Minimum {
+                cores: min_cores,
+                ..Minimum::whole(&asked)
+            },
+        )
+    }
+
+    /// What `asked` is granted in `room` when only its RAM may shrink, to `min_ram_mb`.
+    fn fit_ram(room: &Room, asked: JobProfile, min_ram_mb: u64) -> Result<JobProfile, Vec<String>> {
+        room.fit(
+            &asked,
+            &Minimum {
+                ram_mb: min_ram_mb,
+                ..Minimum::whole(&asked)
+            },
+        )
+    }
+
+    /// An idle 16-core room with `ram_mb` free.
+    fn room_with_ram(ram_mb: f64) -> Room {
+        Room {
+            ram_mb,
+            ..room_with(14.4)
+        }
+    }
+
     #[test]
     fn test_fit_shrinks_cores_to_a_tenth_of_what_is_free() {
         let room = room_with(3.8137);
-        assert_eq!(room.fit(&profile(4.0, 1_000), 1.0).unwrap().cores, 3.8);
+        let cores = |asked, min_cores| fit_cores(&room, asked, min_cores).unwrap().cores;
+        assert_eq!(cores(profile(4.0, 1_000), 1.0), 3.8);
         assert_eq!(
-            room.fit(&profile(3.0, 1_000), 1.0).unwrap(),
+            fit_cores(&room, profile(3.0, 1_000), 1.0).unwrap(),
             profile(3.0, 1_000)
         );
         // Rounding never pushes a grant below a minimum that fits.
-        assert_eq!(room.fit(&profile(4.0, 1_000), 3.81).unwrap().cores, 3.81);
-        assert_eq!(
-            room_with(3.999_999_9)
-                .fit(&profile(4.0, 0), 1.0)
-                .unwrap()
-                .cores,
-            4.0
-        );
+        assert_eq!(cores(profile(4.0, 1_000), 3.81), 3.81);
+        let nearly = fit_cores(&room_with(3.999_999_9), profile(4.0, 0), 1.0);
+        assert_eq!(nearly.unwrap().cores, 4.0);
     }
 
     #[test]
     fn test_fit_below_the_minimum_names_it() {
-        let reasons = room_with(3.8137)
-            .fit(&profile(4.0, 1_000), 3.9)
-            .unwrap_err();
+        let reasons = fit_cores(&room_with(3.8137), profile(4.0, 1_000), 3.9).unwrap_err();
         assert_eq!(reasons, ["cores: 4.0 requested (at least 3.9), 3.8 free"]);
-        let reasons = room_with(3.8137)
-            .fit(&profile(4.0, 1_000), 4.0)
-            .unwrap_err();
+        let reasons = fit_cores(&room_with(3.8137), profile(4.0, 1_000), 4.0).unwrap_err();
         assert_eq!(reasons, ["cores: 4.0 requested, 3.8 free"]);
     }
 
     #[test]
-    fn test_fit_never_shrinks_memory() {
+    fn test_fit_without_a_ram_minimum_never_shrinks_memory() {
         let room = Room {
             ram_mb: 512.0,
             ..room_with(2.0)
         };
-        let reasons = room.fit(&profile(4.0, 1_024), 1.0).unwrap_err();
+        let reasons = fit_cores(&room, profile(4.0, 1_024), 1.0).unwrap_err();
         assert_eq!(reasons, ["RAM: 1024 MB requested, 512 MB free"]);
+    }
+
+    #[test]
+    fn test_fit_shrinks_ram_to_a_step_of_what_is_free() {
+        let cases = [
+            // (asked, minimum, free, granted)
+            (4_096, 1_024, 3_000.0, 2_816),
+            (4_096, 1_024, 2_816.0, 2_816),
+            // Float error just below a step does not cost the step.
+            (4_096, 1_024, 2_815.999_999_9, 2_816),
+            (4_096, 1_024, 4_095.0, 3_840),
+            (4_096, 1_024, 4_096.0, 4_096),
+            (4_096, 1_024, 9_000.0, 4_096),
+            // Rounding never pushes a grant below a minimum that fits, on the step or off it.
+            (4_096, 2_900, 3_000.0, 2_900),
+            (200, 100, 150.0, 100),
+        ];
+        for (asked, minimum, free, granted) in cases {
+            let fit = fit_ram(&room_with_ram(free), profile(4.0, asked), minimum);
+            assert_eq!(
+                fit,
+                Ok(profile(4.0, granted)),
+                "{asked} (at least {minimum}) in {free}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_fit_below_the_ram_minimum_names_it() {
+        let reasons = fit_ram(&room_with_ram(1_000.0), profile(4.0, 4_096), 2_048).unwrap_err();
+        assert_eq!(
+            reasons,
+            ["RAM: 4096 MB requested (at least 2048), 1000 MB free"]
+        );
+        // An overcommitted machine has nothing free.
+        assert!(fit_ram(&room_with_ram(-500.0), profile(4.0, 4_096), 1).is_err());
+    }
+
+    #[test]
+    fn test_fit_shrinks_cores_and_ram_independently() {
+        let asked = profile(8.0, 4_096);
+        let minimum = Minimum {
+            cores: 2.0,
+            ram_mb: 1_024,
+        };
+        let fit = |cores, ram_mb| {
+            let room = Room {
+                ram_mb,
+                ..room_with(cores)
+            };
+            room.fit(&asked, &minimum)
+        };
+        assert_eq!(fit(3.0, 9_000.0), Ok(profile(3.0, 4_096)));
+        assert_eq!(fit(9.0, 2_048.0), Ok(profile(8.0, 2_048)));
+        assert_eq!(fit(3.0, 2_048.0), Ok(profile(3.0, 2_048)));
+        // One below its minimum holds the lease back, whatever the other could shrink to.
+        assert_eq!(fit(1.0, 2_048.0).unwrap_err().len(), 1);
+        assert_eq!(fit(3.0, 1_000.0).unwrap_err().len(), 1);
+    }
+
+    #[test]
+    fn test_fit_on_unified_memory_shrinks_ram_around_the_video_memory() {
+        let room = Room {
+            unified_memory: true,
+            gpu_pct: Some(90.0),
+            ..room_with_ram(5_000.0)
+        };
+        let asked = JobProfile {
+            ram_mb: 4_096,
+            ..gpu_profile(10.0, 3_000)
+        };
+        // 2000 MB are left beside the 3000 MB of video memory, which fits whole.
+        let granted = fit_ram(&room, asked, 1_024).unwrap();
+        assert_eq!((granted.ram_mb, granted.vram_mb), (1_792, 3_000));
+        assert_eq!(
+            fit_ram(&room, asked, 2_048).unwrap_err(),
+            [
+                "RAM: 7096 MB requested (at least 5048, 3000 MB of it video memory, which shares \
+                 RAM), 5000 MB free"
+            ]
+        );
+    }
+
+    #[test]
+    fn test_minimum_of_a_benchmark_or_unnamed_resource_is_the_whole_request() {
+        let asked = profile(8.0, 4_096);
+        let of = |kind, cores, ram_mb| Minimum::of(kind, &asked, cores, ram_mb);
+        let whole = Minimum::whole(&asked);
+        assert_eq!(of(LeaseKind::Normal, None, None), whole);
+        assert_eq!(
+            of(LeaseKind::BenchmarkExclusive, Some(2.0), Some(1_024)),
+            whole
+        );
+        assert_eq!(
+            of(LeaseKind::Normal, Some(2.0), None),
+            Minimum {
+                cores: 2.0,
+                ..whole
+            }
+        );
+        // A minimum above the request, as after history lowered it, is the request.
+        assert_eq!(of(LeaseKind::Normal, Some(9.0), Some(9_000)), whole);
     }
 
     /// A 16-core machine whose 10 s average is `machine_cores`, with `sessions` given as
@@ -1129,22 +1315,34 @@ mod tests {
         let room = Room::measure(&snapshot, &[&lease], 15.0);
         let running = running(&snapshot, &[&lease]);
         assert!((running[0].extra.overrun_cores - 6.0).abs() < 1e-6);
+        let wide = profile(12.0, 1_000);
         // 3.6 free now; 13.6 once the lease and its overrun end at 300 s.
-        let (at_ms, then) = first_fit(room, &running, &profile(12.0, 1_000), 12.0, 0).unwrap();
+        let (at_ms, then) = first_fit(room, &running, &wide, &Minimum::whole(&wide), 0).unwrap();
         assert_eq!(at_ms, 300_000);
         assert!((then.cores - 13.6).abs() < 1e-6, "{then:?}");
         assert_eq!(then.overrun_cores, Tally::default());
     }
 
     #[test]
-    fn test_est_ms_stretches_a_shrunk_grant() {
+    fn test_est_ms_stretches_a_shrunk_grant_by_what_it_lacks_most_of() {
         let granted = JobProfile {
             est_secs: 100,
-            ..profile(4.0, 0)
+            ..profile(4.0, 1_024)
         };
-        assert_eq!(est_ms(&granted, 4.0), 100_000);
-        assert_eq!(est_ms(&granted, 8.0), 200_000);
-        assert_eq!(est_ms(&granted, 2.0), 100_000);
+        let est = |asked_cores, asked_ram_mb| est_ms(&granted, &profile(asked_cores, asked_ram_mb));
+        assert_eq!(est(4.0, 1_024), 100_000);
+        assert_eq!(est(8.0, 1_024), 200_000);
+        assert_eq!(est(4.0, 4_096), 400_000);
+        assert_eq!(est(8.0, 4_096), 400_000);
+        assert_eq!(est(8.0, 1_536), 200_000);
+        // A lease grown past what it asked for is not taken to end sooner.
+        assert_eq!(est(2.0, 512), 100_000);
+        // A grant of nothing has no ratio.
+        let nothing = JobProfile {
+            est_secs: 100,
+            ..profile(0.0, 0)
+        };
+        assert_eq!(est_ms(&nothing, &profile(4.0, 1_024)), 100_000);
     }
 
     #[test]

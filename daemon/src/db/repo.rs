@@ -35,8 +35,8 @@ pub struct LeaseDraft {
     pub kind: LeaseKind,
     /// Class the profile was taken from, or `None` for a custom profile.
     pub class: Option<JobClass>,
-    /// Resources asked for; the lease records its cores as asked, and reserves them until a
-    /// grant shrinks them.
+    /// Resources asked for; the lease records its cores and RAM as asked, and reserves them
+    /// until a grant shrinks them.
     pub profile: JobProfile,
     /// The fewest cores the lease may start with, at most `profile.cores`.
     pub min_cores: f32,
@@ -251,15 +251,20 @@ fn change_state(
     })
 }
 
-/// Lowers the cores a lease reserves to what its grant shrank them to. Its asked cores stay
-/// as they were. Returns `false` when no lease has `id`.
+/// Lowers the cores and RAM a lease reserves to those of `granted`, what its grant shrank it
+/// to. What it asked for stays as it was. Returns `false` when no lease has `id`.
 ///
 /// # Errors
 ///
-/// Returns an error when the database write fails.
-pub fn shrink_lease(conn: &mut SqliteConnection, id: LeaseId, cores: f32) -> anyhow::Result<bool> {
+/// Returns an error when the RAM does not fit its column or the database write fails.
+pub fn shrink_lease(
+    conn: &mut SqliteConnection,
+    id: LeaseId,
+    granted: &JobProfile,
+) -> anyhow::Result<bool> {
+    let ram_mb = i64::try_from(granted.ram_mb).context("granted RAM is too large to store")?;
     let updated = diesel::update(leases::table.find(id.0))
-        .set(leases::cores.eq(cores))
+        .set((leases::cores.eq(granted.cores), leases::ram_mb.eq(ram_mb)))
         .execute(conn)?;
     Ok(updated == 1)
 }
@@ -1059,6 +1064,7 @@ mod tests {
             ended_at_ms: started_at_ms + 95_000,
             noise,
             overlapped: false,
+            ram_shrunk: false,
         }
     }
 
@@ -1073,6 +1079,7 @@ mod tests {
         assert_eq!(lease.class, draft.class);
         assert_eq!(lease.profile, draft.profile);
         assert_eq!(lease.asked_cores, Some(draft.profile.cores));
+        assert_eq!(lease.asked_ram_mb, Some(draft.profile.ram_mb));
         assert_eq!(lease.min_cores, Some(draft.min_cores));
         assert_eq!(lease.declared_cores, None);
         assert_eq!(lease.cwd, draft.cwd);
@@ -1404,6 +1411,43 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn test_shrink_lease_lowers_cores_and_ram_and_keeps_what_was_asked() {
+        let mut conn = memory_conn();
+        let draft = LeaseDraft {
+            min_ram_mb: Some(1_024),
+            ..sample_draft("s1", 1_000)
+        };
+        let id = insert_lease(&mut conn, &draft).unwrap().id;
+        let granted = JobProfile {
+            cores: 5.5,
+            ram_mb: 2_048,
+            ..draft.profile
+        };
+        assert!(shrink_lease(&mut conn, id, &granted).unwrap());
+        let lease = get_lease(&mut conn, id).unwrap().unwrap();
+        assert_eq!(lease.profile, granted);
+        assert_eq!(lease.asked_profile(), draft.profile);
+        assert!(!shrink_lease(&mut conn, LeaseId(404), &granted).unwrap());
+    }
+
+    #[test]
+    fn test_job_run_keeps_that_it_started_short_of_ram() {
+        let mut conn = memory_conn();
+        let run = JobRun {
+            ram_shrunk: true,
+            ..sample_run("f", 1_000, None)
+        };
+        insert_job_run(&mut conn, &run).unwrap();
+        insert_job_run(&mut conn, &sample_run("f", 2_000, None)).unwrap();
+        let shrunk: Vec<bool> = latest_job_runs(&mut conn, 2)
+            .unwrap()
+            .iter()
+            .map(|run| run.ram_shrunk)
+            .collect();
+        assert_eq!(shrunk, [false, true]);
     }
 
     #[test]

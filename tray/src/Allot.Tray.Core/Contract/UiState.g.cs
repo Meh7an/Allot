@@ -961,7 +961,7 @@ public sealed record Fits
     public required bool More { get; init; }
 
     /// <summary>
-    /// Jobs after those that start shrunk, each counted at its minimum cores.
+    /// Jobs after those that start shrunk, each counted at its minimum cores and RAM.
     /// </summary>
     public required uint Shrunk { get; init; }
 }
@@ -1343,6 +1343,12 @@ public sealed record Lease
     public float? AskedCores { get; init; }
 
     /// <summary>
+    /// RAM the request asked for, in MB, after history raised or lowered it; <c>null</c> for leases
+    /// from before it was recorded, which asked for <c>profile.ram_mb</c>.
+    /// </summary>
+    public ulong? AskedRamMb { get; init; }
+
+    /// <summary>
     /// The commands the lease's holder reported running under it, oldest report first: every
     /// one that runs or may still start, and the newest even after it ended. Empty until the
     /// hook reports one.
@@ -1426,8 +1432,8 @@ public sealed record Lease
     public ulong? MinRamMb { get; init; }
 
     /// <summary>
-    /// Resources reserved while the lease is active. Its cores are what the lease was granted,
-    /// which is fewer than <c>asked_cores</c> when the grant shrank to fit.
+    /// Resources reserved while the lease is active. Its cores and RAM are what the lease was
+    /// granted, which is less than <c>asked_cores</c> and <c>asked_ram_mb</c> when the grant shrank to fit.
     /// </summary>
     public required JobProfile Profile { get; init; }
 
@@ -2320,8 +2326,9 @@ public sealed record RowName
 }
 
 /// <summary>
-/// Median, p90 and max of what a job's runs used: the newest runs that neither overlapped
-/// another lease of their session nor were killed, at most as many as an estimate reads.
+/// Median, p90 and max of what a job's runs used: the newest runs that did not overlap another
+/// lease of their session, start with less RAM than they asked for, or get killed, at most as
+/// many as an estimate reads.
 /// Cores and GPU load are each run's average while its session was busy, RAM and VRAM its
 /// peak, and <c>est_secs</c> its run time.
 /// </summary>

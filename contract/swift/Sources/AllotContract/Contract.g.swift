@@ -915,7 +915,7 @@ public struct Fits: Codable, Sendable, Equatable {
     /// Whether more would still fit after the count's limit of 99 jobs.
     public let more: Bool
 
-    /// Jobs after those that start shrunk, each counted at its minimum cores.
+    /// Jobs after those that start shrunk, each counted at its minimum cores and RAM.
     public let shrunk: UInt32
 
     private enum CodingKeys: String, CodingKey {
@@ -1199,6 +1199,10 @@ public struct Lease: Codable, Sendable, Equatable {
     /// minimums were recorded, which asked for `profile.cores`.
     public let askedCores: Float?
 
+    /// RAM the request asked for, in MB, after history raised or lowered it; `nil` for leases
+    /// from before it was recorded, which asked for `profile.ram_mb`.
+    public let askedRamMb: UInt64?
+
     /// The commands the lease's holder reported running under it, oldest report first: every
     /// one that runs or may still start, and the newest even after it ended. Empty until the
     /// hook reports one.
@@ -1252,8 +1256,8 @@ public struct Lease: Codable, Sendable, Equatable {
     /// its RAM fits whole.
     public let minRamMb: UInt64?
 
-    /// Resources reserved while the lease is active. Its cores are what the lease was granted,
-    /// which is fewer than `asked_cores` when the grant shrank to fit.
+    /// Resources reserved while the lease is active. Its cores and RAM are what the lease was
+    /// granted, which is less than `asked_cores` and `asked_ram_mb` when the grant shrank to fit.
     public let profile: JobProfile
 
     /// When the lease was requested, in milliseconds since the Unix epoch.
@@ -1271,6 +1275,7 @@ public struct Lease: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case askedCores = "asked_cores"
+        case askedRamMb = "asked_ram_mb"
         case bindings
         case `class`
         case cwd
@@ -1296,6 +1301,7 @@ public struct Lease: Codable, Sendable, Equatable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.askedCores = try container.decodeIfPresent(Float.self, forKey: .askedCores)
+        self.askedRamMb = try container.decodeIfPresent(UInt64.self, forKey: .askedRamMb)
         self.bindings = try container.decodeIfPresent([LeaseBinding].self, forKey: .bindings) ?? []
         self.`class` = try container.decodeIfPresent(JobClass.self, forKey: .`class`)
         self.cwd = try container.decodeIfPresent(String.self, forKey: .cwd) ?? ""
@@ -1863,8 +1869,9 @@ public struct RowName: Codable, Sendable, Equatable {
     }
 }
 
-/// Median, p90 and max of what a job's runs used: the newest runs that neither overlapped
-/// another lease of their session nor were killed, at most as many as an estimate reads.
+/// Median, p90 and max of what a job's runs used: the newest runs that did not overlap another
+/// lease of their session, start with less RAM than they asked for, or get killed, at most as
+/// many as an estimate reads.
 /// Cores and GPU load are each run's average while its session was busy, RAM and VRAM its
 /// peak, and `est_secs` its run time.
 public struct RunStats: Codable, Sendable, Equatable {

@@ -43,8 +43,9 @@ flowchart LR
   a headroom (15% by default). Each session that holds leases counts at the larger of what they
   reserve and what it uses, so a job that runs hotter than it reserved holds back new grants.
   When not all the cores a lease asks for are free, it starts on the free cores, down to a
-  minimum; RAM, GPU and VRAM are all or nothing. Otherwise it queues; smaller jobs may backfill
-  ahead of a queued one only when that does not delay it, so nothing starves.
+  minimum, and its RAM shrinks the same way when the request, class or preset names a minimum
+  for it. GPU and VRAM are all or nothing. Otherwise it queues; smaller jobs may backfill ahead
+  of a queued one only when that does not delay it, so nothing starves.
 - **Resizing.** A long run is checked after 5 minutes, then every 2. One that settles well
   below its reserved cores is lowered to what it uses plus a margin, never below its minimum,
   and queued jobs start in the room it gave back; one that then needs more grows back, up to

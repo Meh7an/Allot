@@ -161,6 +161,7 @@ fn active_lease(id: i64, holder: Holder, label: &str, cwd: &str, granted_ago_ms:
         end_cause: None,
         bindings: Vec::new(),
         asked_cores: Some(8.0),
+        asked_ram_mb: Some(4096),
         min_cores: Some(4.0),
         min_ram_mb: None,
         declared_cores: None,
@@ -349,6 +350,7 @@ pub(crate) fn busy() -> UiState {
         class: Some(JobClass::Light),
         profile: profile(1.0, 1024, 0.0, 0, 120),
         asked_cores: Some(1.0),
+        asked_ram_mb: Some(1024),
         min_cores: Some(1.0),
         declared_cores: None,
         ..queued_lease(
@@ -363,6 +365,7 @@ pub(crate) fn busy() -> UiState {
         class: None,
         profile: profile(12.0, 8192, 0.0, 0, 240),
         asked_cores: Some(12.0),
+        asked_ram_mb: Some(8192),
         min_cores: Some(6.0),
         declared_cores: None,
         ..queued_lease(
@@ -887,6 +890,7 @@ fn macos() -> UiState {
         class: Some(JobClass::Mixed),
         profile: profile(6.0, 8192, 50.0, 16_384, 600),
         asked_cores: Some(6.0),
+        asked_ram_mb: Some(8192),
         min_cores: Some(3.0),
         declared_cores: None,
         ..queued_lease(
@@ -1203,6 +1207,7 @@ fn answer_scenarios() -> [(&'static str, AnswerResponse); 2] {
     let test = Lease {
         profile: profile(10.0, 8192, 0.0, 0, 240),
         asked_cores: Some(12.0),
+        asked_ram_mb: Some(8192),
         min_cores: Some(6.0),
         resizes: vec![lowered, more],
         resize_hold: Some(ResizeHold::Held),

@@ -429,8 +429,8 @@ impl Shared {
         self.with_db(move |conn| {
             for transition in &transitions {
                 conn.transaction(|conn| {
-                    if let Some(cores) = transition.granted_cores {
-                        repo::shrink_lease(conn, transition.id, cores)?;
+                    if let Some(granted) = &transition.shrunk_to {
+                        repo::shrink_lease(conn, transition.id, granted)?;
                     }
                     repo::transition_lease(
                         conn,

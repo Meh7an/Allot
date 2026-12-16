@@ -194,6 +194,11 @@
             }
           ]
         },
+        "ram_shrunk": {
+          "description": "Whether the lease started with less RAM than it asked for. Its command was narrowed to\nfit, so the run shows less than the job needs and estimates leave it out.",
+          "type": "boolean",
+          "default": false
+        },
         "session": {
           "description": "Session that ran the job; `None` for runs recorded before sessions were.",
           "anyOf": [

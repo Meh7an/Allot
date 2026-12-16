@@ -200,6 +200,7 @@ mod tests {
             end_cause: None,
             bindings: Vec::new(),
             asked_cores: Some(8.0),
+            asked_ram_mb: None,
             min_cores: Some(2.0),
             min_ram_mb: None,
             declared_cores: None,

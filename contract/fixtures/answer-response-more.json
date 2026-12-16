@@ -17,6 +17,7 @@
       "est_secs": 240
     },
     "asked_cores": 12.0,
+    "asked_ram_mb": 8192,
     "min_cores": 6.0,
     "label": "cargo test --workspace",
     "cwd": "E:\\work\\app",

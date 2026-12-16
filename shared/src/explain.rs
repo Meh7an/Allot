@@ -26,7 +26,7 @@ pub enum Shell {
 pub struct Fits {
     /// Jobs that get every core they ask for.
     pub full: u32,
-    /// Jobs after those that start shrunk, each counted at its minimum cores.
+    /// Jobs after those that start shrunk, each counted at its minimum cores and RAM.
     pub shrunk: u32,
     /// Whether more would still fit after the count's limit of 99 jobs.
     pub more: bool,

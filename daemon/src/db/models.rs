@@ -46,6 +46,7 @@ pub(super) struct LeaseRow {
     declared_cores: Option<f32>,
     resize_hold: Option<String>,
     min_ram_mb: Option<i64>,
+    asked_ram_mb: Option<i64>,
 }
 
 impl TryFrom<LeaseRow> for Lease {
@@ -82,6 +83,7 @@ impl TryFrom<LeaseRow> for Lease {
                 est_secs: from_column(row.est_secs, "leases.est_secs")?,
             },
             asked_cores: row.asked_cores,
+            asked_ram_mb: optional_column(row.asked_ram_mb, "leases.asked_ram_mb")?,
             min_cores: row.min_cores,
             min_ram_mb: optional_column(row.min_ram_mb, "leases.min_ram_mb")?,
             declared_cores: row.declared_cores,
@@ -141,10 +143,12 @@ pub(super) struct NewLeaseRow<'a> {
     declared_cores: Option<f32>,
     resize_hold: Option<&'static str>,
     min_ram_mb: Option<i64>,
+    asked_ram_mb: i64,
 }
 
 impl<'a> NewLeaseRow<'a> {
     pub(super) fn from_draft(draft: &'a LeaseDraft) -> anyhow::Result<Self> {
+        let ram_mb = to_column(draft.profile.ram_mb, "profile.ram_mb")?;
         Ok(Self {
             session_id: &draft.holder.session.0,
             holder_pid: i64::from(draft.holder.pid),
@@ -153,7 +157,7 @@ impl<'a> NewLeaseRow<'a> {
             state: LeaseState::Queued.as_str(),
             class: draft.class.map(JobClass::as_str),
             cores: draft.profile.cores,
-            ram_mb: to_column(draft.profile.ram_mb, "profile.ram_mb")?,
+            ram_mb,
             gpu_pct: draft.profile.gpu_pct,
             vram_mb: to_column(draft.profile.vram_mb, "profile.vram_mb")?,
             est_secs: to_column(draft.profile.est_secs, "profile.est_secs")?,
@@ -166,6 +170,7 @@ impl<'a> NewLeaseRow<'a> {
             declared_cores: draft.declared_cores,
             resize_hold: draft.resize_hold.map(ResizeHold::as_str),
             min_ram_mb: optional_to_column(draft.min_ram_mb, "min_ram_mb")?,
+            asked_ram_mb: ram_mb,
         })
     }
 }
@@ -518,6 +523,7 @@ pub(super) struct JobRunRow {
     session: Option<String>,
     end_cause: Option<String>,
     lease_peak_ram_mb: Option<i64>,
+    ram_shrunk: bool,
 }
 
 impl TryFrom<JobRunRow> for JobRun {
@@ -591,6 +597,7 @@ impl TryFrom<JobRunRow> for JobRun {
             ended_at_ms: row.ended_at_ms,
             noise,
             overlapped: row.overlapped,
+            ram_shrunk: row.ram_shrunk,
         })
     }
 }
@@ -628,6 +635,7 @@ pub(super) struct NewJobRunRow<'a> {
     session: Option<&'a str>,
     end_cause: Option<&'static str>,
     lease_peak_ram_mb: Option<i64>,
+    ram_shrunk: bool,
 }
 
 impl<'a> NewJobRunRow<'a> {
@@ -666,6 +674,7 @@ impl<'a> NewJobRunRow<'a> {
                 .lease_peak_ram_mb
                 .map(|mb| to_column(mb, "lease_peak_ram_mb"))
                 .transpose()?,
+            ram_shrunk: run.ram_shrunk,
         })
     }
 }

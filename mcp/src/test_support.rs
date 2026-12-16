@@ -243,6 +243,7 @@ pub(crate) fn lease(id: i64, holder: Holder, state: LeaseState) -> Lease {
         end_cause: None,
         bindings: Vec::new(),
         asked_cores: None,
+        asked_ram_mb: None,
         min_cores: None,
         min_ram_mb: None,
         declared_cores: None,

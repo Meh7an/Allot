@@ -45,8 +45,8 @@ fn format_jobs(jobs: &[JobSummary], now_ms: i64) -> String {
         return "no job history yet\n".to_owned();
     }
     let mut text = String::from(
-        "median, p90 and max over the newest runs without an overlapping lease: cores and GPU \
-         while busy, peak RAM and VRAM, run time\n",
+        "median, p90 and max over the newest runs without an overlapping lease and with all the \
+         RAM they asked for: cores and GPU while busy, peak RAM and VRAM, run time\n",
     );
     for job in jobs {
         text.push_str(&format!(
@@ -64,9 +64,10 @@ fn format_jobs(jobs: &[JobSummary], now_ms: i64) -> String {
                 format_profile(profile),
                 job.estimate_runs
             )),
-            (None, None) => {
-                text.push_str("  no statistics: every run overlapped another lease or was killed\n")
-            }
+            (None, None) => text.push_str(
+                "  no statistics: every run overlapped another lease, started short of RAM or \
+                     was killed\n",
+            ),
         }
     }
     text
@@ -172,6 +173,9 @@ fn format_runs(
         if run.overlapped {
             text.push_str("  (overlapped)");
         }
+        if run.ram_shrunk {
+            text.push_str("  (short of RAM)");
+        }
         text.push_str(&format!("  {}\n", run.command));
     }
     text
@@ -224,6 +228,7 @@ mod tests {
             ended_at_ms: 95_000,
             noise: None,
             overlapped,
+            ram_shrunk: false,
         }
     }
 
@@ -318,7 +323,7 @@ cargo build|e:\app
 
 cargo build|e:\app
   12 run(s), last ended 5m 02s ago: cargo build 2>&1
-  no statistics: every run overlapped another lease or was killed
+  no statistics: every run overlapped another lease, started short of RAM or was killed
 ";
         assert_eq!(jobs, expected);
         assert_eq!(format_jobs(&[], 0), "no job history yet\n");
@@ -340,14 +345,18 @@ cargo build|e:\app
     }
 
     #[test]
-    fn test_format_runs_marks_overlapped_runs() {
+    fn test_format_runs_marks_overlapped_runs_and_runs_short_of_ram() {
         let older = JobRun {
             busy: None,
             ..run(false)
         };
+        let short_of_ram = JobRun {
+            ram_shrunk: true,
+            ..run(false)
+        };
         let text = plain(format_runs(
             "cargo build|e:\\app",
-            &[run(false), run(true), older],
+            &[run(false), run(true), older, short_of_ram],
             None,
             155_000,
         ));
@@ -363,6 +372,7 @@ cargo build|e:\app
             lines[3].contains("cores avg 6.2 busy - peak 14.0"),
             "{text}"
         );
+        assert!(lines[4].contains("(short of RAM)  cargo build"), "{text}");
         assert_eq!(format_runs("x|", &[], None, 0), "no runs of x|\n");
     }
 }

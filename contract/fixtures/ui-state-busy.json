@@ -64,6 +64,7 @@
           "est_secs": 1800
         },
         "asked_cores": 2.0,
+        "asked_ram_mb": 4096,
         "min_cores": 1.0,
         "min_ram_mb": 2048,
         "label": "python train.py --epochs 40",
@@ -129,6 +130,7 @@
           "est_secs": 300
         },
         "asked_cores": 8.0,
+        "asked_ram_mb": 4096,
         "min_cores": 4.0,
         "label": "cargo build --release",
         "cwd": "E:\\work\\app",
@@ -174,6 +176,7 @@
           "est_secs": 120
         },
         "asked_cores": 1.0,
+        "asked_ram_mb": 1024,
         "min_cores": 1.0,
         "label": "npm test",
         "cwd": "E:\\work\\ml-trainer",
@@ -212,6 +215,7 @@
           "est_secs": 240
         },
         "asked_cores": 12.0,
+        "asked_ram_mb": 8192,
         "min_cores": 6.0,
         "label": "cargo test --workspace",
         "cwd": "E:\\work\\app",

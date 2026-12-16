@@ -33,6 +33,7 @@ diesel::table! {
         session -> Nullable<Text>,
         end_cause -> Nullable<Text>,
         lease_peak_ram_mb -> Nullable<BigInt>,
+        ram_shrunk -> Bool,
     }
 }
 
@@ -99,6 +100,7 @@ diesel::table! {
         declared_cores -> Nullable<Float>,
         resize_hold -> Nullable<Text>,
         min_ram_mb -> Nullable<BigInt>,
+        asked_ram_mb -> Nullable<BigInt>,
     }
 }
 

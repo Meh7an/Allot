@@ -321,7 +321,8 @@ async fn can_fit(
     let ledger = state.ledger.lock().await;
     let mut verdict = ledger.can_fit(
         &estimate.profile,
-        start_minimum(resolved.min_cores, &estimate.profile),
+        Some(resolved.min_cores),
+        resolved.min_ram_mb,
         request.kind,
         &latest.snapshot,
         now_ms(),
@@ -646,7 +647,7 @@ async fn release(
                 id,
                 to: LeaseState::Released,
                 reason: "released by holder".to_owned(),
-                granted_cores: None,
+                shrunk_to: None,
             };
             state.persist(&[transition], now).await?;
             state.notify_changes();
@@ -1158,6 +1159,7 @@ pub(crate) fn job_run(
         ended_at_ms,
         noise: (lease.kind == LeaseKind::BenchmarkExclusive).then_some(run.noise),
         overlapped: run.overlapped,
+        ram_shrunk: lease.granted_profile().ram_mb < lease.asked_profile().ram_mb,
     }
 }
 

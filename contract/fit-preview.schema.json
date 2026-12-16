@@ -54,7 +54,7 @@
           "type": "boolean"
         },
         "shrunk": {
-          "description": "Jobs after those that start shrunk, each counted at its minimum cores.",
+          "description": "Jobs after those that start shrunk, each counted at its minimum cores and RAM.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0

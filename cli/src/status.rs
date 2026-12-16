@@ -406,21 +406,29 @@ fn format_lease(lease: &Lease, now_ms: i64) -> String {
     let notice = lease.end_cause.filter(|cause| cause.is_notice());
     let shown_state = notice.map_or(lease.state.as_str(), EndCause::as_str);
     // A grant that shrank to fit shows what it got of what it asked for.
-    let asked_cores = lease.asked_profile().cores;
-    let cores = if profile.cores < asked_cores {
-        format!("{:.1} of {asked_cores:.1}", profile.cores)
+    let asked = lease.asked_profile();
+    let cores = if profile.cores < asked.cores {
+        format!("{:.1} of {:.1}", profile.cores, asked.cores)
     } else {
         format!("{:.1}", profile.cores)
     };
+    let ram = if profile.ram_mb < asked.ram_mb {
+        format!(
+            "{:.1} of {}",
+            profile.ram_mb as f64 / 1024.0,
+            gb(asked.ram_mb)
+        )
+    } else {
+        gb(profile.ram_mb)
+    };
     let mut text = format!(
-        "lease {:<4} {} {:<9} {cores} cores, {}",
+        "lease {:<4} {} {:<9} {cores} cores, {ram}",
         lease.id.0,
         paint(
             state_style(lease.state, notice.is_some()),
             &format!("{shown_state:<8}")
         ),
-        class,
-        gb(profile.ram_mb)
+        class
     );
     if profile.gpu_pct > 0.0 || profile.vram_mb > 0 {
         text.push_str(&format!(
@@ -556,6 +564,7 @@ mod tests {
             end_cause: None,
             bindings: Vec::new(),
             asked_cores: None,
+            asked_ram_mb: None,
             min_cores: None,
             min_ram_mb: None,
             declared_cores: None,
@@ -841,8 +850,16 @@ mod tests {
             "{text}"
         );
 
+        shrunk.asked_ram_mb = Some(8_192);
+        let text = plain(format_lease(&shrunk, 2_000));
+        assert!(
+            text.contains("cpu_heavy 5.6 of 8.0 cores, 4.0 of 8.0 GB for"),
+            "{text}"
+        );
+
         let mut full = lease(15, "s", LeaseState::Active);
         full.asked_cores = Some(8.0);
+        full.asked_ram_mb = Some(4_096);
         let text = plain(format_lease(&full, 2_000));
         assert!(text.contains("cpu_heavy 8.0 cores, 4.0 GB"), "{text}");
     }

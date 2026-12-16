@@ -616,7 +616,11 @@ async fn test_shrunk_lease_that_runs_over_grows_back_into_free_room() {
         };
         let lease = repo::insert_lease(conn, &draft).unwrap();
         repo::transition_lease(conn, lease.id, LeaseState::Active, now_ms, "granted").unwrap();
-        repo::shrink_lease(conn, lease.id, 3.0).unwrap();
+        let granted = JobProfile {
+            cores: 3.0,
+            ..lease.profile
+        };
+        repo::shrink_lease(conn, lease.id, &granted).unwrap();
         let binding = LeaseBinding {
             tool_use_id: "toolu_long".into(),
             bound_at_ms: now_ms - 5_000,
@@ -990,7 +994,7 @@ async fn test_min_ram_is_recorded_stored_and_refused_out_of_range() {
     let response = send(daemon.post("/leases").json(&acquire(Some(1_024)))).await;
     assert_eq!(response.status(), StatusCode::OK);
     let lease = response.json::<AcquireResponse>().await.unwrap().lease;
-    // Recorded only: the grant still reserves the class's whole RAM.
+    // An idle machine has all the class's RAM free, so nothing shrinks.
     assert_eq!(
         (lease.profile.ram_mb, lease.min_ram_mb),
         (4_096, Some(1_024))
@@ -1015,6 +1019,70 @@ async fn test_min_ram_is_recorded_stored_and_refused_out_of_range() {
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
         assert!(response.text().await.unwrap().contains("min_ram_mb"));
     }
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn test_ram_shrunk_grant_is_stored_explained_and_kept_out_of_history() {
+    let daemon = Daemon::start().await;
+    // 27,852 MB usable less 4,000 in use and 21,700 reserved leave 2,152.
+    let big = ProfileSpec::Custom(JobProfile {
+        cores: 1.0,
+        ram_mb: 21_700,
+        gpu_pct: 0.0,
+        vram_mb: 0,
+        est_secs: 30,
+    });
+    let big = daemon.acquire(alice(), big, 0).await;
+    let big: AcquireResponse = big.json().await.unwrap();
+    assert_eq!(big.lease.state, LeaseState::Active, "{:?}", big.verdict);
+
+    let can_fit = CanFitRequest {
+        profile: ProfileSpec::Class(JobClass::CpuHeavy),
+        kind: LeaseKind::Normal,
+        min_cores: None,
+        min_ram_mb: Some(1_024),
+        label: None,
+        cwd: None,
+    };
+    let response = send(daemon.post("/can-fit").json(&can_fit)).await;
+    let verdict: Verdict = response.json().await.unwrap();
+    assert!(verdict.fits);
+    assert_eq!(verdict.reasons, ["would be granted 2.0 of 4.0 GB RAM"]);
+
+    let request = AcquireRequest {
+        holder: bob(),
+        profile: ProfileSpec::Class(JobClass::CpuHeavy),
+        kind: LeaseKind::Normal,
+        min_cores: None,
+        min_ram_mb: Some(1_024),
+        label: "cargo test".into(),
+        cwd: None,
+        wait_timeout_secs: 0,
+    };
+    let response = send(daemon.post("/leases").json(&request)).await;
+    let shrunk: AcquireResponse = response.json().await.unwrap();
+    assert_eq!(shrunk.verdict.reasons, ["granted 2.0 of 4.0 GB RAM"]);
+    let ram = |lease: &Lease| (lease.profile.ram_mb, lease.asked_ram_mb, lease.min_ram_mb);
+    let expected = (2_048, Some(4_096), Some(1_024));
+    let id = shrunk.lease.id;
+    assert_eq!(ram(&shrunk.lease), expected);
+    assert_eq!(shrunk.lease.profile.cores, 8.0);
+    let stored = daemon.leases("").await;
+    let stored = stored.iter().find(|lease| lease.id == id).unwrap();
+    assert_eq!(ram(stored), expected);
+    let state = daemon.ui_state().await;
+    let shown = state.active.iter().find(|job| job.lease.id == id).unwrap();
+    assert_eq!(ram(&shown.lease), expected);
+
+    let granted_at = shrunk.lease.granted_at_ms.unwrap();
+    daemon.wait_for_samples_after(granted_at, 2).await;
+    let released = daemon.release_response(id, "bob").await;
+    assert!(!released.run.expect("what the run used").counted);
+    let path = "/history/runs?fingerprint=cargo%20test%7C&limit=5";
+    let runs: HistoryRunsResponse = daemon.get(path).await.json().await.unwrap();
+    assert!(runs.runs[0].ram_shrunk);
+    assert_eq!(runs.stats, None);
     daemon.stop().await;
 }
 
@@ -1390,7 +1458,7 @@ async fn test_released_run_raises_the_next_estimate_and_shows_in_history() {
     let runs: HistoryRunsResponse = daemon.get(path).await.json().await.unwrap();
     assert_eq!(runs.runs.len(), 1);
     assert_eq!(runs.runs[0].lease_id, Some(first.lease.id));
-    assert!(!runs.runs[0].overlapped);
+    assert!(!runs.runs[0].overlapped && !runs.runs[0].ram_shrunk);
     assert_eq!(runs.stats, Some(stats));
 
     // A differently written command line of the same job finds the run.

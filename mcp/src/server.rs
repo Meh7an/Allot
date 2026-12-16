@@ -194,8 +194,9 @@ impl<C: DaemonApi> AllotServer<C> {
         description = "Whether a job with this profile could start right now, with the \
                        limiting resources and an estimated wait. With label (the command), \
                        the profile follows what earlier runs of it used. When fewer \
-                       cores than asked are free but at least min_cores, the reasons say how \
-                       many it would be granted. Changes nothing.",
+                       cores or less RAM than asked are free but at least min_cores and \
+                       min_ram_mb, the reasons say how much it would be granted. Changes \
+                       nothing.",
         annotations(read_only_hint = true)
     )]
     async fn can_fit(
@@ -235,9 +236,12 @@ impl<C: DaemonApi> AllotServer<C> {
                           asked, down to min_cores (by default the class or preset's minimum; \
                           set it lower for parallel work that can start on a few cores, or \
                           to all the cores when fewer would spoil the run); profile.cores is \
-                          then the grant and the reasons say \"granted X of Y cores\". RAM, \
-                          GPU and benchmarks never shrink. A waiting benchmark reports its \
-                          progress in verdict.benchmark."
+                          then the grant and the reasons say \"granted X of Y cores\". RAM \
+                          shrinks only when min_ram_mb (or the class or preset) names a \
+                          minimum; profile.ram_mb is then the grant and the reasons say \
+                          \"granted X of Y GB RAM\": lower the command's -j or \
+                          --test-threads to fit it. GPU, VRAM and benchmarks never shrink. A \
+                          waiting benchmark reports its progress in verdict.benchmark."
     )]
     async fn acquire_lease(
         &self,

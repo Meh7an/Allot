@@ -216,8 +216,8 @@ pub struct RunReport {
     /// Cores and GPU load while its session was busy, peak RAM and VRAM, and run time in
     /// `est_secs`: the values [`RunStats`] takes of each run.
     pub used: JobProfile,
-    /// Whether estimates count the run; one that overlapped another lease of its session or
-    /// that the user killed does not.
+    /// Whether estimates count the run; one that overlapped another lease of its session, that
+    /// started with less RAM than it asked for or that the user killed does not.
     pub counted: bool,
 }
 
@@ -431,21 +431,22 @@ pub struct JobSummary {
     pub cwd: String,
     /// Stored runs.
     pub runs: u32,
-    /// Runs the estimate is based on: the most recent ones without an overlapping lease.
+    /// Runs the estimate is based on: the most recent ones that count, as in `stats`.
     pub estimate_runs: u32,
     /// End of the most recent run, in milliseconds since the Unix epoch.
     pub last_ended_at_ms: i64,
     /// What the runs needed: p90 of peak memory, of CPU and GPU load while busy, and of run
-    /// time. `None` when every run overlapped another lease. The same as `stats.p90`.
+    /// time. `None` when no run counts. The same as `stats.p90`.
     pub learned: Option<JobProfile>,
-    /// Median, p90 and max over the runs the estimate is based on; `None` when every run
-    /// overlapped another lease, and from older daemons.
+    /// Median, p90 and max over the runs the estimate is based on; `None` when no run counts,
+    /// and from older daemons.
     #[serde(default)]
     pub stats: Option<RunStats>,
 }
 
-/// Median, p90 and max of what a job's runs used: the newest runs that neither overlapped
-/// another lease of their session nor were killed, at most as many as an estimate reads.
+/// Median, p90 and max of what a job's runs used: the newest runs that did not overlap another
+/// lease of their session, start with less RAM than they asked for, or get killed, at most as
+/// many as an estimate reads.
 /// Cores and GPU load are each run's average while its session was busy, RAM and VRAM its
 /// peak, and `est_secs` its run time.
 #[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]

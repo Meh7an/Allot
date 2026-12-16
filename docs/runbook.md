@@ -299,15 +299,15 @@ answers from the same room without reserving anything.
 
 ### Minimum cores
 
-Only cores shrink. When not all the cores a normal lease asks for are free, it starts on the
-free cores, rounded down to a tenth, as long as that is at least its minimum. Its reasons say
-"granted 5.6 of 8.0 cores", `allot status` shows "5.6 of 8.0 cores", and the panels "5.6 of 8
-cores". Nothing caps the command: it runs all its threads on fewer reserved cores and takes
+When not all the cores a normal lease asks for are free, it starts on the free cores, rounded
+down to a tenth, as long as that is at least its minimum. Its reasons say "granted 5.6 of 8.0
+cores", `allot status` shows "5.6 of 8.0 cores", and the panels "5.6 of 8 cores". Nothing caps the command: it runs all its threads on fewer reserved cores and takes
 longer, and its expected run time stretches by asked over granted cores. A shrunk lease grows
 back only when its run measures above what it holds (see Resizing a running lease), never just
 because cores freed up. Below its minimum the lease waits, and the reason says
-"cores: 8.0 requested (at least 4.0), 2.4 free (...)". RAM, GPU and VRAM are all or nothing,
-and a `benchmark_exclusive` lease always waits for its full request.
+"cores: 8.0 requested (at least 4.0), 2.4 free (...)". RAM shrinks only with a minimum of its own
+(see Minimum RAM), GPU and VRAM are all or nothing, and a `benchmark_exclusive` lease always waits
+for its full request.
 
 The minimum is the first of:
 
@@ -319,12 +319,31 @@ A custom profile without `min_cores` takes rule 3 from its own cores: half of th
 1 core. `allot classes` shows each class and preset minimum (light 1, cpu_heavy 4, gpu_heavy 1,
 mixed 3, cpu_small 1, cpu_medium 2, gpu_small 1, quick 2, low_impact 0.25 by default).
 
+### Minimum RAM
+
+RAM fits whole unless something names a minimum: `min_ram_mb` in the request, else `min_ram_mb`
+of the class or preset in `config.toml`. There is no default. With one, a normal lease whose RAM is
+not all free starts on the free RAM, rounded down to 256 MB, as long as that is at least its
+minimum (the minimum itself when rounding would go below it). Cores and RAM shrink independently:
+"granted 5.6 of 8.0 cores and 2.0 of 4.0 GB RAM". `allot status` shows "2.0 of 4.0 GB", and
+`GET /leases` carries `asked_ram_mb` beside the reserved `profile.ram_mb`. Below the minimum the
+lease waits: "RAM: 4096 MB requested (at least 2048), 1000 MB free".
+
+Nothing holds the command to the RAM it got (but `linux.enforce_memory`, when on, throttles it
+there), so name a minimum only for a command that can run narrower, and lower its `-j` or
+`--test-threads` to fit the grant. A lease short of RAM keeps that
+size to its end; what its session uses beyond it counts as overrun. Its expected run time stretches
+by asked over granted RAM when that is more than its cores' stretch. Its run stays out of the job's
+history, since a narrowed command shows less than the job needs; `allot history <job>` marks it
+"(short of RAM)".
+
 ### Learned estimates
 
 Every released lease records what its session used, keyed by the command and its directory
 (the fingerprint in `allot history`). The next request with the same fingerprint, from
 `acquire_lease` or `can_fit`, is estimated from that job's newest 20 clean runs: runs that did
-not overlap another lease of their session and were not killed.
+not overlap another lease of their session, did not start with less RAM than they asked for, and
+were not killed.
 
 - **Raising.** A value whose p90 over those runs is above the request is raised to that p90,
   capped at what the machine can free: "cores 11.2 from p90 of 4 past run(s) (declared 8.0)".
@@ -427,7 +446,7 @@ outside leases)".
 
 | Part | Meaning |
 |------|---------|
-| `(at least 6.0)` | The lease's minimum cores; even those do not fit yet. |
+| `(at least 6.0)` | The lease's minimum cores, or its minimum RAM in MB; even that does not fit yet. |
 | `2.0 held by 1 lease` | Reservations of active leases. |
 | `3.5 more in use by lease 1` | That lease's session uses more than it reserved (live overrun). "by lease 2 and 1 other" when several do. |
 | `7.6 more held by lease 1 for its first 15 s` | A lowered lease's start-up hold. |
@@ -666,7 +685,7 @@ are rejected. `allot classes` prints the classifier rules and class profiles in 
 | `linux.enforce_memory` | false | Linux: throttle a lease's scope above its reserved RAM (`MemoryHigh`); it is never killed for memory. |
 | `windows.strict_jobs` | true | Windows: put each session's `claude.exe` in a job its processes cannot leave, so load a command moves out of its process tree (the script tree of `bash script.sh`, `start`, `Start-Process`) still counts in the session, and Kill ends it. A program that asks to leave the job fails to start ("access denied"); turn this off if one does. Off lets processes leave, as before, and marks a running command's measurement incomplete. Applies to sessions allotd starts tracking afterwards. The Microsoft Store `pwsh.exe` always runs outside the job; while it runs under a bound command the measurement is incomplete. |
 | `windows.lease_peaks` | false | Windows: measure each lease's memory in a job of its own, so allotd knows its whole peak. Nothing lowers RAM by it yet; it is on no panel page. Needs `windows.strict_jobs`, `resize.enabled` and `resize.ram_enabled`, and leaves out benchmarks and pinned jobs. Each job stays until its Claude session ends and Windows nests about 95, so a session gets at most 64 while allotd runs; its later leases have no complete peak. Nor does a lease whose session grows by 512 MB or more outside its job, as when the command's shell or a build server already ran at the grant. |
-| `[classes.<class>]` | built in | Profiles of `light`, `cpu_heavy`, `gpu_heavy`, `mixed`: `cores` (0 to 4096), `ram_mb`, `gpu_pct`, `vram_mb`, `est_secs`, `min_cores` (see Minimum cores) and `min_ram_mb` (recorded on the lease; a grant still reserves the full RAM). A table changes only the keys it names; without `min_cores`, the minimum follows `cores`, and without `min_ram_mb` there is no RAM minimum. |
+| `[classes.<class>]` | built in | Profiles of `light`, `cpu_heavy`, `gpu_heavy`, `mixed`: `cores` (0 to 4096), `ram_mb`, `gpu_pct`, `vram_mb`, `est_secs`, `min_cores` (see Minimum cores) and `min_ram_mb` (see Minimum RAM). A table changes only the keys it names; without `min_cores`, the minimum follows `cores`, and without `min_ram_mb` there is no RAM minimum. |
 | `[presets.<name>]` | built in | `cpu_small`, `cpu_medium`, `gpu_small`, `quick`, `low_impact`, with the same keys as a class. A new name adds a preset, which needs at least `cores` and `ram_mb` (GPU and VRAM default to 0, the run time to 300 s). |
 | `[[classifier.rules]]` | built in | Heavy-command rules. A list here replaces the default list. |
 | `classifier.light_flags` | `--help`, `-h`, `--version`, `-V`, `/?` | A command with any of these arguments only prints and exits, so it is light even when a rule matches it. A list here replaces the default list. |
@@ -697,8 +716,8 @@ help line ends with its key.
   and deleting every rule writes `rules = []`. Built-in presets can be edited and reset, but not
   renamed or deleted.
 - **What fits.** Admission and Sizes show how many jobs of each class fit on this machine now and
-  with every lease ended, at full size and shrunk to their minimum cores, for the values on
-  screen, before they are saved.
+  with every lease ended, at full size and shrunk to their minimum cores (and minimum RAM, where
+  one is set), for the values on screen, before they are saved.
 - **Test a command.** On Commands, a command line shows the rule and class each of its commands
   gets, with the rules being edited (Bash; on Windows also PowerShell). The matching rule shows
   Matches.

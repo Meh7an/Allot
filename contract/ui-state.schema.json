@@ -772,6 +772,15 @@
           ],
           "format": "float"
         },
+        "asked_ram_mb": {
+          "description": "RAM the request asked for, in MB, after history raised or lowered it; `None` for leases\nfrom before it was recorded, which asked for `profile.ram_mb`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
         "bindings": {
           "description": "The commands the lease's holder reported running under it, oldest report first: every\none that runs or may still start, and the newest even after it ended. Empty until the\nhook reports one.",
           "type": "array",
@@ -893,7 +902,7 @@
           "minimum": 0
         },
         "profile": {
-          "description": "Resources reserved while the lease is active. Its cores are what the lease was granted,\nwhich is fewer than `asked_cores` when the grant shrank to fit.",
+          "description": "Resources reserved while the lease is active. Its cores and RAM are what the lease was\ngranted, which is less than `asked_cores` and `asked_ram_mb` when the grant shrank to fit.",
           "allOf": [
             {
               "$ref": "#/definitions/JobProfile"
@@ -1639,7 +1648,7 @@
       ]
     },
     "RunStats": {
-      "description": "Median, p90 and max of what a job's runs used: the newest runs that neither overlapped\nanother lease of their session nor were killed, at most as many as an estimate reads.\nCores and GPU load are each run's average while its session was busy, RAM and VRAM its\npeak, and `est_secs` its run time.",
+      "description": "Median, p90 and max of what a job's runs used: the newest runs that did not overlap another\nlease of their session, start with less RAM than they asked for, or get killed, at most as\nmany as an estimate reads.\nCores and GPU load are each run's average while its session was busy, RAM and VRAM its\npeak, and `est_secs` its run time.",
       "type": "object",
       "properties": {
         "max": {
