@@ -363,15 +363,17 @@ export class NumberModel extends ValueModel {
   }
 
   /**
-   * Leaves the value to allotd, or gives it the number shown before.
+   * Leaves the value to allotd, or gives it a number to start from.
    *
    * @param {boolean} automatic
-   * @param {number} [value] The number to give it when `automatic` is false.
+   * @param {number} [value] The number, in the file's unit, to give it when `automatic` is
+   *   false; it is shown in the unit that suits it.
    */
   setAutomatic(automatic, value) {
     if (automatic) {
       this.apply(null, null, { kind: "reset", key: this.key }, false);
     } else if (value !== undefined) {
+      this.unit = bestUnit(this.#units, value);
       this.commit(value / this.unit.factor);
     }
   }
@@ -500,6 +502,22 @@ export class MemoryModel extends NumberModel {
   constructor(spec, host, value) {
     super(spec, host, value, MEMORY_UNITS);
   }
+
+  /** A size is seldom whole gigabytes, such as the 5.40 GB of a past run. */
+  get decimals() {
+    return this.unit.factor === 1 ? 0 : 2;
+  }
+
+  /** @param {number} shown */
+  commit(shown) {
+    // A box that shows 5.40 GB for 5533 MB reads 5.4 back when it is left, which is no edit.
+    const held = this.shown;
+    const rounded = held !== null && shown !== held;
+    if (rounded && shown.toFixed(this.decimals) === held.toFixed(this.decimals)) {
+      return;
+    }
+    super.commit(shown);
+  }
 }
 
 /**
@@ -517,26 +535,13 @@ export class PinRamModel extends MemoryModel {
     this.#useGigabytesWhileEmpty();
   }
 
-  /** A pin keeps the RAM a job asked for, which is seldom whole gigabytes. */
-  get decimals() {
-    return this.unit.factor === 1 ? 0 : 2;
-  }
-
   /** @param {number} shown */
   commit(shown) {
-    const held = this.shown;
-    if (shown === 0) {
-      if (held !== null || this.issue !== null) {
-        this.setAutomatic(true);
-      }
-      return;
+    if (shown !== 0) {
+      super.commit(shown);
+    } else if (this.shown !== null || this.issue !== null) {
+      this.setAutomatic(true);
     }
-    // A box that shows 5.40 GB for 5533 MB reads 5.4 back when it is left, which is no edit.
-    const rounded = held !== null && shown !== held;
-    if (rounded && shown.toFixed(this.decimals) === held.toFixed(this.decimals)) {
-      return;
-    }
-    super.commit(shown);
   }
 
   /** @protected */
@@ -630,6 +635,9 @@ export class StringListModel extends ValueModel {
  *   A built-in row whose values differ from its defaults; always true for a row the user added.
  */
 
+/** The field of `added_fields` this panel can save. */
+export const MIN_RAM_KEY = "min_ram_mb";
+
 /**
  * A size table, classes or presets: rows edited one at a time in a dialog, each Save written at
  * once.
@@ -644,6 +652,19 @@ export class SizeTableModel extends ValueModel {
       throw new Error(`${this.key} is not a size table`);
     }
     return control;
+  }
+
+  /**
+   * The fields of a row in dialog order: allotd's, with the minimum memory after the memory when
+   * allotd knows it. A field added by a newer allotd, which this panel cannot save, is left out.
+   *
+   * @returns {SettingSpec[]}
+   */
+  get fields() {
+    const { fields, added_fields: added } = this.control;
+    const minRam = added.filter((field) => field.key === MIN_RAM_KEY);
+    const at = fields.findIndex((field) => field.key === "ram_mb") + 1;
+    return [...fields.slice(0, at), ...minRam, ...fields.slice(at)];
   }
 
   /** @returns {SizeRow[]} */
@@ -760,7 +781,7 @@ export class SizeTableModel extends ValueModel {
     }
     const name = dot < 0 ? inside : inside.slice(0, dot);
     const fieldKey = dot < 0 ? null : inside.slice(dot + 1);
-    const field = this.control.fields.find((candidate) => candidate.key === fieldKey);
+    const field = this.fields.find((candidate) => candidate.key === fieldKey);
     const label = field?.label ?? this.control.new_row_name?.label ?? "Name";
     return `${this.#builtIn(name)?.label ?? name}: ${label} ${message}`;
   }
@@ -799,8 +820,16 @@ export class SizeTableModel extends ValueModel {
       name: row.name,
       profile: row.profile,
       min_cores: row.min_cores,
+      min_ram_mb: row.min_ram_mb ?? this.#noMinRam,
     });
     return changes;
+  }
+
+  /**
+   * 0 takes the minimum out. An allotd without the field gets nothing, so the file keeps its own.
+   */
+  get #noMinRam() {
+    return this.fields.some((field) => field.key === MIN_RAM_KEY) ? 0 : null;
   }
 
   /**
@@ -833,6 +862,7 @@ export class RowDraft {
   onChange = () => {};
 
   #table;
+  #row;
 
   /**
    * @param {SizeTableModel} table
@@ -841,6 +871,7 @@ export class RowDraft {
    */
   constructor(table, row, builtIn) {
     this.#table = table;
+    this.#row = row;
     this.original = row?.name ?? null;
     this.name = row?.name ?? "";
     this.builtIn = builtIn;
@@ -850,7 +881,7 @@ export class RowDraft {
       labelOf: (key) => this.field(key)?.label ?? key,
       edited: () => this.#edited(),
     };
-    this.fields = table.control.fields.map((spec) => {
+    this.fields = table.fields.map((spec) => {
       const value = row === null ? newRowValue(spec) : rowValue(row, spec.key);
       return /** @type {NumberModel} */ (valueModel(spec, host, value));
     });
@@ -913,6 +944,7 @@ export class RowDraft {
   row() {
     /** @param {string} key */
     const number = (key) => this.field(key)?.value ?? 0;
+    const minRam = this.field(MIN_RAM_KEY);
     return {
       name: this.name,
       profile: {
@@ -923,6 +955,7 @@ export class RowDraft {
         est_secs: number("est_secs"),
       },
       min_cores: this.field("min_cores")?.value ?? null,
+      min_ram_mb: minRam === undefined ? (this.#row?.min_ram_mb ?? null) : minRam.value,
     };
   }
 
@@ -1685,7 +1718,12 @@ function round(value) {
  * @returns {SizeRow}
  */
 function builtInRow(spec) {
-  return { name: spec.name, profile: spec.default, min_cores: spec.default_min_cores };
+  return {
+    name: spec.name,
+    profile: spec.default,
+    min_cores: spec.default_min_cores,
+    min_ram_mb: null,
+  };
 }
 
 /**
@@ -1712,6 +1750,9 @@ function sortRows(table, rows, builtIns) {
 function rowValue(row, key) {
   if (key === "min_cores") {
     return row.min_cores;
+  }
+  if (key === MIN_RAM_KEY) {
+    return row.min_ram_mb;
   }
   /** @type {JobProfile} */
   const profile = row.profile;

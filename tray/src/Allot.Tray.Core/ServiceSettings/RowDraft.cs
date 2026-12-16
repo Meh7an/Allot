@@ -13,17 +13,19 @@ namespace Allot.Tray.Core.ServiceSettings;
 public sealed class RowDraft : Observable, IValueHost
 {
     private readonly SizeTableModel _table;
+    private readonly SizeRow? _row;
     private string _name;
     private ValueIssue? _nameIssue;
 
     internal RowDraft(SizeTableModel table, SizeRow? row, bool builtIn)
     {
         _table = table;
+        _row = row;
         Original = row?.Name;
         _name = row?.Name ?? string.Empty;
         BuiltIn = builtIn;
         var fields = new List<NumberModel>();
-        foreach (var spec in table.Control.Fields)
+        foreach (var spec in table.Fields)
         {
             var value = row is null ? NewRowValue(spec) : RowValue(row, spec.Key);
             fields.Add(ValueModels.NumberFor(spec, this, value));
@@ -99,8 +101,8 @@ public sealed class RowDraft : Observable, IValueHost
     }
 
     /// <summary>
-    /// The row the fields describe; fields without a value read 0, or automatic for the minimum
-    /// cores.
+    /// The row the fields describe; fields without a value read 0, or <c>null</c> for the
+    /// minimums.
     /// </summary>
     public SizeRow ToRow()
     {
@@ -118,7 +120,13 @@ public sealed class RowDraft : Observable, IValueHost
             minCores = (float)minimum;
         }
 
-        return new SizeRow { Name = _name, Profile = profile, MinCores = minCores };
+        return new SizeRow
+        {
+            Name = _name,
+            Profile = profile,
+            MinCores = minCores,
+            MinRamMb = MinRam(),
+        };
     }
 
     bool? IValueHost.SwitchOf(string key) => null;
@@ -147,6 +155,7 @@ public sealed class RowDraft : Observable, IValueHost
         "min_cores" => Widen(row.MinCores),
         "cores" => Widen(row.Profile.Cores),
         "ram_mb" => row.Profile.RamMb,
+        SizeTableModel.MinRamKey => row.MinRamMb,
         "gpu_pct" => Widen(row.Profile.GpuPct),
         "vram_mb" => row.Profile.VramMb,
         "est_secs" => row.Profile.EstSecs,
@@ -164,6 +173,16 @@ public sealed class RowDraft : Observable, IValueHost
 
         var text = number.ToString("R", CultureInfo.InvariantCulture);
         return double.Parse(text, CultureInfo.InvariantCulture);
+    }
+
+    private ulong? MinRam()
+    {
+        if (Field(SizeTableModel.MinRamKey) is not { } field)
+        {
+            return _row?.MinRamMb;
+        }
+
+        return field.Value is null ? null : FieldWhole(field.Key);
     }
 
     private double FieldNumber(string key) => Field(key)?.Value ?? 0;

@@ -72,12 +72,25 @@ fn profile(cores: f32, ram_mb: u64, gpu_pct: f32, vram_mb: u64, est_secs: u64) -
     }
 }
 
+/// A row as a panel that does not know RAM minimums sends it.
 fn set_row(table: &str, name: &str, profile: JobProfile, min_cores: Option<f32>) -> Change {
     Change::SetRow {
         table: table.into(),
         name: name.into(),
         profile,
         min_cores,
+        min_ram_mb: None,
+    }
+}
+
+/// A preset with a RAM minimum, or 0 for none.
+fn set_preset_min_ram(name: &str, profile: JobProfile, min_ram_mb: u64) -> Change {
+    Change::SetRow {
+        table: "presets".into(),
+        name: name.into(),
+        profile,
+        min_cores: None,
+        min_ram_mb: Some(min_ram_mb),
     }
 }
 
@@ -667,6 +680,113 @@ fn test_edit_of_a_row_keeps_a_hand_written_ram_minimum() {
 
     let quick = applied.config.presets.get("quick").unwrap();
     assert_eq!((quick.min_ram_mb, quick.min_cores), (Some(512), Some(1.5)));
+}
+
+const RENDER_WITH_MIN_RAM: &str =
+    "[presets.render]\ncores = 6.0\nram_mb = 8192\nmin_ram_mb = 2048\n";
+
+/// The RAM minimum of preset `name` once `changes` are applied to `text`.
+fn min_ram_after(text: &str, changes: &[Change], name: &str) -> Option<u64> {
+    let edited = config_write::edit(text, changes).unwrap();
+    edited.config.presets.get(name).unwrap().min_ram_mb
+}
+
+#[test]
+fn test_edit_of_a_row_writes_changes_and_removes_its_ram_minimum() {
+    let quick = profile(4.0, 2_048, 0.0, 0, 10);
+    let set = config_write::edit("", &[set_preset_min_ram("quick", quick, 1_024)]).unwrap();
+    assert_eq!(set.text, "[presets.quick]\nmin_ram_mb = 1024\n");
+    assert_eq!(
+        set.config.presets.get("quick").unwrap().min_ram_mb,
+        Some(1_024)
+    );
+
+    let changed =
+        config_write::edit(&set.text, &[set_preset_min_ram("quick", quick, 512)]).unwrap();
+    assert_eq!(changed.text, "[presets.quick]\nmin_ram_mb = 512\n");
+
+    let removed =
+        config_write::edit(&changed.text, &[set_preset_min_ram("quick", quick, 0)]).unwrap();
+    assert_eq!(removed.text, "");
+    assert_eq!(
+        removed.config.presets.get("quick").unwrap().min_ram_mb,
+        None
+    );
+}
+
+#[test]
+fn test_edit_of_a_row_refuses_a_ram_minimum_above_its_ram() {
+    let quick = profile(4.0, 2_048, 0.0, 0, 10);
+    let problems = invalid("", &[set_preset_min_ram("quick", quick, 2_049)]);
+    assert_eq!(
+        problems,
+        [(
+            "presets.quick.min_ram_mb".to_owned(),
+            "must be at most ram_mb".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn test_rename_from_a_panel_without_the_ram_minimum_keeps_it() {
+    let rename = [
+        reset_row("presets", "render"),
+        set_row("presets", "render_hq", render(), None),
+    ];
+    assert_eq!(
+        min_ram_after(RENDER_WITH_MIN_RAM, &rename, "render_hq"),
+        Some(2_048)
+    );
+
+    // A panel that knows the minimum says itself what the renamed row gets.
+    let cleared = [
+        reset_row("presets", "render"),
+        set_preset_min_ram("render_hq", render(), 0),
+    ];
+    assert_eq!(
+        min_ram_after(RENDER_WITH_MIN_RAM, &cleared, "render_hq"),
+        None
+    );
+}
+
+#[test]
+fn test_ram_minimum_of_a_removed_row_goes_to_a_rename_only() {
+    // The row already in the file is an edit of its own, not the removed row's new name.
+    let text = format!("{RENDER_WITH_MIN_RAM}\n[presets.big]\ncores = 2.0\nram_mb = 4096\n");
+    let big = profile(3.0, 4_096, 0.0, 0, 300);
+    let other_row = [
+        reset_row("presets", "render"),
+        set_row("presets", "big", big, None),
+    ];
+    assert_eq!(min_ram_after(&text, &other_row, "big"), None);
+
+    let not_next = [
+        reset_row("presets", "render"),
+        number("admission.headroom_pct", 10.0),
+        set_row("presets", "render_hq", render(), None),
+    ];
+    assert_eq!(
+        min_ram_after(RENDER_WITH_MIN_RAM, &not_next, "render_hq"),
+        None
+    );
+}
+
+#[test]
+fn test_lowering_ram_below_a_minimum_the_panel_cannot_show_names_the_minimum() {
+    let small = profile(6.0, 1_024, 0.0, 0, 300);
+    let edit = set_row("presets", "render", small, None);
+    let rename = [
+        reset_row("presets", "render"),
+        set_row("presets", "render_hq", small, None),
+    ];
+    let message = "must be at least min_ram_mb, set to 2048 in config.toml";
+    for (changes, key) in [
+        (&[edit][..], "presets.render.ram_mb"),
+        (&rename[..], "presets.render_hq.ram_mb"),
+    ] {
+        let problems = invalid(RENDER_WITH_MIN_RAM, changes);
+        assert_eq!(problems, [(key.to_owned(), message.to_owned())]);
+    }
 }
 
 #[test]

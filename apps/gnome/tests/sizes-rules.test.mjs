@@ -34,12 +34,14 @@ import {
   dialogFitsText,
   editRowName,
   fitsNowText,
+  minimumChoice,
   renameWarning,
   resetRowName,
   rowRemovedText,
   sizeCells,
   sizeDialogTitle,
   sizeSummary,
+  startingMinRam,
 } from "../allot@mehran.tech/lib/sizes-text.js";
 import {
   as,
@@ -47,6 +49,7 @@ import {
   fire,
   fixtureState,
   loaded,
+  presetRow,
   setValue,
   withRender,
 } from "./settings-support.mjs";
@@ -76,6 +79,7 @@ const counts = (full, shrunk, more = false) => ({ full, shrunk, more });
 const fit = (full, shrunk, more = false) => ({
   name: "cpu_heavy",
   min_cores: 4,
+  min_ram_mb: null,
   now: counts(full, shrunk, more),
   idle: counts(0, 0),
 });
@@ -105,6 +109,7 @@ test("size cells carry their units and the automatic minimum", () => {
     name: "big",
     profile: { cores: 8, ram_mb: 4096, gpu_pct: 50, vram_mb: 2048, est_secs: 300 },
     min_cores: null,
+    min_ram_mb: null,
   };
 
   assert.deepEqual(sizeCells(big, english), {
@@ -121,6 +126,7 @@ test("size cells carry their units and the automatic minimum", () => {
       name: "big",
       profile: { cores: 8, ram_mb: 1000, gpu_pct: 0, vram_mb: 0, est_secs: 45 },
       min_cores: 6,
+      min_ram_mb: null,
     },
     english,
   );
@@ -134,6 +140,7 @@ test("a row's summary reads as one line, with its fit when known", () => {
     name: "big",
     profile: { cores: 8, ram_mb: 4096, gpu_pct: 50, vram_mb: 2048, est_secs: 300 },
     min_cores: null,
+    min_ram_mb: null,
   };
 
   assert.equal(
@@ -145,6 +152,22 @@ test("a row's summary reads as one line, with its fit when known", () => {
     sizeSummary({ ...big, min_cores: 6, profile: { ...big.profile, vram_mb: 0 } }, null, english),
     "8 cores, at least 6 · 4 GB · GPU 50 % · 5 minutes",
   );
+});
+
+test("the memory names a minimum only when the row has one", () => {
+  const big = {
+    name: "big",
+    profile: { cores: 8, ram_mb: 4096, gpu_pct: 0, vram_mb: 0, est_secs: 300 },
+    min_cores: 4,
+    min_ram_mb: 2048,
+  };
+
+  assert.equal(sizeCells(big, english).memory, "4 GB, at least 2 GB");
+  assert.equal(
+    sizeSummary(big, null, english),
+    "8 cores, at least 4 · 4 GB, at least 2 GB · GPU 0 % · 5 minutes",
+  );
+  assert.equal(sizeCells({ ...big, min_ram_mb: null }, english).memory, "4 GB");
 });
 
 test("the automatic minimum is half the cores, but at least one", () => {
@@ -168,7 +191,7 @@ test("Fits now reads short in the table", () => {
 test("the dialog line names now and with every lease ended", () => {
   assert.equal(
     dialogFitsText(
-      { name: "cpu_heavy", min_cores: 4, now: counts(1, 2), idle: counts(2, 0) },
+      { ...fit(1, 2), idle: counts(2, 0) },
       english,
     ),
     "With these values, now: 1 at full size, 2 more at 4 cores. With every lease ended: 2 at " +
@@ -176,7 +199,7 @@ test("the dialog line names now and with every lease ended", () => {
   );
   assert.ok(
     dialogFitsText(
-      { name: "cpu_heavy", min_cores: 4, now: counts(0, 0), idle: counts(2, 0) },
+      { ...fit(0, 0), idle: counts(2, 0) },
       english,
     ).startsWith("With these values, now: none fit."),
   );
@@ -259,8 +282,168 @@ test("deleting a preset then Undo writes it back", async () => {
       name: "render",
       profile: old.profile,
       min_cores: old.min_cores,
+      min_ram_mb: 0,
     },
   ]);
+});
+
+/**
+ * The session with the preset `render` at this minimum memory, its Presets table, and the last
+ * row it saved.
+ *
+ * @param {number | null} minRamMb
+ * @param {(json: any) => void} [edit]
+ */
+async function withMinRam(minRamMb, edit = () => {}) {
+  const state = fixtureState((json) => {
+    withRender(json);
+    presetRow(json, "render").min_ram_mb = minRamMb;
+    edit(json);
+  });
+  const { session, client, timers } = await loaded({ state });
+  const presets = as(session.setting("presets"), SizeTableModel);
+  const render = () => {
+    const draft = presets.edit("render");
+    assert.ok(draft !== null);
+    return draft;
+  };
+  const saved = async () => {
+    await fire(timers);
+    const row = client.patches.at(-1)?.changes.find((change) => change.kind === "set_row");
+    assert.ok(row?.kind === "set_row");
+    return row;
+  };
+  return { presets, render, saved };
+}
+
+/**
+ * Replaces the added fields of every size table, as another version of allotd sends them.
+ *
+ * @param {any} json
+ * @param {(fields: any[]) => any[]} change
+ */
+function changeAddedFields(json, change) {
+  for (const page of json.spec.pages) {
+    for (const { settings } of page.groups) {
+      for (const { control } of settings) {
+        if (control.kind === "size_table") {
+          control.added_fields = change(control.added_fields);
+        }
+      }
+    }
+  }
+}
+
+test("the minimum memory follows the memory in the dialog", async () => {
+  const { presets, render, saved } = await withMinRam(null);
+  const draft = render();
+  assert.deepEqual(
+    draft.fields.map((field) => field.key),
+    ["cores", "min_cores", "ram_mb", "min_ram_mb", "gpu_pct", "vram_mb", "est_secs"],
+  );
+
+  const minimum = draft.field("min_ram_mb");
+  assert.ok(minimum !== undefined);
+  assert.equal(minimum.automatic, true);
+  assert.equal(draft.ready, true);
+  minimum.setAutomatic(false, 4096);
+  assert.deepEqual([minimum.shown, minimum.unit.name], [4, "GB"]);
+
+  draft.field("ram_mb")?.commit(2);
+  assert.deepEqual(minimum.issue, {
+    kind: "at_most",
+    label: "Memory",
+    value: 2048,
+    quantity: "megabytes",
+  });
+  assert.equal(presets.save(draft), false);
+  minimum.commit(0);
+  assert.equal(minimum.issue?.kind, "range");
+  minimum.commit(2);
+  assert.equal(minimum.issue, null);
+  assert.equal(presets.save(draft), true);
+  assert.equal((await saved()).min_ram_mb, 2048);
+});
+
+test("every edit of a row keeps its minimum memory", async () => {
+  const { presets, render, saved } = await withMinRam(2048);
+  const old = presets.value.find((row) => row.name === "render");
+  assert.ok(old !== undefined);
+
+  const draft = render();
+  draft.field("cores")?.commit(10);
+  assert.equal(presets.save(draft), true);
+  assert.equal((await saved()).min_ram_mb, 2048);
+
+  const renamed = render();
+  renamed.setName("render_big");
+  assert.equal(presets.save(renamed), true);
+  const row = await saved();
+  assert.deepEqual([row.name, row.min_ram_mb], ["render_big", 2048]);
+
+  presets.restore(old);
+  assert.equal((await saved()).min_ram_mb, 2048);
+});
+
+test("waiting for all the memory sends 0, so the minimum goes", async () => {
+  const { presets, render, saved } = await withMinRam(2048);
+  const draft = render();
+
+  draft.field("min_ram_mb")?.setAutomatic(true);
+  assert.equal(presets.save(draft), true);
+
+  assert.equal(presets.value.find((row) => row.name === "render")?.min_ram_mb, null);
+  assert.equal((await saved()).min_ram_mb, 0);
+});
+
+test("an older allotd shows no minimum memory and is sent none", async () => {
+  const { presets, render, saved } = await withMinRam(null, (json) =>
+    changeAddedFields(json, () => [])
+  );
+  const draft = render();
+
+  assert.equal(draft.field("min_ram_mb"), undefined);
+  draft.field("cores")?.commit(10);
+  assert.equal(presets.save(draft), true);
+  assert.equal((await saved()).min_ram_mb, null);
+});
+
+test("a field from a newer allotd is left out", async () => {
+  const { presets, render } = await withMinRam(null, (json) =>
+    changeAddedFields(json, ([field]) => [{ ...field, key: "min_vram_mb" }, field])
+  );
+  const draft = render();
+
+  assert.equal(draft.field("min_vram_mb"), undefined);
+  assert.ok(draft.field("min_ram_mb") !== undefined);
+  assert.equal(
+    presets.describeProblem("presets.render.min_ram_mb", "must be at most ram_mb"),
+    "render: Minimum memory must be at most ram_mb",
+  );
+});
+
+test("each minimum has a switch that says what applies without it", async () => {
+  const { presets, render } = await withMinRam(null);
+  const draft = render();
+  const choice = (/** @type {string} */ key, row = draft) => {
+    const field = row.field(key);
+    assert.ok(field !== undefined);
+    return minimumChoice(row, field, english);
+  };
+
+  assert.deepEqual(choice("min_cores"), {
+    label: "Automatic minimum",
+    help: "3 cores: half the cores, at least 1",
+    start: 3,
+  });
+  assert.deepEqual(choice("min_ram_mb"), {
+    label: "Wait for all the memory",
+    help: "The job waits until all its memory is free.",
+    start: 4096,
+  });
+  assert.equal(choice("ram_mb"), null);
+  assert.equal(choice("min_ram_mb", presets.add())?.start, 1024);
+  assert.equal(startingMinRam(5533), 2767);
 });
 
 test("a row proposal follows the dialog and waits for a valid row", async () => {

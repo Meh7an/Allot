@@ -327,16 +327,31 @@ test("the estimates sentence follows the margin and the runs", () => {
   );
 });
 
+/**
+ * @param {number} min_cores
+ * @param {number | null} [min_ram_mb]
+ */
+const size = (min_cores, min_ram_mb = null) => ({ min_cores, min_ram_mb });
+
 test("fits read at full size and shrunk", () => {
-  assert.equal(fitsText(counts(0, 0), 4, english), "None fit");
-  assert.equal(fitsText(counts(0, 1), 4, english), "1 at 4 cores");
-  assert.equal(fitsText(counts(1, 2), 4, english), "1 at full size, 2 more at 4 cores");
-  assert.equal(fitsText(counts(1, 0), 1, english), "1 at full size");
-  assert.equal(fitsText(counts(99, 0, true), 1, english), "at least 99 at full size");
+  assert.equal(fitsText(counts(0, 0), size(4), english), "None fit");
+  assert.equal(fitsText(counts(0, 1), size(4), english), "1 at 4 cores");
+  assert.equal(fitsText(counts(1, 2), size(4), english), "1 at full size, 2 more at 4 cores");
+  assert.equal(fitsText(counts(1, 0), size(1), english), "1 at full size");
+  assert.equal(fitsText(counts(99, 0, true), size(1), english), "at least 99 at full size");
   assert.equal(
-    fitsText(counts(2, 99, true), 0.5, english),
+    fitsText(counts(2, 99, true), size(0.5), english),
     "2 at full size, at least 99 more at 0.5 cores",
   );
+});
+
+test("fits name the minimum memory only when the size has one", () => {
+  assert.equal(
+    fitsText(counts(1, 2), size(4, 2048), english),
+    "1 at full size, 2 more at 4 cores and 2 GB",
+  );
+  assert.equal(fitsText(counts(0, 1), size(4, 1000), english), "1 at 4 cores and 1,000 MB");
+  assert.equal(fitsText(counts(1, 0), size(4, 2048), english), "1 at full size");
 });
 
 test("the fixture preview fills every class", () => {
@@ -344,8 +359,11 @@ test("the fixture preview fills every class", () => {
   const cpu = preview.classes.find((fit) => fit.name === "cpu_heavy");
   assert.ok(cpu !== undefined);
 
-  assert.equal(fitsText(cpu.now, cpu.min_cores, english), "1 at 4 cores");
-  assert.equal(fitsText(cpu.idle, cpu.min_cores, english), "1 at full size, 1 more at 4 cores");
+  assert.equal(fitsText(cpu.now, cpu, english), "1 at 4 cores");
+  assert.equal(fitsText(cpu.idle, cpu, english), "1 at full size, 1 more at 4 cores");
+  const mixed = preview.classes.find((fit) => fit.name === "mixed");
+  assert.ok(mixed !== undefined);
+  assert.equal(fitsText(mixed.now, mixed, english), "1 at 3 cores and 2 GB");
   assert.ok(fitsCaption(37.6, english).startsWith("Based on this machine now (38 %"));
 });
 

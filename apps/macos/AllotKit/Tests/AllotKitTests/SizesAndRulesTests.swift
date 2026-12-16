@@ -53,6 +53,59 @@ private func withRender(_ object: inout [String: Any]) {
     object["values"] = values
 }
 
+/// The fixture with the preset `render` at this minimum memory.
+private func withMinRam(_ minRamMb: Int) -> (inout [String: Any]) -> Void {
+    return { object in
+        withRender(&object)
+        var values = object["values"] as? [[String: Any]] ?? []
+        if let index = values.firstIndex(where: { $0["key"] as? String == "presets" }) {
+            var rows = values[index]["value"] as? [[String: Any]] ?? []
+            rows[rows.count - 1]["min_ram_mb"] = minRamMb
+            values[index]["value"] = rows
+        }
+        object["values"] = values
+    }
+}
+
+/// Replaces the added fields of every size table, as another version of allotd sends them.
+private func changeAddedFields(
+    _ object: inout [String: Any],
+    _ change: ([[String: Any]]) -> [[String: Any]]
+) {
+    var spec = object["spec"] as? [String: Any] ?? [:]
+    var pages = spec["pages"] as? [[String: Any]] ?? []
+    for page in pages.indices {
+        var groups = pages[page]["groups"] as? [[String: Any]] ?? []
+        for group in groups.indices {
+            var settings = groups[group]["settings"] as? [[String: Any]] ?? []
+            for setting in settings.indices {
+                var control = settings[setting]["control"] as? [String: Any] ?? [:]
+                if let added = control["added_fields"] as? [[String: Any]] {
+                    control["added_fields"] = change(added)
+                    settings[setting]["control"] = control
+                }
+            }
+            groups[group]["settings"] = settings
+        }
+        pages[page]["groups"] = groups
+    }
+    spec["pages"] = pages
+    object["spec"] = spec
+}
+
+/// The row in the last patch.
+@MainActor
+private func savedRow(_ client: FakeSettings) throws -> Change.SetRow {
+    let changes = try #require(client.patches.last?.changes)
+    let rows = changes.compactMap { (change: Change) -> Change.SetRow? in
+        if case .setRow(let row) = change {
+            return row
+        }
+        return nil
+    }
+    return try #require(rows.first)
+}
+
 @MainActor
 private func setting<Model: ValueModel>(
     _ session: SettingsSession,
@@ -151,6 +204,26 @@ private func labels(_ jobClass: JobClass) -> String {
         #expect(other.minCores == "6")
         #expect(other.memory == "1,000 MB")
         #expect(other.runTime == "45 seconds")
+    }
+
+    @Test func theMemoryCellNamesAMinimumOnlyWhenTheRowHasOne() {
+        let profile = Contract.profile(
+            cores: 8, ramMb: 4096, gpuPct: 0, vramMb: 0, estSecs: 300)
+        let row = Contract.sizeRow(name: "big", profile: profile, minCores: 4, minRamMb: 2048)
+
+        #expect(SizesText.cells(row, number: english).memory == "4 GB, at least 2 GB")
+        #expect(
+            SizesText.summary(row, fit: nil, number: english)
+                == "8 cores, at least 4, 4 GB, at least 2 GB, GPU 0 %, 5 minutes")
+        let without = Contract.sizeRow(name: "big", profile: profile, minCores: 4)
+        #expect(SizesText.cells(without, number: english).memory == "4 GB")
+    }
+
+    @Test func aCustomMinimumMemoryStartsAtHalfTheMemory() {
+        #expect(SizesText.startingMinRam(4096) == 2048)
+        #expect(SizesText.startingMinRam(5533) == 2767)
+        #expect(SizesText.startingMinRam(1) == 1)
+        #expect(SizesText.startingMinRam(nil) == 1024)
     }
 
     @Test func theAutomaticMinimumIsHalfTheCoresButAtLeastOne() {
@@ -285,7 +358,108 @@ private func labels(_ jobClass: JobClass) -> String {
         let patches = parts.client.patches
         #expect(patches.count == 2)
         #expect(patches.first?.changes == [Contract.resetRow(table: "presets", name: "render")])
-        #expect(patches.last?.changes == [Contract.setRow(table: "presets", row: old)])
+        #expect(patches.last?.changes == [Contract.setRow(table: "presets", row: old, minRamMb: 0)])
+    }
+
+    @Test func theMinimumMemoryFollowsTheMemoryInTheDialog() async throws {
+        let parts = try await loaded(withRender)
+        let presets = try setting(parts.session, "presets", SizeTableModel.self)
+        let draft = try #require(presets.edit("render"))
+        #expect(
+            draft.fields.map(\.key) == [
+                "cores", "min_cores", "ram_mb", "min_ram_mb", "gpu_pct", "vram_mb", "est_secs",
+            ])
+
+        let minimum = try #require(draft.field("min_ram_mb"))
+        #expect(minimum.automatic)
+        #expect(draft.ready)
+        minimum.setAutomatic(false, value: 4096)
+        #expect(minimum.shown == 4)
+        #expect(minimum.unit.name == "GB")
+
+        try #require(draft.field("ram_mb")).commit(2)
+        #expect(minimum.issue == .atMost(label: "Memory", value: 2048, quantity: .megabytes))
+        #expect(!presets.save(draft))
+        minimum.commit(0)
+        #expect(minimum.issue != nil)
+        minimum.commit(2)
+        #expect(minimum.issue == nil)
+        #expect(presets.save(draft))
+        await fire(parts.timers)
+
+        #expect(try savedRow(parts.client).minRamMb == 2048)
+    }
+
+    @Test func everyEditOfARowKeepsItsMinimumMemory() async throws {
+        let parts = try await loaded(withMinRam(2048))
+        let presets = try setting(parts.session, "presets", SizeTableModel.self)
+        let old = try #require(presets.sizeRows.first { $0.name == "render" })
+
+        let draft = try #require(presets.edit("render"))
+        try #require(draft.field("cores")).commit(10)
+        #expect(presets.save(draft))
+        await fire(parts.timers)
+        #expect(try savedRow(parts.client).minRamMb == 2048)
+
+        let renamed = try #require(presets.edit("render"))
+        renamed.setName("render_big")
+        #expect(presets.save(renamed))
+        await fire(parts.timers)
+        #expect(try savedRow(parts.client).name == "render_big")
+        #expect(try savedRow(parts.client).minRamMb == 2048)
+
+        presets.restore(old)
+        await fire(parts.timers)
+        #expect(try savedRow(parts.client).minRamMb == 2048)
+    }
+
+    @Test func waitingForAllTheMemorySendsZeroSoTheMinimumGoes() async throws {
+        let parts = try await loaded(withMinRam(2048))
+        let presets = try setting(parts.session, "presets", SizeTableModel.self)
+        let draft = try #require(presets.edit("render"))
+
+        try #require(draft.field("min_ram_mb")).setAutomatic(true)
+        #expect(presets.save(draft))
+        let row = try #require(presets.sizeRows.first { $0.name == "render" })
+        #expect(row.minRamMb == nil)
+        await fire(parts.timers)
+
+        #expect(try savedRow(parts.client).minRamMb == 0)
+    }
+
+    @Test func anOlderAllotdShowsNoMinimumMemoryAndIsSentNone() async throws {
+        let parts = try await loaded { object in
+            withRender(&object)
+            changeAddedFields(&object) { _ in [] }
+        }
+        let presets = try setting(parts.session, "presets", SizeTableModel.self)
+        let draft = try #require(presets.edit("render"))
+
+        #expect(draft.field("min_ram_mb") == nil)
+        try #require(draft.field("cores")).commit(10)
+        #expect(presets.save(draft))
+        await fire(parts.timers)
+
+        #expect(try savedRow(parts.client).minRamMb == nil)
+    }
+
+    @Test func aFieldFromANewerAllotdIsLeftOut() async throws {
+        let session = try await loaded { object in
+            withRender(&object)
+            changeAddedFields(&object) { fields in
+                var newer = fields[0]
+                newer["key"] = "min_vram_mb"
+                return [newer] + fields
+            }
+        }.session
+        let presets = try setting(session, "presets", SizeTableModel.self)
+        let draft = try #require(presets.edit("render"))
+
+        #expect(draft.field("min_vram_mb") == nil)
+        #expect(draft.field("min_ram_mb") != nil)
+        #expect(
+            presets.describeProblem("presets.render.min_ram_mb", "must be at most ram_mb")
+                == "render: Minimum memory must be at most ram_mb")
     }
 
     @Test func aRowProposalFollowsTheDialogAndWaitsForAValidRow() async throws {

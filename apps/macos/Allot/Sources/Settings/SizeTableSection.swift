@@ -300,23 +300,31 @@ private struct SizeSheetView: View {
     }
 
     @ViewBuilder private func fieldRow(_ field: NumberModel, first: Bool) -> some View {
-        if field.key == "min_cores" {
-            SettingRow(label: field.label, help: field.spec.help, notes: notes(field.issue)) {
-                MinCoresEditor(field: field, automaticCores: automaticCores, number: window.number)
-            }
-        } else {
+        switch field.key {
+        case "min_cores":
+            let cores = SizesText.automaticMinCores(draft.field("cores")?.number ?? 0)
+            let rule = field.control.automatic ?? ""
+            minimumRow(
+                field, unset: "Automatic (\(window.number(cores)): \(rule))", start: cores)
+        case SizeTableModel.minRamKey:
+            minimumRow(
+                field, unset: SizesText.waitForAllMemory,
+                start: SizesText.startingMinRam(draft.field("ram_mb")?.number))
+        default:
             SettingRow(label: field.label, help: field.spec.help, notes: notes(field.issue)) {
                 NumberEditor(model: field, autofocus: first && !hasNameField)
             }
         }
     }
 
-    private var hasNameField: Bool {
-        draft.canRename && draft.nameSpec != nil
+    private func minimumRow(_ field: NumberModel, unset: String, start: Double) -> some View {
+        SettingRow(label: field.label, help: field.spec.help, notes: notes(field.issue)) {
+            MinimumEditor(field: field, unset: unset, start: start)
+        }
     }
 
-    private var automaticCores: Double {
-        SizesText.automaticMinCores(draft.field("cores")?.number ?? 0)
+    private var hasNameField: Bool {
+        draft.canRename && draft.nameSpec != nil
     }
 
     private func notes(_ issue: ValueIssue?) -> [RowNote] {
@@ -337,16 +345,21 @@ private struct SizeSheetView: View {
     }
 }
 
-/// Minimum cores: Automatic ("half the cores, at least 1") or Custom with its own number.
-private struct MinCoresEditor: View {
+/// A minimum: none of the row's own, such as Automatic ("half the cores, at least 1"), or Custom
+/// with its own number.
+private struct MinimumEditor: View {
     let field: NumberModel
-    let automaticCores: Double
-    let number: (Double) -> String
+
+    /// The choice without a number.
+    let unset: String
+
+    /// What a custom number starts with.
+    let start: Double
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Picker(field.label, selection: automatic) {
-                Text("Automatic (\(number(automaticCores)): \(field.control.automatic ?? ""))")
+                Text(unset)
                     .tag(true)
                 Text("Custom")
                     .tag(false)
@@ -364,7 +377,7 @@ private struct MinCoresEditor: View {
             get: { field.automatic },
             set: { isAutomatic in
                 if isAutomatic != field.automatic {
-                    field.setAutomatic(isAutomatic, value: automaticCores)
+                    field.setAutomatic(isAutomatic, value: start)
                 }
             })
     }

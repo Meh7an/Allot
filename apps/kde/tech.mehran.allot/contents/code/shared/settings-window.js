@@ -449,8 +449,8 @@ export class SettingsWindowModel {
             var _a;
             var _b;
             const label = (_b = (_a = labels.find((view) => view.row.name === fit.name)) === null || _a === void 0 ? void 0 : _a.label) !== null && _b !== void 0 ? _b : fit.name;
-            const now = fitsText(fit.now, fit.min_cores, this.number);
-            const idle = fitsText(fit.idle, fit.min_cores, this.number);
+            const now = fitsText(fit.now, fit, this.number);
+            const idle = fitsText(fit.idle, fit, this.number);
             return { label, text: `Now: ${now} · When idle: ${idle}` };
         });
         const caption = (_b = this.fits.unavailable) !== null && _b !== void 0 ? _b : (preview === null ? NOT_YET_TEXT : fitsCaption(preview.cpu_busy_pct, this.number));

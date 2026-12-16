@@ -7,7 +7,7 @@ namespace Allot.Tray.Core.ServiceSettings;
 /// </summary>
 /// <param name="Cores">"8".</param>
 /// <param name="MinCores">"4", or "Automatic (4)" while the row names none.</param>
-/// <param name="Memory">"4 GB".</param>
+/// <param name="Memory">"4 GB", or "4 GB, at least 2 GB" while the row has a minimum.</param>
 /// <param name="Gpu">"50 %".</param>
 /// <param name="VideoMemory">"0 MB".</param>
 /// <param name="RunTime">"5 minutes".</param>
@@ -33,10 +33,26 @@ public static class SizesText
     public const string AddPresetTitle = "Add preset";
 
     /// <summary>
+    /// The choice that leaves a row without a minimum memory, where the minimum cores offer
+    /// Automatic.
+    /// </summary>
+    public const string WaitForAllMemory = "Wait for all the memory";
+
+    // A custom minimum starts here while the row has no memory yet to take half of.
+    private const double FirstMinRamMb = 1024;
+
+    /// <summary>
     /// The fewest cores a row that names no minimum starts with: half the cores, at least one,
     /// or all of them when there are fewer (allotd's <c>default_min_cores</c>).
     /// </summary>
     public static double AutomaticMinCores(double cores) => Math.Max(cores / 2, Math.Min(cores, 1));
+
+    /// <summary>
+    /// What a custom minimum memory starts with, in MB: half the memory.
+    /// </summary>
+    /// <param name="ramMb">The row's memory, or <c>null</c> while a new preset has none.</param>
+    public static double StartingMinRam(double? ramMb) =>
+        ramMb is > 0 and var memory ? Math.Ceiling(memory / 2) : FirstMinRamMb;
 
     public static SizeCells Cells(SizeRow row, Func<double, string> number)
     {
@@ -47,7 +63,7 @@ public static class SizesText
         return new SizeCells(
             number(profile.Cores),
             minimum,
-            ValueText.QuantityText(profile.RamMb, Quantity.Megabytes, number),
+            MemoryText(row, number),
             ValueText.QuantityText(profile.GpuPct, Quantity.Percent, number),
             ValueText.QuantityText(profile.VramMb, Quantity.Megabytes, number),
             ValueText.QuantityText(profile.EstSecs, Quantity.Seconds, number));
@@ -130,8 +146,8 @@ public static class SizesText
     /// </summary>
     public static string DialogFits(SizeFit fit, Func<double, string> number)
     {
-        var now = Lowered(LiveText.Fits(fit.Now, fit.MinCores, number));
-        var idle = Lowered(LiveText.Fits(fit.Idle, fit.MinCores, number));
+        var now = Lowered(LiveText.Fits(fit.Now, fit, number));
+        var idle = Lowered(LiveText.Fits(fit.Idle, fit, number));
         return $"With these values, now: {now}. With every lease ended: {idle}.";
     }
 
@@ -189,6 +205,14 @@ public static class SizesText
             $"Delete preset {name}?",
             "Sessions that ask for it by name get an error. You can add it again later.",
             "Delete preset");
+
+    private static string MemoryText(SizeRow row, Func<double, string> number)
+    {
+        var memory = ValueText.QuantityText(row.Profile.RamMb, Quantity.Megabytes, number);
+        return row.MinRamMb is { } least
+            ? $"{memory}, at least {ValueText.QuantityText(least, Quantity.Megabytes, number)}"
+            : memory;
+    }
 
     // "CPU heavy" for a class, "preset cpu_small" for a preset.
     private static string Subject(SizeTableModel table, SizeRowView row) =>

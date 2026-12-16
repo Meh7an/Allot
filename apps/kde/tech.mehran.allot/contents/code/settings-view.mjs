@@ -9,7 +9,7 @@ import { bannerActionLabel } from "./shared/settings-banners.js";
 import { debounced, deleteRule, draftRules, moveRule, numberEnabled, pinNumberLines, removeSizeRow, resettableRow, ruleRowItems, savedRules, settingNotes, sizeDialogFit, sizeRowItems, testCommand, } from "./shared/settings-editors.js";
 import { LOADING_TEXT, NOTHING_TO_RESET, fieldResetText, resetButtonName, resetPageLines, } from "./shared/settings-text.js";
 import { ALLOTD_PAGES, TEST_COMMAND_HELP, TEST_COMMAND_TITLE, TEST_RULE_HELP, WHAT_FITS_TITLE, pageSections, } from "./shared/settings-window.js";
-import { automaticMinCores, deletePresetConfirmation, renameWarning, sizeDialogTitle, } from "./shared/sizes-text.js";
+import { deletePresetConfirmation, minimumChoice, renameWarning, sizeDialogTitle, } from "./shared/sizes-text.js";
 import { DO_NOT_DISTURB_TEXT } from "./shared/snapshot.js";
 /**
  * @import { PanelToggle } from "./shared/panel-toggles.js"
@@ -18,6 +18,7 @@ import { DO_NOT_DISTURB_TEXT } from "./shared/snapshot.js";
  *   from "./shared/setting-values.js"
  * @import { TestAgainst } from "./shared/settings-editors.js"
  * @import { Confirmation } from "./shared/settings-text.js"
+ * @import { MinimumChoice } from "./shared/sizes-text.js"
  * @import { TraySettings } from "./shared/settings.js"
  */
 // What the KDE Settings window's QML shows, worked out here so the views only bind to it
@@ -236,22 +237,16 @@ export function resetSetting(model, number) {
     return { text, undo: resetField(model) };
 }
 /**
- * The size dialog's Automatic minimum switch and its line.
+ * The size dialog's box in front of a minimum, such as Automatic minimum, and its line.
  *
  * @param {RowDraft} draft
  * @param {NumberModel} field
  * @param {(value: number) => string} number
- * @returns {{ automatic: boolean, help: string, automaticValue: number }}
+ * @returns {MinimumChoice & { checked: boolean } | null} `null` for a field that is not a minimum.
  */
 export function minimumView(draft, field, number) {
-    var _a;
-    var _b, _c;
-    const automaticValue = automaticMinCores((_b = (_a = draft.field("cores")) === null || _a === void 0 ? void 0 : _a.value) !== null && _b !== void 0 ? _b : 0);
-    return {
-        automatic: field.automatic,
-        help: `${number(automaticValue)} cores: ${(_c = field.control.automatic) !== null && _c !== void 0 ? _c : ""}`,
-        automaticValue,
-    };
+    const choice = minimumChoice(draft, field, number);
+    return choice === null ? null : Object.assign(Object.assign({}, choice), { checked: field.automatic });
 }
 /**
  * The size dialog's name field, for a preset that can be renamed.

@@ -148,12 +148,11 @@ Kirigami.Dialog {
 
                     required property int index
                     readonly property var fieldModel: dialog.draft.fields[index]
-                    readonly property bool minimum: field.fieldModel.key === "min_cores"
-                    readonly property var automatic: {
+                    // Null for a field that is not a minimum.
+                    readonly property var minimum: {
                         dialog.host.revision;
-                        return field.minimum
-                            ? View.minimumView(dialog.draft, field.fieldModel, dialog.host.number)
-                            : null;
+                        return dialog.draft === null ? null
+                            : View.minimumView(dialog.draft, field.fieldModel, dialog.host.number);
                     }
 
                     Layout.fillWidth: true
@@ -162,23 +161,22 @@ Kirigami.Dialog {
                     QQC2.CheckBox {
                         id: automaticBox
 
-                        visible: field.minimum
-                        text: "Automatic minimum"
+                        visible: field.minimum !== null
+                        text: field.minimum === null ? "" : field.minimum.label
                         Accessible.name: text
-                        Accessible.description: field.automatic === null ? "" : field.automatic.help
-                        checked: field.automatic !== null && field.automatic.automatic
-                        onToggled: field.fieldModel.setAutomatic(checked,
-                            field.automatic.automaticValue)
+                        Accessible.description: field.minimum === null ? "" : field.minimum.help
+                        checked: field.minimum !== null && field.minimum.checked
+                        onToggled: field.fieldModel.setAutomatic(checked, field.minimum.start)
                     }
 
                     HelpLabel {
                         Layout.leftMargin: automaticBox.indicator.width + automaticBox.spacing
-                        visible: field.minimum
-                        text: field.automatic === null ? "" : View.escaped(field.automatic.help)
+                        visible: field.minimum !== null
+                        text: field.minimum === null ? "" : View.escaped(field.minimum.help)
                     }
 
                     SettingNumber {
-                        visible: !field.minimum || !field.automatic.automatic
+                        visible: field.minimum === null || !field.minimum.checked
                         host: dialog.host
                         setting: field.fieldModel
                         inDialog: true

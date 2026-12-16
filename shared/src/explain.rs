@@ -40,6 +40,9 @@ pub struct SizeFit {
     pub name: String,
     /// The fewest cores a job of it starts with.
     pub min_cores: f32,
+    /// The least RAM a job of it starts with; `None` when it waits for all its RAM.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_ram_mb: Option<u64>,
     /// Beside the active leases and the load right now.
     pub now: Fits,
     /// With every lease ended; load outside leases stays.

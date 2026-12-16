@@ -112,11 +112,11 @@ public class NumberModel : ValueModel<double?>
     }
 
     /// <summary>
-    /// Leaves the value to allotd, or gives it the number shown before.
+    /// Leaves the value to allotd, or gives it a number to start from.
     /// </summary>
     /// <param name="automatic">Whether allotd works the value out.</param>
-    /// <param name="value">The number, in the picked unit, to give it when
-    /// <paramref name="automatic"/> is false.</param>
+    /// <param name="value">The number, in the file's unit, to give it when
+    /// <paramref name="automatic"/> is false; it is shown in the unit that suits it.</param>
     public void SetAutomatic(bool automatic, double? value = null)
     {
         if (automatic)
@@ -125,6 +125,7 @@ public class NumberModel : ValueModel<double?>
         }
         else if (value is { } number)
         {
+            Unit = ValueUnit.Best(_units, number);
             Commit(number / Unit.Factor);
         }
     }

@@ -187,10 +187,8 @@ private struct WhatFitsSection: View {
                     .font(SettingsFont.callout)
                     .foregroundStyle(.secondary)
                     ForEach(preview.classes, id: \.name) { fit in
-                        let minCores = Double(fit.minCores)
-                        let now = LiveText.fits(fit.now, minCores: minCores, number: model.number)
-                        let idle = LiveText.fits(
-                            fit.idle, minCores: minCores, number: model.number)
+                        let now = LiveText.fits(fit.now, of: fit, number: model.number)
+                        let idle = LiveText.fits(fit.idle, of: fit, number: model.number)
                         GridRow {
                             Text(label(fit.name))
                                 .accessibilityLabel(

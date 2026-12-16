@@ -153,6 +153,7 @@ async fn test_patch_settings_writes_keeps_comments_and_takes_effect_at_once() {
                 est_secs: 300,
             },
             min_cores: None,
+            min_ram_mb: None,
         },
     ];
     let state: SettingsState = ok(daemon.patch_settings(Revision::of(&written), changes).await)

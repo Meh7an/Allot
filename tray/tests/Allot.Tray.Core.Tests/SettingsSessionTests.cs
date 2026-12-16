@@ -621,6 +621,7 @@ public sealed class SettingsSessionTests
                     EstSecs = 300,
                 },
                 MinCores = null,
+                MinRamMb = 0,
             });
     }
 

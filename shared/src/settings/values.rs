@@ -82,6 +82,9 @@ pub struct SizeRow {
     /// The fewest cores a lease of it may start with; `None` while it is automatic.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_cores: Option<f32>,
+    /// The least RAM a lease of it may start with; `None` while its RAM fits whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_ram_mb: Option<u64>,
 }
 
 impl SizeRow {
@@ -90,6 +93,7 @@ impl SizeRow {
             name: name.to_owned(),
             profile: sizing.profile,
             min_cores: sizing.min_cores,
+            min_ram_mb: sizing.min_ram_mb,
         }
     }
 }
@@ -234,14 +238,18 @@ mod tests {
     fn test_all_rows_hold_the_configured_sizes_and_minimums() {
         let mut config = Config::default();
         config.classes.mixed.min_cores = Some(2.5);
+        config.classes.mixed.min_ram_mb = Some(2_048);
         let values = SettingValue::all(&SettingsSpec::new(), &config);
         let SettingValue::Rows { value: rows, .. } = value_of(&values, "classes") else {
             panic!("classes is not a table");
         };
         let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
         assert_eq!(names, ["light", "cpu_heavy", "gpu_heavy", "mixed"]);
-        assert_eq!(rows[3].min_cores, Some(2.5));
-        assert_eq!(rows[1].min_cores, None);
+        assert_eq!(
+            (rows[3].min_cores, rows[3].min_ram_mb),
+            (Some(2.5), Some(2_048))
+        );
+        assert_eq!((rows[1].min_cores, rows[1].min_ram_mb), (None, None));
         let SettingValue::Rows { value: rows, .. } = value_of(&values, "presets") else {
             panic!("presets is not a table");
         };

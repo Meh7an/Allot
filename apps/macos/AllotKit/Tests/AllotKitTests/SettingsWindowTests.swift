@@ -63,6 +63,16 @@ private func counts(_ full: Int, _ shrunk: Int, more: Bool = false) throws -> Fi
     try decoded(Fits.self, ["full": full, "shrunk": shrunk, "more": more])
 }
 
+/// A size with these minimums; its own counts are not used.
+private func sizeFit(_ minCores: Double, minRamMb: Int? = nil) throws -> SizeFit {
+    let none: [String: Any] = ["full": 0, "shrunk": 0, "more": false]
+    var object: [String: Any] = [
+        "name": "cpu_heavy", "min_cores": minCores, "now": none, "idle": none,
+    ]
+    object["min_ram_mb"] = minRamMb
+    return try decoded(SizeFit.self, object)
+}
+
 @Suite struct SettingsTextTests {
     @Test func saveStatusReadsAsTheDesignSays() {
         #expect(SettingsText.saveStatus(.saved) == "All changes saved")
@@ -379,19 +389,33 @@ private func counts(_ full: Int, _ shrunk: Int, more: Bool = false) throws -> Fi
     }
 
     @Test func fitsReadAtFullSizeAndShrunk() throws {
-        #expect(LiveText.fits(try counts(0, 0), minCores: 4, number: english) == "None fit")
-        #expect(LiveText.fits(try counts(0, 1), minCores: 4, number: english) == "1 at 4 cores")
+        #expect(LiveText.fits(try counts(0, 0), of: try sizeFit(4), number: english) == "None fit")
         #expect(
-            LiveText.fits(try counts(1, 2), minCores: 4, number: english)
+            LiveText.fits(try counts(0, 1), of: try sizeFit(4), number: english)
+                == "1 at 4 cores")
+        #expect(
+            LiveText.fits(try counts(1, 2), of: try sizeFit(4), number: english)
                 == "1 at full size, 2 more at 4 cores")
         #expect(
-            LiveText.fits(try counts(1, 0), minCores: 1, number: english) == "1 at full size")
+            LiveText.fits(try counts(1, 0), of: try sizeFit(1), number: english)
+                == "1 at full size")
         #expect(
-            LiveText.fits(try counts(99, 0, more: true), minCores: 1, number: english)
+            LiveText.fits(try counts(99, 0, more: true), of: try sizeFit(1), number: english)
                 == "at least 99 at full size")
         #expect(
-            LiveText.fits(try counts(2, 99, more: true), minCores: 0.5, number: english)
+            LiveText.fits(try counts(2, 99, more: true), of: try sizeFit(0.5), number: english)
                 == "2 at full size, at least 99 more at 0.5 cores")
+    }
+
+    @Test func fitsNameTheMinimumMemoryOnlyWhenTheSizeHasOne() throws {
+        let size = try sizeFit(4, minRamMb: 2048)
+        #expect(
+            LiveText.fits(try counts(1, 2), of: size, number: english)
+                == "1 at full size, 2 more at 4 cores and 2 GB")
+        #expect(
+            LiveText.fits(try counts(0, 1), of: try sizeFit(4, minRamMb: 1000), number: english)
+                == "1 at 4 cores and 1,000 MB")
+        #expect(LiveText.fits(try counts(1, 0), of: size, number: english) == "1 at full size")
     }
 
     @Test func theFixturePreviewFillsEveryClass() throws {
@@ -400,11 +424,14 @@ private func counts(_ full: Int, _ shrunk: Int, more: Bool = false) throws -> Fi
         let cpu = try #require(preview.classes.first { $0.name == "cpu_heavy" })
 
         #expect(
-            LiveText.fits(cpu.now, minCores: Double(cpu.minCores), number: english)
+            LiveText.fits(cpu.now, of: cpu, number: english)
                 == "1 at 4 cores")
         #expect(
-            LiveText.fits(cpu.idle, minCores: Double(cpu.minCores), number: english)
+            LiveText.fits(cpu.idle, of: cpu, number: english)
                 == "1 at full size, 1 more at 4 cores")
+        let mixed = try #require(preview.classes.first { $0.name == "mixed" })
+        #expect(
+            LiveText.fits(mixed.now, of: mixed, number: english) == "1 at 3 cores and 2 GB")
         let caption = LiveText.fitsCaption(37.6, number: english)
         #expect(caption.hasPrefix("Based on this machine now (38 %"))
     }

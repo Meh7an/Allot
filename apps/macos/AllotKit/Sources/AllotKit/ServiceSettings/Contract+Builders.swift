@@ -28,10 +28,14 @@ public enum Contract {
         build(Change.self, SetPinsWire(pins: pins))
     }
 
-    public static func setRow(table: String, row: SizeRow) -> Change {
+    /// - Parameter minRamMb: The row's minimum memory, 0 to leave it without one, or `nil` to keep
+    ///   the file's.
+    public static func setRow(table: String, row: SizeRow, minRamMb: UInt64?) -> Change {
         build(
             Change.self,
-            SetRowWire(table: table, name: row.name, profile: row.profile, minCores: row.minCores))
+            SetRowWire(
+                table: table, name: row.name, profile: row.profile, minCores: row.minCores,
+                minRamMb: minRamMb))
     }
 
     public static func resetRow(table: String, name: String) -> Change {
@@ -83,10 +87,17 @@ public enum Contract {
     }
 
     /// A row of a size table.
-    public static func sizeRow(name: String, profile: JobProfile, minCores: Double?) -> SizeRow {
+    public static func sizeRow(
+        name: String,
+        profile: JobProfile,
+        minCores: Double?,
+        minRamMb: UInt64? = nil
+    ) -> SizeRow {
         build(
             SizeRow.self,
-            SizeRowWire(name: name, profile: profile, minCores: minCores.map { Float($0) }))
+            SizeRowWire(
+                name: name, profile: profile, minCores: minCores.map { Float($0) },
+                minRamMb: minRamMb))
     }
 
     static func whole(_ value: Double) -> UInt64 {
@@ -142,6 +153,7 @@ private struct SetRowWire: Encodable {
     let name: String
     let profile: JobProfile
     let minCores: Float?
+    let minRamMb: UInt64?
 
     private enum CodingKeys: String, CodingKey {
         case kind
@@ -149,6 +161,7 @@ private struct SetRowWire: Encodable {
         case name
         case profile
         case minCores = "min_cores"
+        case minRamMb = "min_ram_mb"
     }
 }
 
@@ -207,10 +220,12 @@ private struct SizeRowWire: Encodable {
     let name: String
     let profile: JobProfile
     let minCores: Float?
+    let minRamMb: UInt64?
 
     private enum CodingKeys: String, CodingKey {
         case name
         case profile
         case minCores = "min_cores"
+        case minRamMb = "min_ram_mb"
     }
 }

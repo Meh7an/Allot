@@ -27,8 +27,8 @@ import {
 } from "../lib/settings-editors.js";
 import { TEST_COMMAND_TITLE, TEST_RULE_HELP } from "../lib/settings-window.js";
 import {
-  automaticMinCores,
   deletePresetConfirmation,
+  minimumChoice,
   renameWarning,
   sizeDialogTitle,
 } from "../lib/sizes-text.js";
@@ -55,6 +55,7 @@ import {
  *   from "../lib/setting-values.js"
  * @import { SettingsSession } from "../lib/settings-session.js"
  * @import { RuleRowItem, SizeRowItem, TestAgainst } from "../lib/settings-editors.js"
+ * @import { MinimumChoice } from "../lib/sizes-text.js"
  * @import { RowContext, Sync } from "./widgets.js"
  */
 
@@ -217,8 +218,9 @@ function openSizeDialog(context, table, draft, restoreFocus) {
   const sizes = new Adw.PreferencesGroup();
   page.add(sizes);
   for (const field of draft.fields) {
-    if (field.key === "min_cores") {
-      syncs.push(minimumRows(rows, sizes, draft, field));
+    const choice = () => minimumChoice(draft, field, context.number);
+    if (choice() !== null) {
+      syncs.push(minimumRows(rows, sizes, field, choice));
       continue;
     }
     const number = numberRow(rows, field);
@@ -283,20 +285,21 @@ function openSizeDialog(context, table, draft, restoreFocus) {
 }
 
 /**
+ * A minimum's switch, and its number while the switch is off.
+ *
  * @param {RowContext} rows
  * @param {Adw.PreferencesGroup} group
- * @param {RowDraft} draft
  * @param {NumberModel} field
+ * @param {() => MinimumChoice | null} choice The switch for the values in the dialog.
  * @returns {Sync}
  */
-function minimumRows(rows, group, draft, field) {
-  const automatic = new Adw.SwitchRow({ title: "Automatic minimum" });
+function minimumRows(rows, group, field, choice) {
+  const automatic = new Adw.SwitchRow({ title: escaped(choice()?.label ?? "") });
   const number = numberRow(rows, field);
-  const cores = () => draft.field("cores")?.value ?? 0;
   let syncing = false;
   automatic.connect("notify::active", () => {
     if (!syncing) {
-      field.setAutomatic(automatic.active, automaticMinCores(cores()));
+      field.setAutomatic(automatic.active, choice()?.start);
     }
   });
   group.add(automatic);
@@ -305,8 +308,7 @@ function minimumRows(rows, group, draft, field) {
     syncing = true;
     automatic.active = field.automatic;
     syncing = false;
-    const rule = field.control.automatic ?? "";
-    const sentence = `${rows.number(automaticMinCores(cores()))} cores: ${rule}`;
+    const sentence = choice()?.help ?? "";
     automatic.subtitle = helpMarkup(sentence, null);
     describe(automatic, rowDescription(sentence, null));
     number.row.visible = !field.automatic;

@@ -53,6 +53,7 @@ pub fn fit_preview(
     let size_fit = |name: &str, sizing: &Sizing| SizeFit {
         name: name.to_owned(),
         min_cores: start_minimum(sizing).cores,
+        min_ram_mb: sizing.min_ram_mb,
         now: count(now, sizing),
         idle: count(idle, sizing),
     };
@@ -326,12 +327,14 @@ mod tests {
         let big = preset_fit(&preview, "big_memory");
         assert_eq!(big.now, fits(1, 0));
         assert_eq!(big.idle, fits(1, 0));
+        assert_eq!(big.min_ram_mb, None);
 
         // The 2,768 MB left hold two more at 1,024 MB each.
         let sizing = config.presets.0.get_mut("big_memory").unwrap();
         sizing.min_ram_mb = Some(1_024);
         let preview = fit_preview(&config, &ledger(&[]), &snapshot(0.0, 10_000, None)).unwrap();
-        assert_eq!(preset_fit(&preview, "big_memory").now, fits(1, 2));
+        let big = preset_fit(&preview, "big_memory");
+        assert_eq!((big.now, big.min_ram_mb), (fits(1, 2), Some(1_024)));
     }
 
     #[test]

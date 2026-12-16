@@ -59,9 +59,13 @@ public enum LiveText {
             + "their minimum cores, and run time never lowers."
     }
 
-    /// A cell of What fits: "1 at full size, 2 more at 4 cores", "at least 99 at full size",
-    /// or "None fit".
-    public static func fits(_ fits: Fits, minCores: Double, number: (Double) -> String) -> String {
+    /// A cell of What fits: "1 at full size, 2 more at 4 cores", "2 at 4 cores and 2 GB" for a
+    /// size with a minimum memory, "at least 99 at full size", or "None fit".
+    ///
+    /// - Parameters:
+    ///   - fits: The counts, such as the size's counts now.
+    ///   - size: The size they are of, for the minimums a shrunk job is counted at.
+    public static func fits(_ fits: Fits, of size: SizeFit, number: (Double) -> String) -> String {
         if fits.full == 0 && fits.shrunk == 0 {
             return noneFit
         }
@@ -74,8 +78,12 @@ public enum LiveText {
         }
         if fits.shrunk > 0 {
             let more = fits.full > 0 ? " more" : ""
+            let minCores = cores(double(size.minCores), number)
+            let memory = size.minRamMb.map {
+                " and \(quantityText(Double($0), .megabytes, number: number))"
+            }
             parts.append(
-                "\(capped)\(number(Double(fits.shrunk)))\(more) at \(cores(minCores, number))")
+                "\(capped)\(number(Double(fits.shrunk)))\(more) at \(minCores)\(memory ?? "")")
         }
         return parts.joined(separator: ", ")
     }

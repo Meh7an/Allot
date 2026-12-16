@@ -45,6 +45,7 @@
     {
       "name": "mixed",
       "min_cores": 3.0,
+      "min_ram_mb": 2048,
       "now": {
         "full": 0,
         "shrunk": 1,

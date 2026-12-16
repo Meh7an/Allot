@@ -61,15 +61,16 @@ export function estimatesText(values, number) {
 }
 
 /**
- * A cell of What fits: "1 at full size, 2 more at 4 cores", "at least 99 at full size", or
- * "None fit".
+ * A cell of What fits: "1 at full size, 2 more at 4 cores", "2 at 4 cores and 2 GB" for a size
+ * with a minimum memory, "at least 99 at full size", or "None fit".
  *
- * @param {Fits} fits
- * @param {number} minCores
+ * @param {Fits} fits The counts, such as the size's counts now.
+ * @param {{ min_cores: number, min_ram_mb: number | null }} size
+ *   The size they are of, for the minimums a shrunk job is counted at.
  * @param {(value: number) => string} number
  * @returns {string}
  */
-export function fitsText(fits, minCores, number) {
+export function fitsText(fits, size, number) {
   if (fits.full === 0 && fits.shrunk === 0) {
     return NONE_FIT;
   }
@@ -82,9 +83,12 @@ export function fitsText(fits, minCores, number) {
   }
   if (fits.shrunk > 0) {
     const more = fits.full > 0 ? " more" : "";
-    parts.push(
-      `${capped}${number(fits.shrunk)}${more} at ${quantityText(minCores, "cores", number)}`,
-    );
+    const cores = quantityText(size.min_cores, "cores", number);
+    const memory =
+      size.min_ram_mb === null
+        ? ""
+        : ` and ${quantityText(size.min_ram_mb, "megabytes", number)}`;
+    parts.push(`${capped}${number(fits.shrunk)}${more} at ${cores}${memory}`);
   }
   return parts.join(", ");
 }

@@ -640,6 +640,13 @@ public abstract record Change
         public float? MinCores { get; init; }
 
         /// <summary>
+        /// The least RAM a lease of it may start with, or 0 for no minimum, so its RAM fits
+        /// whole. <c>null</c>, which is all a panel that does not know the minimum can send, keeps
+        /// the one in the file, also when the change renames the row.
+        /// </summary>
+        public ulong? MinRamMb { get; init; }
+
+        /// <summary>
         /// The row, such as <c>cpu_heavy</c> or a preset's name.
         /// </summary>
         public required string Name { get; init; }
@@ -2540,6 +2547,13 @@ public record SettingControl
     public sealed record SizeTable : SettingControl
     {
         /// <summary>
+        /// Fields of every row that came after panels had shipped, kept apart since those
+        /// panels show every field of <c>fields</c> and drop one they cannot save. A panel shows
+        /// the ones it knows by their key and leaves out the others.
+        /// </summary>
+        public IReadOnlyList<SettingSpec> AddedFields { get; set; } = [];
+
+        /// <summary>
         /// The fields of every row.
         /// </summary>
         public required IReadOnlyList<SettingSpec> Fields { get; init; }
@@ -2836,6 +2850,11 @@ public sealed record SizeFit
     public required float MinCores { get; init; }
 
     /// <summary>
+    /// The least RAM a job of it starts with; <c>null</c> when it waits for all its RAM.
+    /// </summary>
+    public ulong? MinRamMb { get; init; }
+
+    /// <summary>
     /// The class's key, such as <c>cpu_heavy</c>, or the preset's name.
     /// </summary>
     public required string Name { get; init; }
@@ -2855,6 +2874,11 @@ public sealed record SizeRow
     /// The fewest cores a lease of it may start with; <c>null</c> while it is automatic.
     /// </summary>
     public float? MinCores { get; init; }
+
+    /// <summary>
+    /// The least RAM a lease of it may start with; <c>null</c> while its RAM fits whole.
+    /// </summary>
+    public ulong? MinRamMb { get; init; }
 
     /// <summary>
     /// The row's key in the file, such as <c>cpu_heavy</c> or a preset's name.

@@ -499,7 +499,8 @@ private func model<Model: ValueModel>(
         #expect(presets.save(draft))
         await fire(timers)
 
-        // An automatic minimum is left out of the JSON, which allotd reads as automatic.
+        // Automatic minimum cores are left out of the JSON, which allotd reads as automatic; no
+        // minimum memory is 0, since leaving it out would keep the file's.
         let patch = try #require(client.patches.first)
         #expect(
             try jsonObject(patch.changes)
@@ -507,7 +508,7 @@ private func model<Model: ValueModel>(
                     """
                     [{"kind": "set_row", "table": "presets", "name": "render",
                       "profile": {"cores": 6, "ram_mb": 1536, "gpu_pct": 0, "vram_mb": 0,
-                                  "est_secs": 300}}]
+                                  "est_secs": 300}, "min_ram_mb": 0}]
                     """))
     }
 

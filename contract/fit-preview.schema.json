@@ -142,6 +142,15 @@
           "type": "number",
           "format": "float"
         },
+        "min_ram_mb": {
+          "description": "The least RAM a job of it starts with; `None` when it waits for all its RAM.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
         "name": {
           "description": "The class's key, such as `cpu_heavy`, or the preset's name.",
           "type": "string"

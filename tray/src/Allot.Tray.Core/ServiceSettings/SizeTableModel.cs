@@ -18,14 +18,23 @@ public sealed record SizeRowView(SizeRow Row, string Label, bool BuiltIn, bool C
 /// </summary>
 public sealed class SizeTableModel : ValueModel<IReadOnlyList<SizeRow>>
 {
+    internal const string MinRamKey = "min_ram_mb";
+
     public SizeTableModel(SettingSpec spec, IValueHost host, IReadOnlyList<SizeRow> value)
         : base(spec, host, value)
     {
         Control = spec.Control as SettingControl.SizeTable
             ?? throw new ArgumentException($"{spec.Key} is not a size table", nameof(spec));
+        Fields = FieldsOf(Control);
     }
 
     public SettingControl.SizeTable Control { get; }
+
+    /// <summary>
+    /// The fields of a row in dialog order: allotd's, with the minimum memory after the memory when
+    /// allotd knows it. A field added by a newer allotd, which this panel cannot save, is left out.
+    /// </summary>
+    public IReadOnlyList<SettingSpec> Fields { get; }
 
     /// <inheritdoc/>
     public override bool CanReset => Rows.Any(row => row.Changed);
@@ -134,7 +143,7 @@ public sealed class SizeTableModel : ValueModel<IReadOnlyList<SizeRow>>
         var dot = inside.IndexOf('.', StringComparison.Ordinal);
         var name = dot < 0 ? inside : inside[..dot];
         var fieldKey = dot < 0 ? null : inside[(dot + 1)..];
-        var field = Control.Fields.FirstOrDefault(candidate => candidate.Key == fieldKey);
+        var field = Fields.FirstOrDefault(candidate => candidate.Key == fieldKey);
         var label = field?.Label ?? Control.NewRowName?.Label ?? "Name";
         return $"{BuiltIn(name)?.Label ?? name}: {label} {message}";
     }
@@ -173,6 +182,22 @@ public sealed class SizeTableModel : ValueModel<IReadOnlyList<SizeRow>>
     protected override bool Same(IReadOnlyList<SizeRow> left, IReadOnlyList<SizeRow> right) =>
         left.SequenceEqual(right);
 
+    private static List<SettingSpec> FieldsOf(SettingControl.SizeTable control)
+    {
+        var minRam = control.AddedFields.FirstOrDefault(field => field.Key == MinRamKey);
+        var fields = new List<SettingSpec>();
+        foreach (var field in control.Fields)
+        {
+            fields.Add(field);
+            if (field.Key == "ram_mb" && minRam is not null)
+            {
+                fields.Add(minRam);
+            }
+        }
+
+        return fields;
+    }
+
     private static SizeRow BuiltInRow(SizeRowSpec spec) =>
         new() { Name = spec.Name, Profile = spec.Default, MinCores = spec.DefaultMinCores };
 
@@ -201,9 +226,13 @@ public sealed class SizeTableModel : ValueModel<IReadOnlyList<SizeRow>>
             Name = row.Name,
             Profile = row.Profile,
             MinCores = row.MinCores,
+            MinRamMb = row.MinRamMb ?? NoMinRam(),
         });
         return changes;
     }
+
+    // 0 takes the minimum out. An allotd without the field gets nothing, so the file keeps its own.
+    private ulong? NoMinRam() => Fields.Any(field => field.Key == MinRamKey) ? 0UL : null;
 
     private void Write(IReadOnlyList<SizeRow> rows, IReadOnlyList<Change> changes)
     {

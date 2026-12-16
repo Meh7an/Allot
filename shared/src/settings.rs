@@ -149,6 +149,11 @@ pub enum SettingControl {
         rows: Vec<SizeRowSpec>,
         /// The fields of every row.
         fields: Vec<SettingSpec>,
+        /// Fields of every row that came after panels had shipped, kept apart since those
+        /// panels show every field of `fields` and drop one they cannot save. A panel shows
+        /// the ones it knows by their key and leaves out the others.
+        #[serde(default)]
+        added_fields: Vec<SettingSpec>,
         /// How a row added by the user is named, or `None` when rows cannot be added,
         /// renamed or deleted.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -572,6 +577,7 @@ fn sizes(config: &Config) -> SettingsPageSpec {
                     SettingControl::SizeTable {
                         rows: classes,
                         fields: size_fields(),
+                        added_fields: added_size_fields(),
                         new_row_name: None,
                     },
                 )],
@@ -587,6 +593,7 @@ fn sizes(config: &Config) -> SettingsPageSpec {
                     SettingControl::SizeTable {
                         rows: presets,
                         fields: size_fields(),
+                        added_fields: added_size_fields(),
                         new_row_name: Some(RowName {
                             label: "Name".into(),
                             help: "Lowercase letters, digits and _. Sessions ask for the preset \
@@ -674,6 +681,23 @@ fn size_fields() -> Vec<SettingSpec> {
             ),
         ),
     ]
+}
+
+fn added_size_fields() -> Vec<SettingSpec> {
+    vec![setting(
+        "min_ram_mb",
+        "Minimum memory",
+        "When memory is short, a job may start with less, down to this. Only for commands that \
+         can run with less.",
+        field_number(
+            Quantity::Megabytes,
+            None,
+            Limits::default()
+                .above(0.0)
+                .at_most_key("ram_mb")
+                .automatic("the job waits until all its memory is free"),
+        ),
+    )]
 }
 
 fn commands(config: &Config) -> SettingsPageSpec {
@@ -1257,20 +1281,12 @@ mod tests {
     /// Off by default and on no page until RAM resizing uses the peaks it measures.
     const UNSHOWN_WINDOWS_KEY: &str = "windows.lease_peaks";
 
-    /// [`UNSHOWN_RESIZE_KEY`], [`UNSHOWN_WINDOWS_KEY`] and the RAM minimum of every row, spelled
-    /// as [`config_keys`] spells them.
-    fn unshown_keys(spec: &SettingsSpec) -> BTreeSet<String> {
-        let mut keys = BTreeSet::from([UNSHOWN_RESIZE_KEY, UNSHOWN_WINDOWS_KEY].map(str::to_owned));
-        for setting in spec.settings() {
-            if let SettingControl::SizeTable { rows, .. } = &setting.control {
-                let key = &setting.key;
-                keys.extend(
-                    rows.iter()
-                        .map(|row| format!("{key}.{}.min_ram_mb", row.name)),
-                );
-            }
-        }
-        keys
+    /// Every field of a size table's rows.
+    fn row_fields<'a>(
+        fields: &'a [SettingSpec],
+        added_fields: &'a [SettingSpec],
+    ) -> impl Iterator<Item = &'a SettingSpec> {
+        fields.iter().chain(added_fields)
     }
 
     /// Every leaf key of the default config, with the minimums set on every class and preset
@@ -1307,9 +1323,14 @@ mod tests {
         for setting in spec.settings() {
             let key = &setting.key;
             match &setting.control {
-                SettingControl::SizeTable { rows, fields, .. } => {
+                SettingControl::SizeTable {
+                    rows,
+                    fields,
+                    added_fields,
+                    ..
+                } => {
                     for row in rows {
-                        for field in fields {
+                        for field in row_fields(fields, added_fields) {
                             keys.insert(format!("{key}.{}.{}", row.name, field.key));
                         }
                     }
@@ -1331,7 +1352,7 @@ mod tests {
     fn test_settings_spec_covers_every_config_key_and_no_other() {
         let spec = spec();
         let shown = spec_keys(&spec);
-        let unshown = unshown_keys(&spec);
+        let unshown = BTreeSet::from([UNSHOWN_RESIZE_KEY, UNSHOWN_WINDOWS_KEY].map(str::to_owned));
         assert!(
             shown.is_disjoint(&unshown),
             "a key is shown and listed as unshown"
@@ -1340,7 +1361,7 @@ mod tests {
     }
 
     #[test]
-    fn test_settings_spec_covers_learned_estimates_and_minimum_cores() {
+    fn test_settings_spec_covers_learned_estimates_and_minimums() {
         let keys = spec_keys(&spec());
         let expected = [
             "estimates.lower",
@@ -1350,9 +1371,33 @@ mod tests {
             "classes.light.min_cores",
             "presets.low_impact.min_cores",
             "presets.quick.min_cores",
+            "classes.cpu_heavy.min_ram_mb",
+            "presets.quick.min_ram_mb",
         ];
         for key in expected {
             assert!(keys.contains(key), "{key} has no spec entry");
+        }
+    }
+
+    /// A panel from 0.9.2 or before shows every one of `fields` and saves the keys below, so a
+    /// field it would show and not save must not join them.
+    #[test]
+    fn test_settings_spec_size_fields_stay_the_ones_the_first_panels_save() {
+        let spec = spec();
+        for key in ["classes", "presets"] {
+            let SettingControl::SizeTable { fields, .. } = &spec.get(key).unwrap().control else {
+                panic!("{key} is not a size table");
+            };
+            let keys: Vec<&str> = fields.iter().map(|field| field.key.as_str()).collect();
+            let saved = [
+                "cores",
+                "min_cores",
+                "ram_mb",
+                "gpu_pct",
+                "vram_mb",
+                "est_secs",
+            ];
+            assert_eq!(keys, saved, "{key}: a new field belongs in added_fields");
         }
     }
 
@@ -1395,13 +1440,18 @@ mod tests {
                     setting.key
                 );
             }
-            let fields = match &setting.control {
-                SettingControl::SizeTable { fields, .. }
-                | SettingControl::RuleList { fields, .. }
-                | SettingControl::PinList { fields } => fields.as_slice(),
-                _ => &[],
+            let fields: Vec<&SettingSpec> = match &setting.control {
+                SettingControl::SizeTable {
+                    fields,
+                    added_fields,
+                    ..
+                } => row_fields(fields, added_fields).collect(),
+                SettingControl::RuleList { fields, .. } | SettingControl::PinList { fields } => {
+                    fields.iter().collect()
+                }
+                _ => Vec::new(),
             };
-            for field in fields {
+            for field in &fields {
                 for (_, other) in number_references(&field.control) {
                     let found = fields.iter().any(|sibling| sibling.key == other);
                     assert!(
@@ -1521,12 +1571,22 @@ mod tests {
                         reference,
                     });
                 }
-                SettingControl::SizeTable { rows, fields, .. } => {
+                SettingControl::SizeTable {
+                    rows,
+                    fields,
+                    added_fields,
+                    ..
+                } => {
                     let row = &rows[0];
-                    for field in fields {
-                        // The only field another one refers to is `cores`.
-                        let reference = (!number_references(&field.control).is_empty())
-                            .then_some(f64::from(row.default.cores));
+                    for field in row_fields(fields, added_fields) {
+                        let reference =
+                            number_references(&field.control)
+                                .first()
+                                .map(|(_, key)| match *key {
+                                    "cores" => f64::from(row.default.cores),
+                                    "ram_mb" => whole(row.default.ram_mb),
+                                    other => panic!("no default for {other}"),
+                                });
                         cases.push(NumberCase {
                             path: format!("{}.{}.{}", setting.key, row.name, field.key),
                             control: &field.control,
@@ -1645,8 +1705,13 @@ mod tests {
             "docs/runbook.md Configuration table: missing {missing:?}, unknown {unknown:?}"
         );
         for setting in spec.settings() {
-            if let SettingControl::SizeTable { fields, .. } = &setting.control {
-                for field in fields {
+            if let SettingControl::SizeTable {
+                fields,
+                added_fields,
+                ..
+            } = &setting.control
+            {
+                for field in row_fields(fields, added_fields) {
                     let named = section.contains(&format!("`{}`", field.key));
                     assert!(named, "docs/runbook.md never names `{}`", field.key);
                 }

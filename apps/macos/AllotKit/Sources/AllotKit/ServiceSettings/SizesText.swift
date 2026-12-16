@@ -9,7 +9,7 @@ public struct SizeCells: Sendable, Equatable {
     /// "4", or "Automatic (4)" while the row names none.
     public let minCores: String
 
-    /// "4 GB".
+    /// "4 GB", or "4 GB, at least 2 GB" while the row has a minimum.
     public let memory: String
 
     /// "50 %".
@@ -46,10 +46,27 @@ public enum SizesText {
 
     public static let addPresetTitle = "Add preset"
 
+    /// The choice that leaves a row without a minimum memory, where the minimum cores offer
+    /// Automatic.
+    public static let waitForAllMemory = "Wait for all the memory"
+
+    // A custom minimum starts here while the row has no memory yet to take half of.
+    private static let firstMinRamMb = 1024.0
+
     /// The fewest cores a row that names no minimum starts with: half the cores, at least one,
     /// or all of them when there are fewer (allotd's `default_min_cores`).
     public static func automaticMinCores(_ cores: Double) -> Double {
         max(cores / 2, min(cores, 1))
+    }
+
+    /// What a custom minimum memory starts with, in MB: half the memory.
+    ///
+    /// - Parameter ramMb: The row's memory, or `nil` while a new preset has none.
+    public static func startingMinRam(_ ramMb: Double?) -> Double {
+        guard let ramMb, ramMb > 0 else {
+            return firstMinRamMb
+        }
+        return (ramMb / 2).rounded(.up)
     }
 
     public static func cells(_ row: SizeRow, number: (Double) -> String) -> SizeCells {
@@ -57,10 +74,14 @@ public enum SizesText {
         let cores = double(profile.cores)
         let minimum = row.minCores.map { number(double($0)) }
             ?? "Automatic (\(number(automaticMinCores(cores))))"
+        var memory = quantityText(Double(profile.ramMb), .megabytes, number: number)
+        if let least = row.minRamMb {
+            memory += ", at least \(quantityText(Double(least), .megabytes, number: number))"
+        }
         return SizeCells(
             cores: number(cores),
             minCores: minimum,
-            memory: quantityText(Double(profile.ramMb), .megabytes, number: number),
+            memory: memory,
             gpu: quantityText(double(profile.gpuPct), .percent, number: number),
             videoMemory: quantityText(Double(profile.vramMb), .megabytes, number: number),
             runTime: quantityText(Double(profile.estSecs), .seconds, number: number))
@@ -133,9 +154,8 @@ public enum SizesText {
     /// The edit sheet's live line: "With these values, now: 1 at full size, 2 more at 4 cores.
     /// With every lease ended: 2 at full size."
     public static func dialogFits(_ fit: SizeFit, number: (Double) -> String) -> String {
-        let minCores = double(fit.minCores)
-        let now = lowered(LiveText.fits(fit.now, minCores: minCores, number: number))
-        let idle = lowered(LiveText.fits(fit.idle, minCores: minCores, number: number))
+        let now = lowered(LiveText.fits(fit.now, of: fit, number: number))
+        let idle = lowered(LiveText.fits(fit.idle, of: fit, number: number))
         return "With these values, now: \(now). With every lease ended: \(idle)."
     }
 

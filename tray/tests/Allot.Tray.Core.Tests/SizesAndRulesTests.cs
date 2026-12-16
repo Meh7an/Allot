@@ -35,6 +35,132 @@ public sealed class SizesAndRulesTests
     }
 
     [TestMethod]
+    public void TheMemoryCellNamesAMinimumOnlyWhenTheRowHasOne()
+    {
+        var row = Row("big", 8, 4096, 0, 0, 300, 4) with { MinRamMb = 2048 };
+
+        Assert.AreEqual("4 GB, at least 2 GB", SizesText.Cells(row, Number).Memory);
+        Assert.AreEqual(
+            "Big: 8 cores, at least 4, 4 GB, at least 2 GB, GPU 0 %, 5 minutes",
+            SizesText.Spoken("Big", row, null, Number));
+        Assert.AreEqual(
+            "4 GB", SizesText.Cells(row with { MinRamMb = null }, Number).Memory);
+    }
+
+    [TestMethod]
+    public void ACustomMinimumMemoryStartsAtHalfTheMemory()
+    {
+        Assert.AreEqual(2048, SizesText.StartingMinRam(4096));
+        Assert.AreEqual(2767, SizesText.StartingMinRam(5533));
+        Assert.AreEqual(1, SizesText.StartingMinRam(1));
+        Assert.AreEqual(1024, SizesText.StartingMinRam(null));
+    }
+
+    [TestMethod]
+    public async Task TheMinimumMemoryFollowsTheMemoryInTheDialog()
+    {
+        var harness = await LoadAsync(StateWithMinRam(null));
+        var presets = As<SizeTableModel>(harness.Session.Setting("presets"));
+        var draft = Edit(presets, "render");
+        CollectionAssert.AreEqual(
+            new List<string>
+            {
+                "cores", "min_cores", "ram_mb", "min_ram_mb", "gpu_pct", "vram_mb", "est_secs",
+            },
+            draft.Fields.Select(field => field.Key).ToList());
+
+        var minimum = Field(draft, "min_ram_mb");
+        Assert.IsTrue(minimum.Automatic);
+        Assert.IsTrue(draft.Ready, "a row needs no minimum memory");
+        minimum.SetAutomatic(false, 4096);
+        Assert.AreEqual((4.0, "GB"), (minimum.Shown, minimum.Unit.Name));
+
+        Field(draft, "ram_mb").Commit(2);
+        Assert.AreEqual(ValueIssue.AtMost("Memory", 2048, Quantity.Megabytes), minimum.Issue);
+        Assert.IsFalse(presets.Save(draft));
+        minimum.Commit(0);
+        Assert.AreEqual(IssueKind.Range, minimum.Issue?.Kind);
+        minimum.Commit(2);
+        Assert.IsNull(minimum.Issue);
+        Assert.IsTrue(presets.Save(draft));
+        harness.Fire();
+
+        Assert.AreEqual(2048UL, SavedRow(harness).MinRamMb);
+    }
+
+    [TestMethod]
+    public async Task EveryEditOfARowKeepsItsMinimumMemory()
+    {
+        var harness = await LoadAsync(StateWithMinRam(2048));
+        var presets = As<SizeTableModel>(harness.Session.Setting("presets"));
+        var old = presets.Rows.Single(row => row.Row.Name == "render").Row;
+
+        var draft = Edit(presets, "render");
+        Field(draft, "cores").Commit(10);
+        Assert.IsTrue(presets.Save(draft));
+        harness.Fire();
+        Assert.AreEqual(2048UL, SavedRow(harness).MinRamMb);
+
+        var renamed = Edit(presets, "render");
+        renamed.SetName("render_big");
+        Assert.IsTrue(presets.Save(renamed));
+        harness.Fire();
+        Assert.AreEqual(("render_big", 2048UL), (SavedRow(harness).Name, SavedRow(harness).MinRamMb));
+
+        presets.Restore(old);
+        harness.Fire();
+        Assert.AreEqual(2048UL, SavedRow(harness).MinRamMb);
+    }
+
+    [TestMethod]
+    public async Task WaitingForAllTheMemorySendsZeroSoTheMinimumGoes()
+    {
+        var harness = await LoadAsync(StateWithMinRam(2048));
+        var presets = As<SizeTableModel>(harness.Session.Setting("presets"));
+        var draft = Edit(presets, "render");
+
+        Field(draft, "min_ram_mb").SetAutomatic(true);
+        Assert.IsTrue(presets.Save(draft));
+        Assert.IsNull(presets.Value.Single(row => row.Name == "render").MinRamMb);
+        harness.Fire();
+
+        Assert.AreEqual(0UL, SavedRow(harness).MinRamMb);
+    }
+
+    [TestMethod]
+    public async Task AnOlderAllotdShowsNoMinimumMemoryAndIsSentNone()
+    {
+        var harness = await LoadAsync(WithAddedFields(StateWithMinRam(null), []));
+        var presets = As<SizeTableModel>(harness.Session.Setting("presets"));
+        var draft = Edit(presets, "render");
+
+        Assert.IsNull(draft.Field("min_ram_mb"));
+        Field(draft, "cores").Commit(10);
+        Assert.IsTrue(presets.Save(draft));
+        harness.Fire();
+
+        Assert.IsNull(SavedRow(harness).MinRamMb);
+    }
+
+    [TestMethod]
+    public async Task AFieldFromANewerAllotdIsLeftOut()
+    {
+        var known = (await LoadAsync()).Session.Setting("presets");
+        var field = As<SizeTableModel>(known).Control.AddedFields.Single();
+        var state = WithAddedFields(
+            StateWithMinRam(null), [field with { Key = "min_vram_mb" }, field]);
+        var presets = As<SizeTableModel>((await LoadAsync(state)).Session.Setting("presets"));
+
+        var draft = Edit(presets, "render");
+
+        Assert.IsNull(draft.Field("min_vram_mb"));
+        Assert.IsNotNull(draft.Field("min_ram_mb"));
+        Assert.AreEqual(
+            "render: Minimum memory must be at most ram_mb",
+            presets.DescribeProblem("presets.render.min_ram_mb", "must be at most ram_mb"));
+    }
+
+    [TestMethod]
     public void TheAutomaticMinimumIsHalfTheCoresButAtLeastOne()
     {
         Assert.AreEqual(4, SizesText.AutomaticMinCores(8));
@@ -163,6 +289,7 @@ public sealed class SizesAndRulesTests
                 Name = "render",
                 Profile = old.Profile,
                 MinCores = old.MinCores,
+                MinRamMb = 0,
             });
     }
 
@@ -424,6 +551,48 @@ public sealed class SizesAndRulesTests
             root.ToJsonString(),
             ContractJsonContext.Default.SettingsState)!;
     }
+
+    // The state with the preset render, with this minimum memory.
+    private static SettingsState StateWithMinRam(ulong? minRamMb)
+    {
+        var state = FakeSettingsClient.StateWithRender();
+        return state with { Values = [.. state.Values.Select(WithMinRam)] };
+
+        SettingValue WithMinRam(SettingValue value) =>
+            value is SettingValue.RowsValue { Key: "presets" } presets
+                ? presets with
+                {
+                    Value =
+                    [
+                        .. presets.Value.Select(row =>
+                            row.Name == "render" ? row with { MinRamMb = minRamMb } : row),
+                    ],
+                }
+                : value;
+    }
+
+    // The state with other added fields in its size tables, as another version of allotd sends.
+    private static SettingsState WithAddedFields(
+        SettingsState state,
+        IReadOnlyList<SettingSpec> added)
+    {
+        var pages = state.Spec.Pages.Select(page => page with
+        {
+            Groups = [.. page.Groups.Select(group => group with
+            {
+                Settings = [.. group.Settings.Select(WithAdded)],
+            })],
+        });
+        return state with { Spec = state.Spec with { Pages = [.. pages] } };
+
+        SettingSpec WithAdded(SettingSpec spec) =>
+            spec.Control is SettingControl.SizeTable table
+                ? spec with { Control = table with { AddedFields = added } }
+                : spec;
+    }
+
+    private static Change.SetRow SavedRow(Harness harness) =>
+        harness.Client.Patches[^1].Changes.OfType<Change.SetRow>().Single();
 
     private static T As<T>(ValueModel? model)
         where T : ValueModel

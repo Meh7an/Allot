@@ -83,6 +83,11 @@ pub enum Change {
         /// The fewest cores a lease of it may start with; `None` leaves it automatic.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         min_cores: Option<f32>,
+        /// The least RAM a lease of it may start with, or 0 for no minimum, so its RAM fits
+        /// whole. `None`, which is all a panel that does not know the minimum can send, keeps
+        /// the one in the file, also when the change renames the row.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min_ram_mb: Option<u64>,
     },
     /// Removes a class or preset from the file: a built-in row takes its defaults again, and
     /// a preset of the user's own is deleted. A rename is this and a [`Change::SetRow`].
@@ -232,10 +237,15 @@ pub fn edit(text: &str, changes: &[Change]) -> Result<Edited, WriteError> {
         .parse()
         .map_err(|error| WriteError::File(format!("not valid TOML: {error}")))?;
     let spec = SettingsSpec::new();
-    let problems: Vec<FieldError> = changes
-        .iter()
-        .filter_map(|change| apply_change(&mut doc, &spec, change).err())
-        .collect();
+    let mut problems = Vec::new();
+    let mut removed = None;
+    for change in changes {
+        let removing = RemovedRow::of(&doc, change);
+        if let Err(problem) = apply_change(&mut doc, &spec, change, removed.as_ref()) {
+            problems.push(problem);
+        }
+        removed = removing;
+    }
     if !problems.is_empty() {
         return Err(WriteError::Invalid(problems));
     }
@@ -253,6 +263,7 @@ fn apply_change(
     doc: &mut DocumentMut,
     spec: &SettingsSpec,
     change: &Change,
+    removed: Option<&RemovedRow>,
 ) -> Result<(), FieldError> {
     match change {
         Change::SetSwitch { key, value } => {
@@ -292,7 +303,15 @@ fn apply_change(
             name,
             profile,
             min_cores,
-        } => set_row(doc, spec, table, name, profile, *min_cores),
+            min_ram_mb,
+        } => {
+            let min_ram = match *min_ram_mb {
+                Some(0) => MinRam::None,
+                Some(min_ram_mb) => MinRam::Least(min_ram_mb),
+                None => kept_min_ram(doc, table, name, profile, removed)?,
+            };
+            set_row(doc, spec, table, name, profile, *min_cores, min_ram)
+        }
         Change::ResetRow { table, name } => {
             size_table(spec, table)?;
             edit::remove(doc, &[table, name]);
@@ -399,12 +418,76 @@ fn size_table<'a>(spec: &'a SettingsSpec, table: &str) -> Result<SizeTable<'a>, 
             rows,
             fields,
             new_row_name,
+            ..
         } => Ok(SizeTable {
             rows,
             fields,
             open: new_row_name.is_some(),
         }),
         other => Err(wrong_kind(table, other)),
+    }
+}
+
+/// The row the change before this one removed. A [`Change::SetRow`] right after it is a rename.
+struct RemovedRow<'a> {
+    table: &'a str,
+    min_ram_mb: Option<u64>,
+}
+
+impl<'a> RemovedRow<'a> {
+    /// The row `change` is about to remove from `doc`, if it removes one.
+    fn of(doc: &DocumentMut, change: &'a Change) -> Option<Self> {
+        let Change::ResetRow { table, name } = change else {
+            return None;
+        };
+        Some(Self {
+            table,
+            min_ram_mb: edit::whole_number(doc, &[table, name, MIN_RAM_KEY]),
+        })
+    }
+}
+
+/// What a row write does with the row's RAM minimum.
+enum MinRam {
+    /// Leaves the file as it is.
+    Keep,
+    /// Takes the minimum out.
+    None,
+    /// Writes this one.
+    Least(u64),
+}
+
+const MIN_RAM_KEY: &str = "min_ram_mb";
+
+/// What a row write that says nothing about the RAM minimum does with it: it stays, and a
+/// renamed row takes it along.
+///
+/// # Errors
+///
+/// The row's new RAM is below the minimum. The error is on `ram_mb`, the field that a panel
+/// without the minimum shows, and says where the minimum is set.
+fn kept_min_ram(
+    doc: &DocumentMut,
+    table: &str,
+    name: &str,
+    profile: &JobProfile,
+    removed: Option<&RemovedRow>,
+) -> Result<MinRam, FieldError> {
+    let in_file = edit::contains(doc, &[table, name]);
+    let kept = if in_file {
+        edit::whole_number(doc, &[table, name, MIN_RAM_KEY])
+    } else {
+        removed
+            .filter(|row| row.table == table)
+            .and_then(|row| row.min_ram_mb)
+    };
+    match kept {
+        Some(min_ram_mb) if min_ram_mb > profile.ram_mb => Err(FieldError::new(
+            format!("{table}.{name}.ram_mb"),
+            format!("must be at least {MIN_RAM_KEY}, set to {min_ram_mb} in config.toml"),
+        )),
+        Some(min_ram_mb) if !in_file => Ok(MinRam::Least(min_ram_mb)),
+        _ => Ok(MinRam::Keep),
     }
 }
 
@@ -423,6 +506,7 @@ fn set_row(
     name: &str,
     profile: &JobProfile,
     min_cores: Option<f32>,
+    min_ram: MinRam,
 ) -> Result<(), FieldError> {
     let sizes = size_table(spec, table)?;
     let row_key = format!("{table}.{name}");
@@ -484,6 +568,12 @@ fn set_row(
             is_default: builtin.is_some() && builtin_min == Some(min_cores),
         });
     }
+    if let MinRam::Least(min_ram_mb) = min_ram {
+        // No built-in row has a RAM minimum.
+        let is_default = |_: &str, _: f64| false;
+        let field = integer_field(&row_key, MIN_RAM_KEY, min_ram_mb, is_default)?;
+        fields.push(field);
+    }
     for field in fields {
         let field_path = [table, name, field.key];
         if field.is_default && !edit::contains(doc, &field_path) {
@@ -492,9 +582,12 @@ fn set_row(
         edit::set(doc, &field_path, field.value)
             .map_err(|blocked| not_a_table(&row_key, &blocked))?;
     }
+    // Last, so a row left empty is pruned rather than recreated at the end of the file.
     if min_cores.is_none() {
-        // Last, so a row left empty is pruned rather than recreated at the end of the file.
         edit::remove(doc, &[table, name, "min_cores"]);
+    }
+    if matches!(min_ram, MinRam::None) {
+        edit::remove(doc, &[table, name, MIN_RAM_KEY]);
     }
     Ok(())
 }

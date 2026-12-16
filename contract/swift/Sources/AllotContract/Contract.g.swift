@@ -612,6 +612,11 @@ public enum Change: Codable, Sendable, Equatable {
         /// The fewest cores a lease of it may start with; `nil` leaves it automatic.
         public let minCores: Float?
 
+        /// The least RAM a lease of it may start with, or 0 for no minimum, so its RAM fits
+        /// whole. `nil`, which is all a panel that does not know the minimum can send, keeps
+        /// the one in the file, also when the change renames the row.
+        public let minRamMb: UInt64?
+
         /// The row, such as `cpu_heavy` or a preset's name.
         public let name: String
 
@@ -623,6 +628,7 @@ public enum Change: Codable, Sendable, Equatable {
 
         private enum CodingKeys: String, CodingKey {
             case minCores = "min_cores"
+            case minRamMb = "min_ram_mb"
             case name
             case profile
             case table
@@ -2057,6 +2063,11 @@ public enum SettingControl: Codable, Sendable, Equatable {
     /// Named rows of sizes, such as `[classes.cpu_heavy]`, edited one row at a time. A row
     /// in the file changes only the fields it names.
     public struct SizeTable: Codable, Sendable, Equatable {
+        /// Fields of every row that came after panels had shipped, kept apart since those
+        /// panels show every field of `fields` and drop one they cannot save. A panel shows
+        /// the ones it knows by their key and leaves out the others.
+        public let addedFields: [SettingSpec]
+
         /// The fields of every row.
         public let fields: [SettingSpec]
 
@@ -2068,9 +2079,19 @@ public enum SettingControl: Codable, Sendable, Equatable {
         public let rows: [SizeRowSpec]
 
         private enum CodingKeys: String, CodingKey {
+            case addedFields = "added_fields"
             case fields
             case newRowName = "new_row_name"
             case rows
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.addedFields =
+                try container.decodeIfPresent([SettingSpec].self, forKey: .addedFields) ?? []
+            self.fields = try container.decode([SettingSpec].self, forKey: .fields)
+            self.newRowName = try container.decodeIfPresent(RowName.self, forKey: .newRowName)
+            self.rows = try container.decode([SizeRowSpec].self, forKey: .rows)
         }
     }
 
@@ -2400,6 +2421,9 @@ public struct SizeFit: Codable, Sendable, Equatable {
     /// The fewest cores a job of it starts with.
     public let minCores: Float
 
+    /// The least RAM a job of it starts with; `nil` when it waits for all its RAM.
+    public let minRamMb: UInt64?
+
     /// The class's key, such as `cpu_heavy`, or the preset's name.
     public let name: String
 
@@ -2409,6 +2433,7 @@ public struct SizeFit: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case idle
         case minCores = "min_cores"
+        case minRamMb = "min_ram_mb"
         case name
         case now
     }
@@ -2419,6 +2444,9 @@ public struct SizeRow: Codable, Sendable, Equatable {
     /// The fewest cores a lease of it may start with; `nil` while it is automatic.
     public let minCores: Float?
 
+    /// The least RAM a lease of it may start with; `nil` while its RAM fits whole.
+    public let minRamMb: UInt64?
+
     /// The row's key in the file, such as `cpu_heavy` or a preset's name.
     public let name: String
 
@@ -2427,6 +2455,7 @@ public struct SizeRow: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case minCores = "min_cores"
+        case minRamMb = "min_ram_mb"
         case name
         case profile
     }

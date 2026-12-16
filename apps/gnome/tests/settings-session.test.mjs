@@ -23,6 +23,7 @@ import {
   fire,
   fixtureState,
   loaded,
+  presetRow,
   withRender,
 } from "./settings-support.mjs";
 import { fixtureText } from "./support.mjs";
@@ -38,6 +39,26 @@ const stateWithRender = () => fixtureState(withRender);
 
 /** @param {number} value */
 const plain = (value) => String(value);
+
+/**
+ * What a number box shows: GNOME's holds the model's number, and its text is rounded to the
+ * model's decimals.
+ *
+ * @param {NumberModel} model
+ */
+const boxText = (model) => (model.shown ?? 0).toFixed(model.decimals);
+
+/**
+ * Leaves the box: GTK reads the text back, and reports a number that differs from the one it held.
+ *
+ * @param {NumberModel} model
+ */
+function leaveBox(model) {
+  const read = Number(boxText(model));
+  if (read !== model.shown) {
+    model.commit(read);
+  }
+}
 
 test("the fixture loads every setting with its view model", async () => {
   const { session } = await loaded();
@@ -361,8 +382,29 @@ test("a new preset needs a free name and its sizes, then saves at once", async (
       name: "render",
       profile: { cores: 6, ram_mb: 1536, gpu_pct: 0, vram_mb: 0, est_secs: 300 },
       min_cores: null,
+      min_ram_mb: 0,
     },
   ]);
+});
+
+test("leaving a memory box that shows GB keeps a size that is not whole GB", async () => {
+  const state = fixtureState((json) => {
+    withRender(json);
+    presetRow(json, "render").profile.ram_mb = 5533;
+  });
+  const { session } = await loaded({ state });
+  const draft = as(session.setting("presets"), SizeTableModel).edit("render");
+  const ram = as(draft?.field("ram_mb"), MemoryModel);
+
+  ram.setUnit("GB");
+  leaveBox(ram);
+  assert.equal(ram.value, 5533);
+  assert.equal(boxText(ram), "5.40");
+
+  ram.commit(1.5);
+  leaveBox(ram);
+  assert.equal(ram.value, 1536);
+  assert.equal(boxText(ram), "1.50");
 });
 
 test("a minimum above the cores is refused in the dialog", async () => {

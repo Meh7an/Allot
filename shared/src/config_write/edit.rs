@@ -99,17 +99,22 @@ pub(super) fn remove(doc: &mut DocumentMut, path: &[&str]) -> bool {
 
 /// Whether the file has a key or table at `path`.
 pub(super) fn contains(doc: &DocumentMut, path: &[&str]) -> bool {
-    let Some((key, parents)) = path.split_last() else {
-        return false;
-    };
+    find(doc, path).is_some()
+}
+
+/// The whole number at `path`, or `None` when the file has none there that fits a `u64`.
+pub(super) fn whole_number(doc: &DocumentMut, path: &[&str]) -> Option<u64> {
+    let integer = find(doc, path)?.as_integer()?;
+    u64::try_from(integer).ok()
+}
+
+fn find<'a>(doc: &'a DocumentMut, path: &[&str]) -> Option<&'a Item> {
+    let (key, parents) = path.split_last()?;
     let mut table: &dyn TableLike = doc.as_table();
     for name in parents {
-        match table.get(name).and_then(Item::as_table_like) {
-            Some(child) => table = child,
-            None => return false,
-        }
+        table = table.get(name)?.as_table_like()?;
     }
-    table.contains_key(key)
+    table.get(key)
 }
 
 /// Whether `new` means what `old` already says, so the user's spelling (`6` rather than

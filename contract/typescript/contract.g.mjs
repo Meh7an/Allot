@@ -397,6 +397,10 @@
  * @property {"set_row"} kind
  * @property {number | null} min_cores
  *   The fewest cores a lease of it may start with; `null` leaves it automatic.
+ * @property {number | null} min_ram_mb
+ *   The least RAM a lease of it may start with, or 0 for no minimum, so its RAM fits
+ *   whole. `null`, which is all a panel that does not know the minimum can send, keeps
+ *   the one in the file, also when the change renames the row.
  * @property {string} name
  *   The row, such as `cpu_heavy` or a preset's name.
  * @property {JobProfile} profile
@@ -1311,6 +1315,10 @@
  *
  * @typedef {object} SettingControlSizeTable
  * @property {"size_table"} kind
+ * @property {SettingSpec[]} added_fields
+ *   Fields of every row that came after panels had shipped, kept apart since those
+ *   panels show every field of `fields` and drop one they cannot save. A panel shows
+ *   the ones it knows by their key and leaves out the others.
  * @property {SettingSpec[]} fields
  *   The fields of every row.
  * @property {RowName | null} new_row_name
@@ -1508,6 +1516,8 @@
  *   With every lease ended; load outside leases stays.
  * @property {number} min_cores
  *   The fewest cores a job of it starts with.
+ * @property {number | null} min_ram_mb
+ *   The least RAM a job of it starts with; `null` when it waits for all its RAM.
  * @property {string} name
  *   The class's key, such as `cpu_heavy`, or the preset's name.
  * @property {Fits} now
@@ -1520,6 +1530,8 @@
  * @typedef {object} SizeRow
  * @property {number | null} min_cores
  *   The fewest cores a lease of it may start with; `null` while it is automatic.
+ * @property {number | null} min_ram_mb
+ *   The least RAM a lease of it may start with; `null` while its RAM fits whole.
  * @property {string} name
  *   The row's key in the file, such as `cpu_heavy` or a preset's name.
  * @property {JobProfile} profile
@@ -1884,6 +1896,7 @@ const TYPES = {
       set_row: {
         fields: {
           min_cores: { type: "float", nullable: true, absent: null },
+          min_ram_mb: { type: "uint64", nullable: true, absent: null },
           name: { type: "string" },
           profile: { type: "JobProfile" },
           table: { type: "string" },
@@ -2279,6 +2292,7 @@ const TYPES = {
       },
       size_table: {
         fields: {
+          added_fields: { array: { type: "SettingSpec" }, absent: [] },
           fields: { array: { type: "SettingSpec" } },
           new_row_name: { type: "RowName", nullable: true, absent: null },
           rows: { array: { type: "SizeRowSpec" } },
@@ -2372,6 +2386,7 @@ const TYPES = {
     fields: {
       idle: { type: "Fits" },
       min_cores: { type: "float" },
+      min_ram_mb: { type: "uint64", nullable: true, absent: null },
       name: { type: "string" },
       now: { type: "Fits" },
     },
@@ -2379,6 +2394,7 @@ const TYPES = {
   SizeRow: {
     fields: {
       min_cores: { type: "float", nullable: true, absent: null },
+      min_ram_mb: { type: "uint64", nullable: true, absent: null },
       name: { type: "string" },
       profile: { type: "JobProfile" },
     },

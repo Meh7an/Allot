@@ -19,6 +19,9 @@ public struct SizeRowView: Sendable, Equatable {
 /// at once.
 @MainActor
 public final class SizeTableModel: ValueModel {
+    /// The field of `addedFields` this panel can save.
+    public static let minRamKey = "min_ram_mb"
+
     public let control: SettingControl.SizeTable
 
     public init(spec: SettingSpec, host: (any ValueHost)?, value: [SizeRow]) {
@@ -35,6 +38,19 @@ public final class SizeTableModel: ValueModel {
             return rows
         }
         return []
+    }
+
+    /// The fields of a row in dialog order: allotd's, with the minimum memory after the memory
+    /// when allotd knows it. A field added by a newer allotd, which this panel cannot save, is
+    /// left out.
+    public var fields: [SettingSpec] {
+        var fields = control.fields
+        if let minRam = control.addedFields.first(where: { $0.key == Self.minRamKey }),
+            let memory = fields.firstIndex(where: { $0.key == "ram_mb" })
+        {
+            fields.insert(minRam, at: memory + 1)
+        }
+        return fields
     }
 
     public override var defaultValue: SettingData? {
@@ -130,7 +146,7 @@ public final class SizeTableModel: ValueModel {
         } else {
             name = inside
         }
-        let field = control.fields.first { $0.key == fieldKey }
+        let field = fields.first { $0.key == fieldKey }
         let label = field?.label ?? control.newRowName?.label ?? "Name"
         return "\(builtIn(name)?.label ?? name): \(label) \(message)"
     }
@@ -152,8 +168,15 @@ public final class SizeTableModel: ValueModel {
         if let original, original != row.name {
             changes.append(Contract.resetRow(table: key, name: original))
         }
-        changes.append(Contract.setRow(table: key, row: row))
+        changes.append(
+            Contract.setRow(table: key, row: row, minRamMb: row.minRamMb ?? noMinRam))
         return changes
+    }
+
+    /// 0 takes the minimum out. An allotd without the field gets nothing, so the file keeps its
+    /// own.
+    private var noMinRam: UInt64? {
+        fields.contains { $0.key == Self.minRamKey } ? 0 : nil
     }
 
     private func write(_ rows: [SizeRow], _ changes: [Change]) {
@@ -183,6 +206,7 @@ public final class SizeTableModel: ValueModel {
 
     private static func matches(_ row: SizeRow, _ spec: SizeRowSpec) -> Bool {
         row.profile == spec.default && row.minCores == spec.defaultMinCores
+            && row.minRamMb == nil
     }
 }
 
@@ -207,17 +231,19 @@ public final class RowDraft {
     @ObservationIgnored public var onChange: (() -> Void)?
 
     private let table: SizeTableModel
+    private let originalMinRam: UInt64?
     private let host = DraftHost()
 
     init(table: SizeTableModel, row: SizeRow?, builtIn: Bool) {
         self.table = table
         original = row?.name
+        originalMinRam = row?.minRamMb
         name = row?.name ?? ""
         self.builtIn = builtIn
         host.lookup = { [weak self] key in self?.field(key)?.value }
         host.labeler = { [weak self] key in self?.field(key)?.label ?? key }
         host.onEdited = { [weak self] in self?.edited() }
-        fields = table.control.fields.compactMap { (spec: SettingSpec) -> NumberModel? in
+        fields = table.fields.compactMap { (spec: SettingSpec) -> NumberModel? in
             let value: Double?
             if let row {
                 value = Self.rowValue(row, spec.key)
@@ -285,7 +311,16 @@ public final class RowDraft {
             vramMb: number("vram_mb"),
             estSecs: number("est_secs"))
         return Contract.sizeRow(
-            name: name, profile: profile, minCores: field("min_cores")?.number)
+            name: name, profile: profile, minCores: field("min_cores")?.number,
+            minRamMb: minRam())
+    }
+
+    /// The minimum memory on screen, or the row's own when allotd is too old to describe it.
+    private func minRam() -> UInt64? {
+        guard let minimum = field(SizeTableModel.minRamKey) else {
+            return originalMinRam
+        }
+        return minimum.number.map(Contract.whole)
     }
 
     private func currentNameIssue() -> ValueIssue? {
@@ -313,6 +348,7 @@ public final class RowDraft {
         case "min_cores": row.minCores.map(double)
         case "cores": double(row.profile.cores)
         case "ram_mb": Double(row.profile.ramMb)
+        case SizeTableModel.minRamKey: row.minRamMb.map { Double($0) }
         case "gpu_pct": double(row.profile.gpuPct)
         case "vram_mb": Double(row.profile.vramMb)
         case "est_secs": Double(row.profile.estSecs)

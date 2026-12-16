@@ -10,6 +10,7 @@ import {
   NumberModel,
   PinListModel,
   RuleListModel,
+  SizeTableModel,
   StringListModel,
   SwitchModel,
 } from "../../gnome/allot@mehran.tech/lib/setting-values.js";
@@ -21,6 +22,7 @@ import {
   escaped,
   helpText,
   localeNumber,
+  minimumView,
   numberView,
   pinNumberView,
   pinRefusal,
@@ -357,6 +359,45 @@ test("a pin's RAM editor is empty at 0, offers its units and says what empty mea
   const held = pinNumberView(row, ram, plain, false);
   assert.equal(ram.value, 1536);
   assert.deepEqual([held.shown, held.notes], [1.5, []]);
+});
+
+test("the size dialog's minimums have a box that says what applies without one", async () => {
+  const { session } = await loaded();
+  const draft = as(session.setting("classes"), SizeTableModel).edit("cpu_heavy");
+  assert.ok(draft !== null);
+  const view = (/** @type {string} */ key) => {
+    const field = draft.field(key);
+    assert.ok(field !== undefined);
+    return minimumView(draft, field, english);
+  };
+
+  assert.deepEqual(view("min_cores"), {
+    label: "Automatic minimum",
+    help: "4 cores: half the cores, at least 1",
+    start: 4,
+    checked: true,
+  });
+  assert.deepEqual(view("min_ram_mb"), {
+    label: "Wait for all the memory",
+    help: "The job waits until all its memory is free.",
+    start: 2048,
+    checked: true,
+  });
+  draft.field("min_ram_mb")?.setAutomatic(false, 2048);
+  assert.equal(view("min_ram_mb")?.checked, false);
+  assert.equal(view("ram_mb"), null);
+});
+
+test("a memory box in GB shows decimals, and one in MB does not", async () => {
+  const { session } = await loaded();
+  const draft = as(session.setting("classes"), SizeTableModel).edit("cpu_heavy");
+  const memory = draft?.field("ram_mb");
+  assert.ok(memory !== undefined);
+
+  const gigabytes = numberView(memory, english, false, null, false);
+  assert.deepEqual([gigabytes.shown, gigabytes.decimals, gigabytes.emptyAtZero], [4, 2, false]);
+  memory.setUnit("MB");
+  assert.equal(numberView(memory, english, false, null, false).decimals, 0);
 });
 
 test("the pin list shows allotd's refusal and nothing for a bad number", async () => {

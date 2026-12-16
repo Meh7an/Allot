@@ -64,7 +64,12 @@ internal sealed class SizeDialog
 
         foreach (var field in _draft.Fields)
         {
-            fields.Children.Add(field.Key == "min_cores" ? MinCoresRow(field) : NumberRow(field));
+            fields.Children.Add(field.Key switch
+            {
+                "min_cores" => MinimumRow(field, AutomaticCores, () => AutomaticCoresText(field)),
+                "min_ram_mb" => MinimumRow(field, StartingRam, () => SizesText.WaitForAllMemory),
+                _ => NumberRow(field),
+            });
         }
 
         _warning.Visibility = Visibility.Collapsed;
@@ -125,10 +130,11 @@ internal sealed class SizeDialog
         return row;
     }
 
-    // Automatic ("half the cores, at least 1") or Custom with its own number.
-    private SettingRow MinCoresRow(NumberModel field)
+    // No minimum of the row's own, such as Automatic ("half the cores, at least 1"), or Custom with
+    // a number that starts at `start`.
+    private SettingRow MinimumRow(NumberModel field, Func<double> start, Func<string> none)
     {
-        var group = $"min-cores-{Guid.NewGuid():N}";
+        var group = $"minimum-{Guid.NewGuid():N}";
         var automatic = new RadioButton { GroupName = group };
         var custom = new RadioButton { GroupName = group, Content = "Custom" };
         var editor = new NumberEditor(field);
@@ -151,15 +157,14 @@ internal sealed class SizeDialog
         {
             if (!syncing && field.Automatic)
             {
-                field.SetAutomatic(false, AutomaticCores());
+                field.SetAutomatic(false, start());
             }
         };
         var row = new SettingRow(field.Label, field.Spec.Help, null, choice, editor.Field);
         _syncs.Add(() =>
         {
             syncing = true;
-            var rule = field.Control.Automatic ?? string.Empty;
-            automatic.Content = $"Automatic ({_context.Number(AutomaticCores())}: {rule})";
+            automatic.Content = none();
             automatic.IsChecked = field.Automatic;
             custom.IsChecked = !field.Automatic;
             syncing = false;
@@ -171,6 +176,11 @@ internal sealed class SizeDialog
 
     private double AutomaticCores() =>
         SizesText.AutomaticMinCores(_draft.Field("cores")?.Value ?? 0);
+
+    private string AutomaticCoresText(NumberModel field) =>
+        $"Automatic ({_context.Number(AutomaticCores())}: {field.Control.Automatic})";
+
+    private double StartingRam() => SizesText.StartingMinRam(_draft.Field("ram_mb")?.Value);
 
     private void OnDraftChanged()
     {

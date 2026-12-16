@@ -184,7 +184,8 @@ A small table from M2.2's fit preview, one row per class, for the values on scre
 | CPU heavy | 1 at full size, 2 more at 4 cores | 2 at full size |
 
 Row text pattern: "{n} at full size" and "{m} more at {min} cores" (ICU plural; "None fit" when
-both are 0). Caption: "Based on this machine now ({cpu} % CPU busy) and with every lease ended."
+both are 0). A class with a minimum memory reads "{m} more at {min} cores and {2 GB}".
+Caption: "Based on this machine now ({cpu} % CPU busy) and with every lease ended."
 Updates 600 ms after a change on the page. **Needs from M2.2/M3.1:** fit counts per class now
 and idle, full and shrunk, plus the kept-free amounts for the headroom sentence.
 
@@ -197,7 +198,8 @@ for by name."
 `cpu_heavy`, `gpu_heavy`, `mixed` under each name in monospace).
 
 Columns: Class · Cores · Minimum cores · Memory · GPU · Video memory · Run time · Fits now.
-"Fits now" is the live column ("1, 2 more shrunk"). Row actions: Edit…, Reset (when changed).
+"Fits now" is the live column ("1, 2 more shrunk"). Memory reads "4 GB, at least 2 GB" when the row
+has a minimum memory. Row actions: Edit…, Reset (when changed).
 
 **Presets** table, the same columns plus the name. Built-in presets (`cpu_small`, `cpu_medium`,
 `gpu_small`, `quick`, `low_impact`) can be edited and reset, not renamed or deleted (the defaults
@@ -212,12 +214,14 @@ Below the table: **Add preset…**
 | `cores` | Cores | Cores a job of this size reserves. Fractions such as 0.5 are allowed. | Cores, at least 0 | per class or preset |
 | `min_cores` | Minimum cores | When the machine is busy, a job may start with fewer cores, down to this. | Radio: "Automatic ({4}: half the cores, at least 1)" or "Custom" with Cores, above 0 and at most Cores | Automatic |
 | `ram_mb` | Memory | Memory a job of this size reserves. | Memory, at least 0 | per class or preset |
+| `min_ram_mb` | Minimum memory | When memory is short, a job may start with less, down to this. Only for commands that can run with less. | Radio: "Wait for all the memory" or "Custom" with Memory, above 0 and at most Memory, starting at half of it; a switch or check box on GNOME and KDE | Wait for all the memory |
 | `gpu_pct` | GPU | Share of the GPU's engines a job reserves. | Percent, 0 to 100 | per class or preset |
 | `vram_mb` | Video memory | GPU memory a job reserves. | Memory, at least 0 | per class or preset |
 | `est_secs` | Expected run time | How long a job of this size usually runs. Jobs of 15 s or less may start while a benchmark waits. | Duration, at least 0 | per class or preset |
 
 The dialog's live line (above its buttons): "With these values: {1} fits now at full size, {2}
-more at {4} cores. With every lease ended: {2} at full size." Buttons: **Save** (primary),
+more at {4} cores. With every lease ended: {2} at full size." A row with a minimum memory reads
+"{4} cores and {2 GB}". Buttons: **Save** (primary),
 **Cancel**; Reset to default in the dialog's footer when the row is changed. A new preset needs
 Name, Cores and Memory; the others start at GPU 0 %, Video memory 0 and 5 minutes
 (`PRESET_EST_SECS`). Renaming warns in the dialog: "Sessions that ask for {old} get an error until

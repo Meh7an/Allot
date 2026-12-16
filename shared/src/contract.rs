@@ -1382,6 +1382,7 @@ fn settings_state_scenario() -> SettingsState {
     config.daemon.port = 47_999;
     config.admission.headroom_pct = 15.0;
     config.classes.mixed.min_cores = Some(3.0);
+    config.classes.mixed.min_ram_mb = Some(2_048);
     config.resize.pins = vec![ResizePin {
         job: r"cargo test --workspace|e:\work\app".into(),
         cores: 6.0,
@@ -1430,6 +1431,7 @@ fn fit_preview_scenario() -> FitPreview {
     let size = |name: &str, min_cores, now, idle| SizeFit {
         name: name.into(),
         min_cores,
+        min_ram_mb: None,
         now,
         idle,
     };
@@ -1443,7 +1445,10 @@ fn fit_preview_scenario() -> FitPreview {
             size("light", 1.0, unlimited, unlimited),
             size("cpu_heavy", 4.0, fits(0, 1), fits(1, 1)),
             size("gpu_heavy", 1.0, fits(1, 0), fits(1, 0)),
-            size("mixed", 3.0, fits(0, 1), fits(1, 0)),
+            SizeFit {
+                min_ram_mb: Some(2_048),
+                ..size("mixed", 3.0, fits(0, 1), fits(1, 0))
+            },
         ],
         presets: vec![
             size("cpu_small", 1.0, fits(2, 1), fits(6, 1)),
@@ -1543,6 +1548,7 @@ fn settings_patch_scenario() -> SettingsPatch {
                 name: "render".into(),
                 profile: profile(6.0, 8192, 40.0, 4096, 900),
                 min_cores: Some(2.0),
+                min_ram_mb: Some(3_072),
             },
             Change::ResetRow {
                 table: "presets".into(),

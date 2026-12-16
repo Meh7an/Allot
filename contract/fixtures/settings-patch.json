@@ -43,7 +43,8 @@
         "vram_mb": 4096,
         "est_secs": 900
       },
-      "min_cores": 2.0
+      "min_cores": 2.0,
+      "min_ram_mb": 3072
     },
     {
       "kind": "reset_row",

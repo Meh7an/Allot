@@ -55,6 +55,19 @@ export function withRender(json) {
 }
 
 /**
+ * The preset `name` in a settings-state object.
+ *
+ * @param {any} json
+ * @param {string} name
+ */
+export function presetRow(json, name) {
+  const presets = json.values.find((/** @type {{ key: string }} */ value) =>
+    value.key === "presets"
+  );
+  return presets.value.find((/** @type {{ name: string }} */ row) => row.name === name);
+}
+
+/**
  * @param {SettingsFailure["kind"]} kind
  * @param {Partial<SettingsFailure>} [fields]
  * @returns {{ ok: false, failure: SettingsFailure }}

@@ -72,8 +72,8 @@ internal sealed class AdmissionPreview
             AddRow(
                 row++,
                 ClassLabel(fit.Name),
-                LiveText.Fits(fit.Now, fit.MinCores, _context.Number),
-                LiveText.Fits(fit.Idle, fit.MinCores, _context.Number),
+                LiveText.Fits(fit.Now, fit, _context.Number),
+                LiveText.Fits(fit.Idle, fit, _context.Number),
                 header: false);
         }
 

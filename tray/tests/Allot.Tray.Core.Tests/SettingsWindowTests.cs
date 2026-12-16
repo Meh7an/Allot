@@ -267,18 +267,30 @@ public sealed class SettingsWindowTests
     [TestMethod]
     public void FitsReadAtFullSizeAndShrunk()
     {
-        Assert.AreEqual("None fit", LiveText.Fits(Counts(0, 0), 4, Number));
-        Assert.AreEqual("1 at 4 cores", LiveText.Fits(Counts(0, 1), 4, Number));
+        Assert.AreEqual("None fit", LiveText.Fits(Counts(0, 0), Size(4), Number));
+        Assert.AreEqual("1 at 4 cores", LiveText.Fits(Counts(0, 1), Size(4), Number));
         Assert.AreEqual(
             "1 at full size, 2 more at 4 cores",
-            LiveText.Fits(Counts(1, 2), 4, Number));
-        Assert.AreEqual("1 at full size", LiveText.Fits(Counts(1, 0), 1, Number));
+            LiveText.Fits(Counts(1, 2), Size(4), Number));
+        Assert.AreEqual("1 at full size", LiveText.Fits(Counts(1, 0), Size(1), Number));
         Assert.AreEqual(
             "at least 99 at full size",
-            LiveText.Fits(Counts(99, 0, more: true), 1, Number));
+            LiveText.Fits(Counts(99, 0, more: true), Size(1), Number));
         Assert.AreEqual(
             "2 at full size, at least 99 more at 0.5 cores",
-            LiveText.Fits(Counts(2, 99, more: true), 0.5, Number));
+            LiveText.Fits(Counts(2, 99, more: true), Size(0.5f), Number));
+    }
+
+    [TestMethod]
+    public void FitsNameTheMinimumMemoryOnlyWhenTheSizeHasOne()
+    {
+        Assert.AreEqual(
+            "1 at full size, 2 more at 4 cores and 2 GB",
+            LiveText.Fits(Counts(1, 2), Size(4, 2048), Number));
+        Assert.AreEqual(
+            "1 at 4 cores and 1,000 MB",
+            LiveText.Fits(Counts(0, 1), Size(4, 1000), Number));
+        Assert.AreEqual("1 at full size", LiveText.Fits(Counts(1, 0), Size(4, 2048), Number));
     }
 
     [TestMethod]
@@ -289,10 +301,12 @@ public sealed class SettingsWindowTests
             ContractJsonContext.Default.FitPreview)!;
         var cpu = preview.Classes.Single(fit => fit.Name == "cpu_heavy");
 
-        Assert.AreEqual("1 at 4 cores", LiveText.Fits(cpu.Now, cpu.MinCores, Number));
+        Assert.AreEqual("1 at 4 cores", LiveText.Fits(cpu.Now, cpu, Number));
         Assert.AreEqual(
             "1 at full size, 1 more at 4 cores",
-            LiveText.Fits(cpu.Idle, cpu.MinCores, Number));
+            LiveText.Fits(cpu.Idle, cpu, Number));
+        var mixed = preview.Classes.Single(fit => fit.Name == "mixed");
+        Assert.AreEqual("1 at 3 cores and 2 GB", LiveText.Fits(mixed.Now, mixed, Number));
         StringAssert.StartsWith(
             LiveText.FitsCaption(37.6, Number),
             "Based on this machine now (38 %");
@@ -541,6 +555,16 @@ public sealed class SettingsWindowTests
 
     private static Fits Counts(uint full, uint shrunk, bool more = false) =>
         new() { Full = full, Shrunk = shrunk, More = more };
+
+    private static SizeFit Size(float minCores, ulong? minRamMb = null) =>
+        new()
+        {
+            Name = "cpu_heavy",
+            MinCores = minCores,
+            MinRamMb = minRamMb,
+            Now = Counts(0, 0),
+            Idle = Counts(0, 0),
+        };
 
     private static List<BannerAction> Actions(params BannerAction[] actions) => [.. actions];
 

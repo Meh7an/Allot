@@ -513,8 +513,8 @@ export class SettingsWindowModel {
     const labels = classes instanceof SizeTableModel ? classes.rows : [];
     const rows = (preview?.classes ?? []).map((fit) => {
       const label = labels.find((view) => view.row.name === fit.name)?.label ?? fit.name;
-      const now = fitsText(fit.now, fit.min_cores, this.number);
-      const idle = fitsText(fit.idle, fit.min_cores, this.number);
+      const now = fitsText(fit.now, fit, this.number);
+      const idle = fitsText(fit.idle, fit, this.number);
       return { label, text: `Now: ${now} · When idle: ${idle}` };
     });
     const caption =

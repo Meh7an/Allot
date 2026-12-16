@@ -1,16 +1,16 @@
 // Generated from apps/gnome/allot@mehran.tech/lib/sizes-text.js by apps/kde/tools/emit.mjs (pnpm build); do not edit.
 import { NONE_FIT, fitsText } from "./live-text.js";
-import { quantityText } from "./setting-values.js";
+import { MIN_RAM_KEY, quantityText } from "./setting-values.js";
 /**
  * @import { SizeFit, SizeRow } from "../contract.g.mjs"
- * @import { RowDraft, SizeRowView, SizeTableModel } from "./setting-values.js"
+ * @import { NumberModel, RowDraft, SizeRowView, SizeTableModel } from "./setting-values.js"
  * @import { Confirmation } from "./settings-text.js"
  */
 /**
  * @typedef {object} SizeCells
  * @property {string} cores "8".
  * @property {string} minCores "4", or "Automatic (4)" while the row names none.
- * @property {string} memory "4 GB".
+ * @property {string} memory "4 GB", or "4 GB, at least 2 GB" while the row has a minimum.
  * @property {string} gpu "50 %".
  * @property {string} videoMemory "0 MB".
  * @property {string} runTime "5 minutes".
@@ -18,6 +18,8 @@ import { quantityText } from "./setting-values.js";
 /** The Fits now cell while no preview is known, such as while the service is stopped. */
 export const FITS_UNKNOWN = "—";
 export const ADD_PRESET_TITLE = "Add preset";
+// A minimum memory starts here while the row has no memory yet to take half of.
+const FIRST_MIN_RAM_MB = 1024;
 /**
  * The fewest cores a row that names no minimum starts with: half the cores, at least one, or
  * all of them when there are fewer (allotd's `default_min_cores`).
@@ -29,18 +31,63 @@ export function automaticMinCores(cores) {
     return Math.max(cores / 2, Math.min(cores, 1));
 }
 /**
+ * What a minimum memory starts with, in MB: half the memory.
+ *
+ * @param {number | null} ramMb The row's memory, or `null` while a new preset has none.
+ * @returns {number}
+ */
+export function startingMinRam(ramMb) {
+    return ramMb === null || ramMb <= 0 ? FIRST_MIN_RAM_MB : Math.ceil(ramMb / 2);
+}
+/**
+ * The switch in front of a minimum in the edit dialog: on, the row has no minimum of its own.
+ *
+ * @typedef {object} MinimumChoice
+ * @property {string} label
+ * @property {string} help What applies while it is on.
+ * @property {number} start What the minimum starts with once it is turned off.
+ */
+/**
+ * @param {RowDraft} draft
+ * @param {NumberModel} field
+ * @param {(value: number) => string} number
+ * @returns {MinimumChoice | null} `null` for a field that is not a minimum.
+ */
+export function minimumChoice(draft, field, number) {
+    var _a, _b;
+    var _c, _d, _e;
+    const rule = (_c = field.control.automatic) !== null && _c !== void 0 ? _c : "";
+    switch (field.key) {
+        case "min_cores": {
+            const cores = automaticMinCores((_d = (_a = draft.field("cores")) === null || _a === void 0 ? void 0 : _a.value) !== null && _d !== void 0 ? _d : 0);
+            return { label: "Automatic minimum", help: `${number(cores)} cores: ${rule}`, start: cores };
+        }
+        case MIN_RAM_KEY:
+            return {
+                label: "Wait for all the memory",
+                help: `${capitalized(rule)}.`,
+                start: startingMinRam((_e = (_b = draft.field("ram_mb")) === null || _b === void 0 ? void 0 : _b.value) !== null && _e !== void 0 ? _e : null),
+            };
+        default:
+            return null;
+    }
+}
+/**
  * @param {SizeRow} row
  * @param {(value: number) => string} number
  * @returns {SizeCells}
  */
 export function sizeCells(row, number) {
     const profile = row.profile;
+    const memory = quantityText(profile.ram_mb, "megabytes", number);
     return {
         cores: number(profile.cores),
         minCores: row.min_cores === null
             ? `Automatic (${number(automaticMinCores(profile.cores))})`
             : number(row.min_cores),
-        memory: quantityText(profile.ram_mb, "megabytes", number),
+        memory: row.min_ram_mb === null
+            ? memory
+            : `${memory}, at least ${quantityText(row.min_ram_mb, "megabytes", number)}`,
         gpu: quantityText(profile.gpu_pct, "percent", number),
         videoMemory: quantityText(profile.vram_mb, "megabytes", number),
         runTime: quantityText(profile.est_secs, "seconds", number),
@@ -106,8 +153,8 @@ export function fitsNowText(fit, number) {
  * @returns {string}
  */
 export function dialogFitsText(fit, number) {
-    const now = lowered(fitsText(fit.now, fit.min_cores, number));
-    const idle = lowered(fitsText(fit.idle, fit.min_cores, number));
+    const now = lowered(fitsText(fit.now, fit, number));
+    const idle = lowered(fitsText(fit.idle, fit, number));
     return `With these values, now: ${now}. With every lease ended: ${idle}.`;
 }
 /**

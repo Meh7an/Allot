@@ -282,15 +282,17 @@ public class NumberModel: ValueModel {
             change: Contract.setNumber(key, value))
     }
 
-    /// Leaves the value to allotd, or gives it the number shown before.
+    /// Leaves the value to allotd, or gives it a number to start from.
     ///
     /// - Parameters:
     ///   - automatic: Whether allotd works the value out.
-    ///   - value: The number to give it when `automatic` is false.
+    ///   - value: The number, in the file's unit, to give it when `automatic` is false; it is
+    ///     shown in the unit that suits it.
     public func setAutomatic(_ automatic: Bool, value: Double? = nil) {
         if automatic {
             apply(.number(nil), issue: nil, now: false, change: Contract.reset(key))
         } else if let value {
+            unit = NumberUnit.best(units, value)
             commit(value / unit.factor)
         }
     }

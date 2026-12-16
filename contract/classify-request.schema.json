@@ -164,6 +164,15 @@
               ],
               "format": "float"
             },
+            "min_ram_mb": {
+              "description": "The least RAM a lease of it may start with, or 0 for no minimum, so its RAM fits\nwhole. `None`, which is all a panel that does not know the minimum can send, keeps\nthe one in the file, also when the change renames the row.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
             "name": {
               "description": "The row, such as `cpu_heavy` or a preset's name.",
               "type": "string"

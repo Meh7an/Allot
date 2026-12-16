@@ -72,10 +72,13 @@ public static class LiveText
     }
 
     /// <summary>
-    /// A cell of What fits: "1 at full size, 2 more at 4 cores", "at least 99 at full size", or
-    /// "None fit".
+    /// A cell of What fits: "1 at full size, 2 more at 4 cores", "2 at 4 cores and 2 GB" for a size
+    /// with a minimum memory, "at least 99 at full size", or "None fit".
     /// </summary>
-    public static string Fits(Fits fits, double minCores, Func<double, string> number)
+    /// <param name="fits">The counts, such as the size's counts now.</param>
+    /// <param name="size">The size they are of, for the minimums a shrunk job is counted at.</param>
+    /// <param name="number">Formats a number for the user's locale.</param>
+    public static string Fits(Fits fits, SizeFit size, Func<double, string> number)
     {
         if (fits.Full == 0 && fits.Shrunk == 0)
         {
@@ -94,7 +97,11 @@ public static class LiveText
         if (fits.Shrunk > 0)
         {
             var more = fits.Full > 0 ? " more" : string.Empty;
-            parts.Add($"{capped}{number(fits.Shrunk)}{more} at {Cores(minCores, number)}");
+            var memory = size.MinRamMb is { } least
+                ? $" and {ValueText.QuantityText(least, Quantity.Megabytes, number)}"
+                : string.Empty;
+            parts.Add(
+                $"{capped}{number(fits.Shrunk)}{more} at {Cores(size.MinCores, number)}{memory}");
         }
 
         return string.Join(", ", parts);

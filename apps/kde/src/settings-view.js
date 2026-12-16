@@ -64,8 +64,8 @@ import {
   pageSections,
 } from "../../gnome/allot@mehran.tech/lib/settings-window.js";
 import {
-  automaticMinCores,
   deletePresetConfirmation,
+  minimumChoice,
   renameWarning,
   sizeDialogTitle,
 } from "../../gnome/allot@mehran.tech/lib/sizes-text.js";
@@ -78,6 +78,7 @@ import { DO_NOT_DISTURB_TEXT } from "../../gnome/allot@mehran.tech/lib/snapshot.
  *   from "../../gnome/allot@mehran.tech/lib/setting-values.js"
  * @import { TestAgainst } from "../../gnome/allot@mehran.tech/lib/settings-editors.js"
  * @import { Confirmation } from "../../gnome/allot@mehran.tech/lib/settings-text.js"
+ * @import { MinimumChoice } from "../../gnome/allot@mehran.tech/lib/sizes-text.js"
  * @import { TraySettings } from "../../gnome/allot@mehran.tech/lib/settings.js"
  */
 
@@ -366,20 +367,16 @@ export function resetSetting(model, number) {
 }
 
 /**
- * The size dialog's Automatic minimum switch and its line.
+ * The size dialog's box in front of a minimum, such as Automatic minimum, and its line.
  *
  * @param {RowDraft} draft
  * @param {NumberModel} field
  * @param {(value: number) => string} number
- * @returns {{ automatic: boolean, help: string, automaticValue: number }}
+ * @returns {MinimumChoice & { checked: boolean } | null} `null` for a field that is not a minimum.
  */
 export function minimumView(draft, field, number) {
-  const automaticValue = automaticMinCores(draft.field("cores")?.value ?? 0);
-  return {
-    automatic: field.automatic,
-    help: `${number(automaticValue)} cores: ${field.control.automatic ?? ""}`,
-    automaticValue,
-  };
+  const choice = minimumChoice(draft, field, number);
+  return choice === null ? null : { ...choice, checked: field.automatic };
 }
 
 /**

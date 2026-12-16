@@ -458,6 +458,14 @@
           "description": "Named rows of sizes, such as `[classes.cpu_heavy]`, edited one row at a time. A row\nin the file changes only the fields it names.",
           "type": "object",
           "properties": {
+            "added_fields": {
+              "description": "Fields of every row that came after panels had shipped, kept apart since those\npanels show every field of `fields` and drop one they cannot save. A panel shows\nthe ones it knows by their key and leaves out the others.",
+              "type": "array",
+              "default": [],
+              "items": {
+                "$ref": "#/definitions/SettingSpec"
+              }
+            },
             "fields": {
               "description": "The fields of every row.",
               "type": "array",

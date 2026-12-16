@@ -514,6 +514,27 @@
                     "needs_restart": false,
                     "platforms": []
                   }
+                ],
+                "added_fields": [
+                  {
+                    "key": "min_ram_mb",
+                    "label": "Minimum memory",
+                    "help": "When memory is short, a job may start with less, down to this. Only for commands that can run with less.",
+                    "control": {
+                      "kind": "number",
+                      "quantity": "megabytes",
+                      "integer": true,
+                      "min": {
+                        "value": 0.0,
+                        "exclusive": true
+                      },
+                      "max_key": "ram_mb",
+                      "automatic": "the job waits until all its memory is free"
+                    },
+                    "advanced": false,
+                    "needs_restart": false,
+                    "platforms": []
+                  }
                 ]
               },
               "advanced": false,
@@ -700,6 +721,27 @@
                         "value": 0.0,
                         "exclusive": false
                       }
+                    },
+                    "advanced": false,
+                    "needs_restart": false,
+                    "platforms": []
+                  }
+                ],
+                "added_fields": [
+                  {
+                    "key": "min_ram_mb",
+                    "label": "Minimum memory",
+                    "help": "When memory is short, a job may start with less, down to this. Only for commands that can run with less.",
+                    "control": {
+                      "kind": "number",
+                      "quantity": "megabytes",
+                      "integer": true,
+                      "min": {
+                        "value": 0.0,
+                        "exclusive": true
+                      },
+                      "max_key": "ram_mb",
+                      "automatic": "the job waits until all its memory is free"
                     },
                     "advanced": false,
                     "needs_restart": false,
