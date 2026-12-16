@@ -41,8 +41,7 @@ public sealed class DurationModel(SettingSpec spec, IValueHost host, double? val
             return;
         }
 
-        var seconds = _lastOn ?? Control.Default ?? MinuteSecs;
-        Commit(seconds / Unit.Factor);
+        Assign(_lastOn ?? Control.Default ?? MinuteSecs);
     }
 
     /// <inheritdoc/>

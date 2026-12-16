@@ -462,6 +462,19 @@ test("reset then Undo writes the old number back", async () => {
   assert.equal(model.issue, null);
 });
 
+test("Undo brings back a number that reads as the default does in the picked unit", async () => {
+  const state = fixtureState((json) => setValue(json, "leases.idle_release_secs", 181));
+  const { session } = await loaded({ state });
+  const model = as(session.setting("leases.idle_release_secs"), DurationModel);
+  model.setUnit("hours");
+
+  const undo = resetField(model);
+
+  assert.equal(model.value, 180);
+  undo?.();
+  assert.equal(model.value, 181);
+});
+
 test("reset then Undo turns an off duration off again", async () => {
   const state = fixtureState((json) => setValue(json, "leases.idle_release_secs", 0));
   const { session } = await loaded({ state });

@@ -371,9 +371,8 @@ export class NumberModel extends ValueModel {
   }
 
   /**
-   * Gives the number a value in the file's unit.
+   * Gives the number a value in the file's unit, such as the one it had before a reset.
    *
-   * @protected
    * @param {number} value
    */
   assign(value) {

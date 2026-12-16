@@ -22,9 +22,7 @@ public static class FieldReset
         SwitchModel switchModel => TurnBack(switchModel, switchModel.Saved),
         DurationModel { Off: { } off } duration when duration.Saved == off.Value =>
             () => duration.SetOn(false),
-
-        // The unit is read when Undo runs: the reset may have changed it.
-        NumberModel { Saved: { } saved } number => () => number.Commit(saved / number.Unit.Factor),
+        NumberModel { Saved: { } saved } number => () => number.Assign(saved),
         NumberModel number => () => number.SetAutomatic(true),
         StringListModel list => Replace(list, list.Saved),
         _ => null,

@@ -9,6 +9,9 @@ namespace Allot.Tray.Core.ServiceSettings;
 /// </summary>
 public class NumberModel : ValueModel<double?>
 {
+    // The most decimals a number box shows.
+    private const int BoxDecimals = 2;
+
     private readonly IReadOnlyList<ValueUnit> _units;
 
     public NumberModel(SettingSpec spec, IValueHost host, double? value)
@@ -103,13 +106,24 @@ public class NumberModel : ValueModel<double?>
     /// </summary>
     public virtual void Commit(double shown)
     {
+        // A box that shows 5.4 GB for 5533 MB reads 5.4 back when it is left, which is no edit.
+        if (Shown is { } held && shown != held && InBox(shown) == InBox(held))
+        {
+            return;
+        }
+
         // The file holds whole megabytes and seconds; a value entered in a larger unit is rounded
         // to them.
-        var value = _units.Count > 0
+        Assign(_units.Count > 0
             ? Math.Round(shown * Unit.Factor, MidpointRounding.AwayFromZero)
-            : shown;
-        Apply(value, Check(value), new Change.SetNumber { Key = Key, Value = value }, false);
+            : shown);
     }
+
+    /// <summary>
+    /// Gives the number a value in the file's unit, such as the one it had before a reset.
+    /// </summary>
+    public void Assign(double value) =>
+        Apply(value, Check(value), new Change.SetNumber { Key = Key, Value = value }, false);
 
     /// <summary>
     /// Leaves the value to allotd, or gives it a number to start from.
@@ -126,7 +140,7 @@ public class NumberModel : ValueModel<double?>
         else if (value is { } number)
         {
             Unit = ValueUnit.Best(_units, number);
-            Commit(number / Unit.Factor);
+            Assign(number);
         }
     }
 
@@ -192,6 +206,9 @@ public class NumberModel : ValueModel<double?>
 
     /// <inheritdoc/>
     protected override void Loaded() => Unit = ValueUnit.Best(_units, Value);
+
+    private static double InBox(double shown) =>
+        Math.Round(shown, BoxDecimals, MidpointRounding.AwayFromZero);
 
     private static bool Outside(double value, Bound? min, Bound? max)
     {

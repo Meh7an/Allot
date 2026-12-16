@@ -453,6 +453,62 @@ public sealed class SettingsWindowTests
     }
 
     [TestMethod]
+    public async Task UndoBringsBackANumberThatReadsAsTheDefaultDoesInThePickedUnit()
+    {
+        var spec = await SpecOf("leases.idle_release_secs");
+        var model = new DurationModel(spec, new RecordingHost(), 181);
+        model.SetUnit("hours");
+
+        var undo = FieldReset.Reset(model);
+
+        Assert.AreEqual(180, model.Value);
+        undo!();
+        Assert.AreEqual(181, model.Value);
+    }
+
+    [TestMethod]
+    public async Task ABoxThatReadsBackItsOwnRoundedNumberIsNoEdit()
+    {
+        var classes = Setting<SizeTableModel>(await LoadAsync(), "classes");
+        var ram = classes.Fields.Single(field => field.Key == "ram_mb");
+        var idle = await SpecOf("leases.idle_release_secs");
+        var cores = await SpecOf("leases.unleased_cores");
+        var host = new RecordingHost();
+        var memory = new MemoryModel(ram, host, 5533);
+        memory.SetUnit("GB");
+        var duration = new DurationModel(idle, host, 100);
+        duration.SetUnit("hours");
+        var fraction = new NumberModel(cores, host, 0.125);
+
+        memory.Commit(5.4);
+        duration.Commit(0.03);
+        fraction.Commit(0.13);
+
+        Assert.AreEqual(5533, memory.Value);
+        Assert.AreEqual(100, duration.Value);
+        Assert.AreEqual(0.125, fraction.Value);
+        Assert.IsEmpty(host.Changes);
+
+        memory.Commit(5.5);
+        Assert.AreEqual(5632, memory.Value);
+        duration.Commit(1.5);
+        Assert.AreEqual(5400, duration.Value);
+    }
+
+    [TestMethod]
+    public async Task ADurationTurnedBackOnComesBackEvenWhenItsUnitShowsItAsZero()
+    {
+        var spec = await SpecOf("leases.idle_release_secs");
+        var model = new DurationModel(spec, new RecordingHost(), 10);
+        model.SetUnit("hours");
+
+        model.SetOn(false);
+        model.SetOn(true);
+
+        Assert.AreEqual(10, model.Value);
+    }
+
+    [TestMethod]
     public async Task ResetThenUndoTurnsAnOffDurationOffAgain()
     {
         var host = new RecordingHost();

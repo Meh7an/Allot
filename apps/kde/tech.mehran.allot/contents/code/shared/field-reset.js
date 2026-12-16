@@ -27,9 +27,8 @@ function undoOf(model) {
         return () => model.setOn(false);
     }
     if (model instanceof NumberModel) {
-        // The unit is read when Undo runs: the reset may have changed it.
         return typeof saved === "number"
-            ? () => model.commit(saved / model.unit.factor)
+            ? () => model.assign(saved)
             : () => model.setAutomatic(true);
     }
     if (model instanceof StringListModel && Array.isArray(saved)) {
