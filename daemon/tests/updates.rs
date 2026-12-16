@@ -28,7 +28,8 @@ async fn update_of(daemon: &Daemon) -> Value {
 
 /// Waits until the `update` of the UI state says `state`, and returns it.
 async fn wait_for_state(daemon: &Daemon, state: &str) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    // A check on a loaded CI runner can take seconds.
+    let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         let update = update_of(daemon).await;
         if update["state"] == state {
@@ -60,7 +61,8 @@ fn off() -> Config {
     Config::from_toml("[update]\ncheck = false\n").unwrap()
 }
 
-/// A program that sleeps a little, leaves `marker`, and prints a line to its log.
+/// A program that sleeps a little, prints a line to its log, and then leaves `marker`, so the line
+/// is there once the marker is.
 fn stand_in(marker: &Path) -> UpdateRun {
     let marker = marker.display();
     #[cfg(unix)]
@@ -68,7 +70,7 @@ fn stand_in(marker: &Path) -> UpdateRun {
         PathBuf::from("/bin/sh"),
         vec![
             OsString::from("-c"),
-            OsString::from(format!("sleep 1; echo done > '{marker}'; echo ran")),
+            OsString::from(format!("sleep 1; echo ran; echo done > '{marker}'")),
         ],
     );
     #[cfg(windows)]
@@ -79,7 +81,7 @@ fn stand_in(marker: &Path) -> UpdateRun {
             // No quotes around the marker: cmd does not read the `\"` Rust escapes them to, and
             // a temp folder's path has no spaces.
             OsString::from(format!(
-                "ping -n 3 127.0.0.1 >NUL & echo done> {marker} & echo ran"
+                "ping -n 3 127.0.0.1 >NUL & echo ran & echo done> {marker}"
             )),
         ],
     );
@@ -154,7 +156,8 @@ async fn test_update_with_the_setting_off_the_server_sees_no_request() {
 async fn test_update_a_failed_check_reports_why_and_is_tried_again() {
     let server = ReleaseServer::failing(503).await;
     let daemon = Daemon::start_updating(Config::default(), |dir| allotd::UpdateOptions {
-        retry_after: Duration::from_millis(50),
+        // Long enough to see the failure before the retry shows as checking again.
+        retry_after: Duration::from_millis(500),
         ..server.options(dir)
     })
     .await;
