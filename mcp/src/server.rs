@@ -243,8 +243,10 @@ impl<C: DaemonApi> AllotServer<C> {
                           shrinks only when min_ram_mb (or the class or preset) names a \
                           minimum; profile.ram_mb is then the grant and the reasons say \
                           \"granted X of Y GB RAM\": lower the command's -j or \
-                          --test-threads to fit it. GPU, VRAM and benchmarks never shrink. A \
-                          waiting benchmark reports its progress in verdict.benchmark."
+                          --test-threads to fit it, or if it cannot be narrowed, release and \
+                          acquire again as a custom profile with min_ram_mb equal to ram_mb. \
+                          GPU, VRAM and benchmarks never shrink. A waiting benchmark reports its \
+                          progress in verdict.benchmark."
     )]
     async fn acquire_lease(
         &self,
@@ -377,7 +379,8 @@ impl<C: DaemonApi> AllotServer<C> {
                        unanswered accepts it. more: grow to cores and ram_mb (default: what \
                        the lease asked for) as far as free room allows, for a job about to \
                        get heavier; keep: go back to the size before Allot's last resize, \
-                       cores and RAM; both stop resizing for the rest of this run. pin: \
+                       cores and RAM, which after a raise is a step down; both stop resizing \
+                       for the rest of this run. pin: \
                        store cores and ram_mb (default: what the lease asked for) for this \
                        job, so its later runs reserve that and are never lowered, and this \
                        run takes it as far as room allows. Returns the lease's cores and RAM \

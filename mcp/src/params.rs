@@ -88,9 +88,10 @@ pub struct ProfileParams {
     #[serde(default)]
     pub min_cores: Option<f32>,
     /// The least RAM in MB the job can start with, above 0 and at most its RAM; goes with any
-    /// form (default: the class or preset's, if it has one; otherwise its RAM never shrinks).
-    /// Give it only for a command you can narrow, and then lower its -j or --test-threads to
-    /// fit profile.ram_mb, the RAM it was granted.
+    /// form (default: the class or preset's, if it has one; otherwise RAM fits whole).
+    /// Give it, at about half of ram_mb, for every command you can narrow to fewer jobs or
+    /// threads, and no other; when profile.ram_mb, the grant, is less than asked, lower its -j
+    /// or --test-threads to fit.
     #[serde(default)]
     pub min_ram_mb: Option<u64>,
 }
@@ -201,8 +202,8 @@ pub enum AnswerParam {
     /// Grow to `cores` and `ram_mb` (default: what the lease asked for) as far as free room
     /// allows, and resize no more in this run, for a job about to get heavier.
     More,
-    /// Go back to the size before Allot's last resize as far as the room allows, and resize no
-    /// more in this run.
+    /// Go back to the size before Allot's last resize as far as the room allows (a step down
+    /// after a raise), and resize no more in this run.
     Keep,
     /// Pin this job's size at `cores` and `ram_mb` (default: what the lease asked for): every
     /// later run reserves it and is never lowered, and this run takes it as far as the room

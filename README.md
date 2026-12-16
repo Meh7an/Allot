@@ -38,11 +38,11 @@ Run three or four Claude Code sessions on one machine and they will, sooner or l
 times longer, RAM runs out, tool calls time out, and any timing a session measures is noise.
 None of the sessions can see the others.
 
-Allot gives them a shared view of the machine and a ledger of who is using what. A session
-reserves the cores, RAM, GPU, and VRAM a job needs before running it; when they are not free, it
-starts on fewer cores or waits in a queue and is told what is ahead and roughly how long. A job
-that ran before reserves what it used then, not what was guessed, and a long run that settles
-below its reservation gives the room back while it runs. Everything stays on your
+Allot gives them a shared view of the machine and a ledger of who is using what. A session reserves
+the cores, RAM, GPU, and VRAM a job needs before running it; when they are not free, it starts on
+fewer cores, or on less RAM if it can run narrower, or waits in a queue and is told what is ahead
+and roughly how long. A job that ran before reserves what it used then, not what was guessed, and a
+long run that settles below its cores gives them back while it runs. Everything stays on your
 machine, except one request a day to github.com that asks whether a newer release exists (see
 [Updating](#updating)).
 
@@ -223,7 +223,9 @@ default.
 When allotd resizes a long run to what it uses, its card says so ("Lowered 8 → 3.5 cores · used
 ~2.6") with **More**, **Keep** and **Pin** under it: grow it back now, keep its old size for the
 rest of the run, or pin that job's size for every later run. Leaving it unanswered accepts the
-resize. Settings lists the pinned jobs.
+resize. A job that started on less RAM than it asked for shows it ("2 of 4 GB") and gets RAM back
+when it needs it and some is free; allotd never takes RAM from a running job on its own. Settings
+lists the pinned jobs.
 
 **Settings** in the panel's More options menu edits every setting: headroom and learned estimates,
 sizes for each class and preset with how many jobs fit on this machine, the heavy-command

@@ -6,13 +6,48 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- RAM minimums: `min_ram_mb` in `acquire_lease`, `can_fit` and their HTTP requests, and per class
+  and preset in `config.toml` or in Settings > Sizes ("Minimum memory"). A normal lease with one
+  that does not find all its RAM free starts on the free RAM instead of waiting, rounded down to
+  256 MB but never below the minimum. The reasons say "granted 2.0 of 4.0 GB RAM" and `allot
+  status` "2.0 of 4.0 GB". There is no default, so without one RAM fits whole as before. A run
+  that started short of RAM stays out of the job's history; `allot history` marks it "(short of
+  RAM)".
+- A lease short of RAM grows back: when the most it held over a window is above its reservation,
+  allotd raises it to that peak plus `resize.ram_margin_pct` (25%), never past what it asked for
+  and only into room free now. `resize.ram_enabled` (on) turns this off; both keys are on the
+  Admission page of Settings. allotd does not lower a running lease's RAM by itself.
+- Resize answers and pins cover RAM: More can grow it, Keep restores it and Pin stores it, and a
+  pinned job's later leases reserve the pinned RAM. `ram_mb` in the `answer_resize` tool, the
+  answer route and `[[resize.pins]]`, and `--ram-mb` on `allot answer` and `allot pins set`.
+- The Windows tray app, the macOS menu bar app, the GNOME extension and the KDE widget show a
+  lease short of RAM ("2 of 4 GB"), name RAM in resize lines and on More, Keep and Pin, and edit
+  a pin's RAM in Settings > Admission. GNOME's cards now show their detail on hover.
+- `windows.lease_peaks` (off by default) measures each lease's memory in a job of its own, which
+  RAM growth then reads in place of the whole session's.
+
 ### Changed
 
+- The `resource-guard` skill has Claude name `min_ram_mb`, at about half the RAM it asks for, on
+  builds, test runs and other commands it can narrow. When the grant is short it narrows the
+  command and says so in one line, and a command it cannot narrow waits for all its RAM. Builds
+  and tests may therefore start with fewer parallel jobs where they queued before.
+- The database gains three migrations for RAM sizes and each lease's memory peak. Going back to
+  0.10.0 was not tried; reset the database if its allotd refuses it (see the runbook).
 - The hooks also check the commands in a `$(...)` inside double quotes, and in bash backticks
   there, since the shell runs them: `echo "$(cargo test)"` now needs a lease.
 
 ### Fixed
 
+- On GNOME and KDE, leaving a number box that shows a rounded value no longer saves the rounded
+  number: 5533 MB shown in GB became 5120 MB, and 100 s shown in minutes became 120 s. Memory in
+  GB and durations in minutes and hours show two decimals.
+- A pinned job's number box in Settings on macOS, GNOME and KDE no longer puts the old number
+  back after an edit is saved.
+- `GET /leases` and `list_leases` no longer pair a lease's new resize with its size from before
+  it.
 - The hooks no longer block a Bash command because the text of a heredoc mentions heavy work, as
   in `cat > note.md <<'EOF'`. A body is still checked when a shell in its pipeline may run it,
   and so are the `$(...)` and backticks in a body whose delimiter is not quoted.

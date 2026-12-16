@@ -28,7 +28,7 @@ flowchart LR
 | Part | What it does |
 |------|--------------|
 | `allotd` | The daemon: samples the machine every second, keeps the lease ledger in SQLite, and serves an HTTP API on `127.0.0.1` with a bearer token; on Linux also a D-Bus interface on the session bus (`tech.mehran.Allot`), which the GNOME extension uses. No window; it logs to a file. Once a day it asks github.com whether a newer release exists (the `update.check` setting turns that off) and starts `allot update` when a panel asks; see the runbook's [Updates](runbook.md#updates). |
-| `allot-mcp` | The MCP server each session starts (`allot`): `system_snapshot`, `can_fit`, `acquire_lease`, `release_lease`, `list_leases`. It heartbeats its leases and releases them when the session ends. |
+| `allot-mcp` | The MCP server each session starts (`allot`): `system_snapshot`, `can_fit`, `acquire_lease`, `release_lease`, `list_leases`, `answer_resize`. It heartbeats its leases and releases them when the session ends. |
 | `allot hook pre-tool` | A PreToolUse hook for the Bash and PowerShell tools. It denies a heavy command when the session holds no covering lease, and lets it through with a warning when allotd is down. While the session holds an active lease it ties every call to it, heavy or not, so the lease lasts as long as the command runs. |
 | `allot hook post-tool` | A PostToolUse and PostToolUseFailure hook that tells the session, once, when you stopped its job or removed its request, or when it kept the machine busy with no lease, and tells allotd that the call ended. |
 | `allot hook prompt` | A UserPromptSubmit hook that tells the session the same notices with its next turn, such as the one a finished background command starts. |
@@ -50,8 +50,9 @@ flowchart LR
   below its reserved cores is lowered to what it uses plus a margin, never below its minimum,
   and queued jobs start in the room it gave back; one that then needs more grows back, up to
   what it asked for, into room free now. A run that started on less RAM than it asked for
-  grows back the same way; RAM is never lowered. The session and the panels are told, and the user or
-  the session can ask for more, keep the old size for the run, or pin the job's size.
+  grows back when the memory it holds goes above its grant; allotd never lowers a running
+  lease's RAM by itself. The session and the panels are told, and the user or the session can ask
+  for more, keep the old size for the run, or pin the job's size.
 - **Learned profiles.** Every released lease records what the job really used. The next run
   of the same command in the same folder is estimated from that history, not only from what
   the session declared: it reserves more when earlier runs needed more, and after 3 runs it

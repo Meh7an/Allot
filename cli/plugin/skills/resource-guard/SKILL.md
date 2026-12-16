@@ -96,21 +96,25 @@ of the same command needed, so a command that ran bigger before loses either sta
 History also lowers a lease to what earlier runs used, but never into either status: run time
 never lowers, and a lowered lease keeps at least 257 MB unless it was declared low impact.
 
-### Starting with fewer cores
+### Starting with fewer cores or less RAM
 
-When the machine cannot free all the cores a normal lease asks for, the lease starts with the
-free cores, down to a minimum, instead of waiting. RAM, GPU and VRAM never shrink, and a
-`benchmark_exclusive` lease always waits for its full request. A shrunk lease's
-`profile.cores` is what it was granted, and its reasons say so, for example "granted 5.6 of
-8.0 cores" (`can_fit` says "would be granted"). Nothing limits the command: it still runs
-all its threads, only on fewer reserved cores, so it takes longer. Run it as usual; a shrunk
-grant is no reason to narrow the command or to tell the user. A shrunk lease whose run then
-keeps more cores busy than it was granted grows back toward its request as room frees (see
-"When Allot resizes a running lease").
+When the machine cannot free all a normal lease asks for, the lease can start on less instead of
+waiting: on the free cores down to `min_cores`, and on the free RAM down to `min_ram_mb`. Each
+shrinks on its own; GPU and VRAM never shrink, and a `benchmark_exclusive` lease always waits for
+its full request. The result's `profile` is the grant and its reasons say so, for example
+"granted 5.6 of 8.0 cores and 2.0 of 4.0 GB RAM" (`can_fit` says "would be granted"). A shrunk
+lease whose run then uses more than it holds grows back toward its request as room frees (see
+"When Allot resizes a running lease"). Both minimums go with any form (class, preset or custom
+profile), above 0 and at most its cores or `ram_mb`. A queued reason such as "cores: 8.0
+requested (at least 4.0), 2.4 free" or "RAM: 4096 MB requested (at least 2048), 1000 MB free"
+means even the minimum does not fit yet: keep waiting, and do not release and acquire again only
+to lower it.
 
-The minimum is `min_cores`, which goes with any form (class, preset or custom profile). Leave
-it out for most jobs: a class or preset's own minimum (the Min cores column above, half its
-cores) suits work that spreads over many cores. Set it when this command differs:
+**Cores.** Nothing limits the command: it runs all its threads on fewer reserved cores and takes
+longer. Run it as usual; fewer cores is no reason to narrow the command or to tell the user.
+Leave `min_cores` out for most jobs: a class or preset's own minimum (the Min cores column above,
+half its cores; a custom profile gets half too, at least 1) suits work that spreads over many
+cores. Set it when this command differs:
 
 - **Lower** (1 or 2) for parallel work you would rather start now on a few cores than queue
   for, such as an incremental build or a test run while another session's long build runs.
@@ -120,10 +124,18 @@ cores) suits work that spreads over many cores. Set it when this command differs
 - **A single-threaded job** (one script, one compiler or linker process) needs only 1 core:
   ask for a custom profile with `cores: 1` instead of a class whose minimum is higher.
 
-A custom profile without `min_cores` gets the same default as a class: half its cores, at
-least 1. `min_cores` must be above 0 and at most the profile's cores. A queued reason such as "cores: 8.0 requested (at least 4.0),
-2.4 free" means even the minimum does not fit yet. Keep waiting as usual; do not release and
-acquire again only to lower the minimum.
+**RAM** shrinks only when a minimum is named. Name `min_ram_mb`, at about half of `ram_mb`, on
+every command you can narrow to fewer jobs or threads, such as a build or a test run; leave it
+out otherwise. A class or preset can also carry its own (`allot classes` does not show it), so
+compare every grant with what you asked, one that started after a wait too. When the grant has
+less RAM:
+
+- **Narrow the command to fit it** before you run it, since nothing holds a command to its grant
+  (only Linux can be set to throttle it) and one that ignores it can exhaust the machine. Lower
+  its parallelism in proportion (`cargo build -j 4`, `cargo test -j 4 -- --test-threads=4`,
+  `make -j4`), and tell the user in one line.
+- **If it cannot be narrowed,** release the lease and acquire again as a custom profile of what
+  you asked for, with `min_ram_mb` equal to `ram_mb`, so it waits for all of it.
 
 ## The loop: check, lease, run, release
 
@@ -134,13 +146,14 @@ acquire again only to lower the minimum.
    busy. It changes nothing and holds no place in the queue.
 3. **Acquire**: `acquire_lease` with a profile sized as in "Sizing the lease" (`class`,
    `preset`, or custom), `min_cores` when the class or preset's minimum does not suit the
-   command (see "Starting with fewer cores"), and `label` set to the exact command, for example
-   `cargo test -p allot-core`. `wait_secs` defaults to 60, at most 120.
-   When the command runs somewhere other than the session's directory, pass that directory
-   as `cwd`.
-4. **Run** the command only when the result's `state` is `active`. A `queued` result keeps
-   its place: follow "Waiting on a queued lease" below. Never acquire a second lease for the
-   same work while one is queued.
+   command, `min_ram_mb` when the command can be narrowed (see "Starting with fewer cores or
+   less RAM"), and `label` set to the exact command, for example `cargo test -p allot-core`.
+   `wait_secs` defaults to 60, at most 120. When the command runs somewhere other than the
+   session's directory, pass that directory as `cwd`.
+4. **Run** the command only when the result's `state` is `active`, narrowed first when
+   `profile.ram_mb` is less than you asked. A `queued` result keeps its place: follow "Waiting
+   on a queued lease" below. Never acquire a second lease for the same work while one is
+   queued.
 5. **Release** with `release_lease` as soon as the heavy command (or a tight batch of them,
    such as build then test) finishes, whether it passed, failed, or was cancelled. Do not hold
    a lease while you read output, think, or edit for more than a minute or two; acquire again
@@ -282,29 +295,32 @@ next turn, and states facts only.
 
 ## When Allot resizes a running lease
 
-allotd watches each running normal lease once it has run for a few minutes. When the run
-settles well below its reservation for a whole averaging window, allotd lowers the lease to
-what it used plus a margin, never below its `min_cores`, and queued jobs can start in the room
-it gave back. When a lowered or shrunk lease then keeps more cores busy than it holds, allotd
-raises it again, never past the cores it asked for and only into room free now. Benchmarks are
-never resized, and neither is a lease whose `min_cores` equals its cores, so set `min_cores`
-to the cores when fewer would spoil the run. Nothing
-limits the command either way: it runs all its threads as before.
+allotd watches each running normal lease once it has run for a few minutes. When the run's cores
+settle well below the reservation for a whole averaging window, allotd lowers them to what it
+used plus a margin, never below `min_cores`, and queued jobs can start in the room it gave back.
+A lowered or shrunk lease that then uses more cores or RAM than it holds is raised again, never
+past what it asked for and only into room free now. Allot never lowers a running lease's RAM by
+itself. Benchmarks are never resized, and a lease whose `min_cores` equals its cores keeps them,
+so set it when fewer would spoil the run. Nothing limits the command either way: it runs all its
+threads as before.
 
 You hear about a resize once, as a note after a Bash or PowerShell call or with your next turn:
 "Allot lowered lease 42 (`cargo test`) from 8.0 to 3.5 cores: it used about 2.6 cores for the
-last 2 min. The command keeps running and nothing needs doing." (or "raised"). The resize is
-already done, and leaving it unanswered accepts it. That is the right answer almost always: do
-nothing and do not mention it to the user; a lowered run that gets busier is raised again by
-itself. Answer with `answer_resize` (the lease ID from the note) only when you know something
-about the run that allotd cannot:
+last 2 min. The command keeps running and nothing needs doing." A note may say "raised", name RAM
+("from 2048 to 4096 MB of RAM", "up to 3200 MB of RAM") or change both. The resize is already
+done, and leaving it unanswered accepts it. That is the right answer almost always: do nothing
+and do not mention it to the user; a lowered run that gets busier is raised again by itself.
+Answer with `answer_resize` (the lease ID from the note) only when you know something about the
+run that allotd cannot:
 
 - **`more`**: the run is about to get heavier than it has been, such as a build leaving a
-  single-threaded step for a parallel test phase. The lease grows to `cores` (default: what it
-  asked for) as far as free room allows now, without waiting a window of higher use.
+  single-threaded step for a parallel test phase. The lease grows to `cores` and `ram_mb`
+  (default: what it asked for) as far as free room allows now, without waiting a window of
+  higher use.
 - **`keep`**: the run needs its old size again soon and the room should not go to a queued
   job meanwhile, such as heavy phases with quiet ones between them. The lease goes back to its
-  size before allotd's last resize, as far as room allows.
+  cores and RAM before allotd's last resize, as far as room allows. After a raise that is a step
+  down, so do not answer `keep` to keep what a raise gave.
 
 Both hold the run: allotd does not resize it again, either way, until the lease ends. A held
 lease that then idles keeps room from other sessions' jobs, so answer only when sure, and
@@ -312,14 +328,15 @@ release it as usual when the command ends.
 
 **`pin`** is the user's setting: answer it only when the user asks for it. It stores the job's
 size in the user's `config.toml`, so every later run of the same command in the same directory
-reserves those cores ("this job is pinned to 6 cores" in the reasons) and is never lowered; this
-run takes them as far as room allows. Pass the cores the user names (default: what the lease
-asked for). The user can also pin from the Allot app, and list or remove pins with `allot pins`.
+reserves it ("this job is pinned to 6 cores and 4096 MB RAM" in the reasons) and is never
+lowered; this run takes it as far as room allows. Pass the `cores` and `ram_mb` the user names
+(default: what the lease asked for). The user can also pin from the Allot app, and list or remove
+pins with `allot pins`.
 
-A note starting "The user asked Allot for more cores", "The user kept the size" or "The user
-pinned the size" is the user's own answer from the Allot app or `allot answer`. Nothing needs
-doing, and never answer that lease again against it. An `answer_resize` error saying the lease
-is not running yet or is never resized means there is nothing to answer.
+A note starting "The user asked Allot for more" (cores, RAM or both), "The user kept the size" or
+"The user pinned the size" is the user's own answer from the Allot app or `allot answer`. Nothing
+needs doing, and never answer that lease again against it. An `answer_resize` error saying the
+lease is not running yet or is never resized means there is nothing to answer.
 
 ## Reading the machine
 
@@ -355,11 +372,12 @@ runs of the same command needed more than the declared class, the lease reserves
 values (p90 of past runs, capped at what the machine can free), and the first `reasons` say
 so, for example "cores 11.2 from p90 of 4 past run(s) (declared 8.0)". After 3 runs that used
 less, it reserves less: what they used plus 10%, for example "cores 2.2 from p90 of 3 past
-run(s) plus 10% (declared 8.0)", never below a `min_cores` you give. For its first 15 s a
-lowered lease still holds back its declared cores ("7.6 more held by lease 42 for its first
-15 s"). All of this is expected, not errors; keep naming the class. `release_lease` returns
-what the run used (`run`) and what the next run would reserve (`next`), and `allot history`
-shows the median, p90 and max of each job.
+run(s) plus 10% (declared 8.0)", never below a `min_cores` or `min_ram_mb` you give. A run that
+started short of RAM is left out of history. For its first 15 s a lowered lease still holds
+back its declared cores ("7.6 more held by lease 42 for its first 15 s"). All of this is
+expected, not errors; keep naming the class. `release_lease` returns what the run used (`run`)
+and what the next run would reserve (`next`), and `allot history` shows the median, p90 and max
+of each job.
 
 ## Benchmarks
 
@@ -415,6 +433,7 @@ Keep it to one line per event, in plain words:
 - Benchmark: "Waiting for a quiet machine for the benchmark; other sessions' builds are
   held until it finishes." Once it ends, give the noise report with the results.
 - Granted after a wait: "Lease granted after 2 min; running `cargo test`."
+- Short of RAM: "Granted 2.0 of 4.0 GB, so I'm running `cargo build -j 4`; it will be slower."
 - Work with no lease: "Allot saw `python bench.py` keep about 3.5 cores busy without a
   lease; I've leased it now."
 - Stopped task still running: "`bash runs.sh` is still running after I stopped it; Kill on
@@ -422,4 +441,5 @@ Keep it to one line per event, in plain words:
 - Resize you answered: "Asked Allot to give `cargo test` its 8 cores back for the test
   phase." A pin: "Pinned `cargo test` here at 6 cores; `allot pins` lists it."
 
-Do not report routine grants that came back `active` at once, or resizes you left unanswered.
+Do not report routine grants that came back `active` at once and whole, or resizes you left
+unanswered.

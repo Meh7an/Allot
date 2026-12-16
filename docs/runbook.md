@@ -321,13 +321,14 @@ mixed 3, cpu_small 1, cpu_medium 2, gpu_small 1, quick 2, low_impact 0.25 by def
 
 ### Minimum RAM
 
-RAM fits whole unless something names a minimum: `min_ram_mb` in the request, else `min_ram_mb`
-of the class or preset in `config.toml`. There is no default. With one, a normal lease whose RAM is
-not all free starts on the free RAM, rounded down to 256 MB, as long as that is at least its
-minimum (the minimum itself when rounding would go below it). Cores and RAM shrink independently:
-"granted 5.6 of 8.0 cores and 2.0 of 4.0 GB RAM". `allot status` shows "2.0 of 4.0 GB", and
-`GET /leases` carries `asked_ram_mb` beside the reserved `profile.ram_mb`. Below the minimum the
-lease waits: "RAM: 4096 MB requested (at least 2048), 1000 MB free".
+RAM fits whole unless something names a minimum: `min_ram_mb` in the request, else `min_ram_mb` of
+the class or preset, set in `config.toml` or in Settings > Sizes ("Minimum memory": Wait for all the
+memory, or Custom). There is no default, and `allot classes` does not show it. With one, a normal
+lease whose RAM is not all free starts on the free RAM, rounded down to 256 MB, as long as that is
+at least its minimum (the minimum itself when rounding would go below it). Cores and RAM shrink
+independently: "granted 5.6 of 8.0 cores and 2.0 of 4.0 GB RAM". `allot status` shows "2.0 of 4.0
+GB", and `GET /leases` carries `asked_ram_mb` beside the reserved `profile.ram_mb`. Below the
+minimum the lease waits: "RAM: 4096 MB requested (at least 2048), 1000 MB free".
 
 Nothing holds the command to the RAM it got (but `linux.enforce_memory`, when on, throttles it
 there), so name a minimum only for a command that can run narrower, and lower its `-j` or
@@ -397,19 +398,20 @@ lowered and grown, RAM only grows, and GPU and VRAM keep their reservations.
   asked for. So only a lease shrunk at its grant or lowered before grows. It takes its own
   overrun plus room free now, and never room the queue head is planned to start in; with less
   room it grows to what fits, rounded down to a tenth.
-- **Growing RAM.** With `resize.ram_enabled` on, a lease that started on less RAM than it asked
-  for (see Minimum RAM) grows when the most it held in the window is above its reservation: to
-  that peak plus `resize.ram_margin_pct` (25%), rounded up to 256 MB, never past the RAM it asked
-  for, and into the same room as cores, rounded down to 256 MB when that limits it. A spike that
-  ended before the window does not count. The memory is the lease's own where allotd measures it
-  (a Windows lease job, a Linux scope) and its whole session's elsewhere, Claude Code included; a
-  peak that may be incomplete counts too, since the lease needs at least that much. One check can
-  change cores and RAM, and is then one resize with one note.
-- **Never resized:** a `benchmark_exclusive` lease; a lease whose minimum equals its cores, as
-  when the request set `min_cores` to its cores; and a sample that may be incomplete: another active
-  lease in the same session, no bound command still running, a measurement gap (see Stopping a
-  job), or the session missing. An incomplete sample empties the window, so a check needs a
-  whole clean window again. The RAM window is emptied by the first two only.
+- **Growing RAM.** With `resize.ram_enabled` on, a lease that started on less RAM than it asked for
+  (see Minimum RAM) grows when the most it held in the window is above its reservation: to that peak
+  plus `resize.ram_margin_pct` (25%), rounded up to 256 MB, never past the RAM it asked for, and
+  into the same room as cores, rounded down to 256 MB when that limits it. A spike that ended before
+  the window does not count. The memory is the lease's own where allotd measures it (a Windows lease
+  job, with `windows.lease_peaks` on; a Linux scope) and its whole session's elsewhere, Claude Code
+  included; a peak that may be incomplete counts too, since the lease needs at least that much. One
+  check can change cores and RAM, and is then one resize with one note.
+- **Never resized:** a `benchmark_exclusive` lease; the cores of a lease whose minimum equals them,
+  as when the request set `min_cores` to its cores (its RAM still grows when it is short); and a
+  sample that may be incomplete: another active lease in the same session, no bound command still
+  running, a measurement gap (see Stopping a job), or the session missing. An incomplete sample
+  empties the window, so a check needs a whole clean window again. The RAM window is emptied by the
+  first two only.
 
 Each resize is stored on the lease (`resizes` on `GET /leases`: when, from and to cores, the
 cause and the measured cores, and the same for RAM when it changed) and logged as "lease resized" in `allotd.log`. The lease's
@@ -431,7 +433,7 @@ MCP tool:
 | Answer | What it does |
 |--------|--------------|
 | More | Grows to `--cores` and `--ram-mb` (default: what the lease asked for) as far as free room allows, never into room the queue head waits for, then holds the run. What the lease asked for stays as it was. |
-| Keep | Goes back to the cores and RAM before allotd's last resize, never below the minimums and as far as room allows, then holds the run. |
+| Keep | Goes back to the cores and RAM before allotd's last resize, never below the minimums and as far as room allows, then holds the run. After a raise that is a step down. |
 | Pin | Stores `[[resize.pins]]` for the job (its fingerprint, `--cores` and `--ram-mb`, default what the lease asked for) in `config.toml`, then takes that size as far as room allows. |
 
 A held run is not resized again, either way, until the lease ends. A pinned job's later leases
@@ -680,7 +682,7 @@ are rejected. `allot classes` prints the classifier rules and class profiles in 
 | `resize.margin_pct` | 25 | Added to the window's mean when a lease resizes; the new size is rounded up to half a core. |
 | `resize.ram_enabled` | true | Whether a check may also grow a lease's RAM, back toward what it asked for. Nothing lowers RAM. Answers change RAM either way. |
 | `resize.ram_margin_pct` | 25 | Added to the window's highest RAM when a lease's RAM grows; the new size is rounded up to 256 MB. |
-| `resize.ram_floor_mb` | 2048 | Not used yet: the least RAM a resize lowers a lease to. Not in the Settings window. |
+| `resize.ram_floor_mb` | 2048 | Not used, since no resize lowers RAM: the least RAM one would lower a lease to. Not in the Settings window. |
 | `[[resize.pins]]` | none | Pinned jobs: `job` (its fingerprint, the command, `\|` and its folder, as `allot history` prints it), `cores` and optionally `ram_mb`. Every lease of a pinned job reserves its cores, and its RAM when the pin has any, and is never lowered. Added by answering a resize with Pin or by `allot pins set`; the Settings window edits and removes them. Written whole. |
 | `benchmark.quiet_cpu_pct`, `quiet_gpu_pct` | 10, 10 | Load a benchmark waits under. |
 | `benchmark.quiet_secs` | 10 | How long the machine must stay quiet. |
@@ -697,7 +699,7 @@ are rejected. `allot classes` prints the classifier rules and class profiles in 
 | `linux.enforce_cpu` | false | Linux: cap a lease's scope at its reserved cores (`CPUQuota`). |
 | `linux.enforce_memory` | false | Linux: throttle a lease's scope above the RAM it was granted (`MemoryHigh`); it is never killed for memory. A resize does not move the throttle. |
 | `windows.strict_jobs` | true | Windows: put each session's `claude.exe` in a job its processes cannot leave, so load a command moves out of its process tree (the script tree of `bash script.sh`, `start`, `Start-Process`) still counts in the session, and Kill ends it. A program that asks to leave the job fails to start ("access denied"); turn this off if one does. Off lets processes leave, as before, and marks a running command's measurement incomplete. Applies to sessions allotd starts tracking afterwards. The Microsoft Store `pwsh.exe` always runs outside the job; while it runs under a bound command the measurement is incomplete. |
-| `windows.lease_peaks` | false | Windows: measure each lease's memory in a job of its own, so allotd knows its whole peak. Nothing lowers RAM by it yet; it is on no panel page. Needs `windows.strict_jobs`, `resize.enabled` and `resize.ram_enabled`, and leaves out benchmarks and pinned jobs. Each job stays until its Claude session ends and Windows nests about 95, so a session gets at most 64 while allotd runs; its later leases have no complete peak. Nor does a lease whose session grows by 512 MB or more outside its job, as when the command's shell or a build server already ran at the grant. |
+| `windows.lease_peaks` | false | Windows: measure each lease's memory in a job of its own, so allotd knows its whole peak. Growing RAM reads it, and nothing lowers RAM by it; it is on no panel page. Needs `windows.strict_jobs`, `resize.enabled` and `resize.ram_enabled`, and leaves out benchmarks and pinned jobs. Each job stays until its Claude session ends and Windows nests about 95, so a session gets at most 64 while allotd runs; its later leases have no complete peak. Nor does a lease whose session grows by 512 MB or more outside its job, as when the command's shell or a build server already ran at the grant. |
 | `[classes.<class>]` | built in | Profiles of `light`, `cpu_heavy`, `gpu_heavy`, `mixed`: `cores` (0 to 4096), `ram_mb`, `gpu_pct`, `vram_mb`, `est_secs`, `min_cores` (see Minimum cores) and `min_ram_mb` (see Minimum RAM). A table changes only the keys it names; without `min_cores`, the minimum follows `cores`, and without `min_ram_mb` there is no RAM minimum. |
 | `[presets.<name>]` | built in | `cpu_small`, `cpu_medium`, `gpu_small`, `quick`, `low_impact`, with the same keys as a class. A new name adds a preset, which needs at least `cores` and `ram_mb` (GPU and VRAM default to 0, the run time to 300 s). |
 | `[[classifier.rules]]` | built in | Heavy-command rules. A list here replaces the default list. |
