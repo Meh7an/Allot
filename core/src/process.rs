@@ -18,6 +18,9 @@ pub struct ProcessTable {
     nodes: HashMap<u32, ProcessNode>,
     /// The holder, by PID and start time, whose strict job each process runs in (Windows).
     jobs: HashMap<u32, (u32, u64)>,
+    /// By PID and start time of a holder's child, when the first work earlier samples saw of it
+    /// started, as [`crate::work::WorkWatch`] noted.
+    earlier_work: HashMap<(u32, u64), u64>,
     /// When the sample was stamped, in milliseconds since the Unix epoch; `None` for a table
     /// that does not say, which is taken to be current.
     taken_at_ms: Option<i64>,
@@ -44,6 +47,7 @@ impl ProcessTable {
                 .iter()
                 .filter_map(|process| Some((process.pid, process.job?)))
                 .collect(),
+            earlier_work: HashMap::new(),
             taken_at_ms: None,
         }
     }
@@ -67,6 +71,16 @@ impl ProcessTable {
     pub fn covers(&self, at_ms: i64) -> bool {
         self.taken_at_ms
             .is_none_or(|taken| taken.saturating_sub(READ_SKEW_MS) >= at_ms)
+    }
+
+    /// Records what earlier samples saw holders' children start.
+    pub(crate) fn set_earlier_work(&mut self, work: HashMap<(u32, u64), u64>) {
+        self.earlier_work = work;
+    }
+
+    /// When the first work earlier samples saw of `node` started.
+    pub(crate) fn earlier_work(&self, node: &ProcessNode) -> Option<u64> {
+        self.earlier_work.get(&(node.pid, node.start_time)).copied()
     }
 
     /// The process with `pid`, if it was running.

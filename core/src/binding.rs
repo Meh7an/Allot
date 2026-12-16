@@ -6,14 +6,17 @@
 //! earliest new child may be a hook. It exits within a moment, and the next sample then binds
 //! the next earliest child.
 //!
-//! A lease keeps a binding per reported tool call. Each binding takes the earliest child its
-//! report may have started that no other binding claims: the roots of other bindings, and,
-//! for another lease's report that came later, the children that may have started after it.
-//! Calls of one lease reported within a second of each other may swap roots, which keeps both
-//! under that lease.
+//! That child is either started for the command, after its report, or started ahead of the
+//! call, before the report, to wait for it. A shell that only waits starts nothing, so no shell
+//! is taken as a root before its [first work](crate::work): a shell older than the report is the
+//! command's when that work started after the report, and a newer one once it has any.
 //!
-//! A shell may also be started before its command is reported, to wait for it. No rule here
-//! takes such a shell as a root; [`waiting_shell_may_run`] only tells that it may be at work.
+//! A lease keeps a binding per reported tool call. A binding takes no child another binding
+//! claims: the roots of other bindings, for another lease's report that came later the children
+//! that may have started after it, and a child another lease's still rootless report could
+//! also have started. Where a waiting shell is among the children left, the binding takes one
+//! only if the lease has as many rootless reports as there are children, so none of them can be
+//! another call's. Calls of one lease may swap roots, which keeps both under that lease.
 //!
 //! `allot guard` reports its own process as the root of the command it starts, so a guard
 //! binding has its root from the start, keeps it, and ends with it.
@@ -27,6 +30,7 @@ use crate::{
     ancestry::ProcessNode,
     classifier::{SHELLS, program_name},
     process::ProcessTable,
+    work,
 };
 
 /// How long after the report a new child of the holder may still be the command's root.
@@ -47,9 +51,13 @@ pub const START_TOLERANCE_MS: i64 = if cfg!(target_os = "linux") {
     1_000
 };
 
-/// How long before its lease was granted a shell may have started and still be the one that
-/// runs a command of the lease.
+/// How long a shell may wait for its command: Claude Code gives up on one after a minute.
 pub const WAITING_SHELL_MS: i64 = 60_000;
+
+/// How long after the report a call that was not reported as ended may still hand its command
+/// to a waiting shell, as after a long permission prompt. A denied or cancelled call reports no
+/// end, so the wait has to end by itself.
+pub const OPEN_CALL_MS: i64 = 600_000;
 
 /// Where a lease's command stands after looking at one process table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +80,20 @@ pub struct Claims {
     /// The earliest tool call another lease of the same session reported after this binding.
     /// A child that may have started after it belongs to that call or a later one.
     pub next_report_ms: Option<i64>,
+    /// The reports of other leases of the same session whose calls have not ended.
+    pub rivals: Vec<Rival>,
+    /// How many reports of the binding's own lease, itself included, have no root and have not
+    /// ended.
+    pub own_reports: usize,
+}
+
+/// A report of another lease, which may have started a child while it has no running root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rival {
+    /// When the report came, in milliseconds since the Unix epoch.
+    pub bound_at_ms: i64,
+    /// The root found for it, which may have exited.
+    pub root: Option<BoundProcess>,
 }
 
 impl Claims {
@@ -83,14 +105,25 @@ impl Claims {
             .iter()
             .filter(|other| other.state == LeaseState::Active)
         {
-            let later_report = other.id != lease.id && other.holder.session == lease.holder.session;
+            let same_session = other.holder.session == lease.holder.session;
             for bound in &other.bindings {
+                let open = !bound.guard && !bound.ended;
+                if other.id == lease.id && open && bound.root.is_none() {
+                    claims.own_reports += 1;
+                }
                 if other.id == lease.id && bound.tool_use_id == binding.tool_use_id {
                     continue;
                 }
                 claims.taken.extend(bound.root);
+                let rival = other.id != lease.id && same_session;
+                if rival && open {
+                    claims.rivals.push(Rival {
+                        bound_at_ms: bound.bound_at_ms,
+                        root: bound.root,
+                    });
+                }
                 // A guard starts no child of the holder, so its report claims none.
-                if later_report && !bound.guard && bound.bound_at_ms > binding.bound_at_ms {
+                if rival && !bound.guard && bound.bound_at_ms > binding.bound_at_ms {
                     claims.next_report_ms = Some(
                         claims
                             .next_report_ms
@@ -122,11 +155,17 @@ impl Claims {
 /// A guard binding keeps its root while it runs, waits while `table` predates the report, and
 /// has ended otherwise.
 ///
-/// The current root is kept while it runs. Otherwise the root is the earliest running direct
-/// child of the holder that is not an `allot` binary or a console host, is allowed by `claims`,
-/// and started within [`REBIND_WINDOW_MS`] of the report, allowing [`START_TOLERANCE_MS`]
-/// before it. A child replacing an exited root must also have started within
-/// [`REPLACE_WINDOW_MS`] of it.
+/// The current root is kept while it runs. It has ended once the call was reported as ended, or
+/// when it was a shell that waited for the command and has exited.
+///
+/// Otherwise the root is a running direct child of the holder that is not an `allot` binary or
+/// a console host, is allowed by `claims`, and has started work. It either started within
+/// [`REBIND_WINDOW_MS`] of the report, allowing [`START_TOLERANCE_MS`] before it, or is a shell
+/// that started at most [`WAITING_SHELL_MS`] before the report and first worked after it. A
+/// child replacing an exited root must have started within [`REPLACE_WINDOW_MS`] of it.
+///
+/// Without one the binding is pending for [`REBIND_WINDOW_MS`], and up to [`OPEN_CALL_MS`]
+/// while a waiting shell could still take the command.
 pub fn resolve(
     binding: &LeaseBinding,
     holder: &Holder,
@@ -146,36 +185,146 @@ pub fn resolve(
             BindOutcome::Pending
         };
     }
-    let replaces_by = binding
+    let waited = binding
         .root
-        .map(|root| seconds_to_ms(root.start_time).saturating_add(REPLACE_WINDOW_MS));
-    let earliest = if table.is_running(holder.pid, holder.pid_start_time) {
-        table
-            .children(holder.pid)
-            .filter(|node| is_candidate(node, binding.bound_at_ms))
-            .filter(|node| replaces_by.is_none_or(|limit| start_ms(node) <= limit))
-            .filter(|node| claims.allows(node))
-            .min_by_key(|node| (node.start_time, node.pid))
+        .is_some_and(|root| predates(root.start_time, binding.bound_at_ms));
+    if binding.ended || waited {
+        return BindOutcome::Ended;
+    }
+    let found = if table.is_running(holder.pid, holder.pid_start_time) {
+        Candidates::of(binding, holder, table, now_ms, claims)
     } else {
-        None
+        Candidates::default()
     };
-    match earliest {
-        Some(node) => BindOutcome::Bound(BoundProcess {
+    if let Some(node) = found.choose(claims.own_reports) {
+        return BindOutcome::Bound(BoundProcess {
             pid: node.pid,
             start_time: node.start_time,
-        }),
-        None if now_ms <= binding.bound_at_ms.saturating_add(REBIND_WINDOW_MS) => {
-            BindOutcome::Pending
-        }
-        None => BindOutcome::Ended,
+        });
+    }
+    let within = |window_ms: i64| now_ms <= binding.bound_at_ms.saturating_add(window_ms);
+    if within(REBIND_WINDOW_MS) || (found.open && within(OPEN_CALL_MS)) {
+        BindOutcome::Pending
+    } else {
+        BindOutcome::Ended
     }
 }
 
+/// The children of a holder that may run one binding's command.
+#[derive(Debug, Default)]
+struct Candidates<'a> {
+    /// Started for the command, after its report.
+    fresh: Vec<&'a ProcessNode>,
+    /// Shells that waited: older than the report, first at work after it.
+    waited: Vec<&'a ProcessNode>,
+    /// Whether a waiting shell could still take the command, now or later.
+    open: bool,
+}
+
+impl<'a> Candidates<'a> {
+    fn of(
+        binding: &LeaseBinding,
+        holder: &Holder,
+        table: &'a ProcessTable,
+        now_ms: i64,
+        claims: &Claims,
+    ) -> Self {
+        let report_ms = binding.bound_at_ms;
+        let replaces_by = binding
+            .root
+            .map(|root| seconds_to_ms(root.start_time).saturating_add(REPLACE_WINDOW_MS));
+        let rivals: Vec<i64> = claims
+            .rivals
+            .iter()
+            .filter(|rival| now_ms <= rival.bound_at_ms.saturating_add(OPEN_CALL_MS))
+            .filter(|rival| {
+                rival
+                    .root
+                    .is_none_or(|root| !table.is_running(root.pid, root.start_time))
+            })
+            .map(|rival| rival.bound_at_ms)
+            .collect();
+
+        let mut found = Self::default();
+        for node in table
+            .children(holder.pid)
+            .filter(|node| !is_excluded(&node.name) && claims.allows(node))
+        {
+            let older = started_before(node, report_ms);
+            let worked = work::started_at(table, node);
+            if older && !may_have_waited(node, report_ms) {
+                continue;
+            }
+            let Some(worked) = worked else {
+                found.open |= older;
+                continue;
+            };
+            let in_window = if older {
+                !predates(worked, report_ms)
+            } else {
+                start_ms(node) <= report_ms.saturating_add(REBIND_WINDOW_MS)
+                    && replaces_by.is_none_or(|limit| start_ms(node) <= limit)
+            };
+            if !in_window {
+                continue;
+            }
+            // A child started after this report is not an earlier report's: that one leaves it.
+            let rivalled = rivals.iter().any(|&rival_ms| {
+                (older || rival_ms >= report_ms) && could_run(node, worked, rival_ms)
+            });
+            if rivalled {
+                found.open = true;
+            } else if older {
+                found.waited.push(node);
+                found.open = true;
+            } else {
+                found.fresh.push(node);
+            }
+        }
+        found
+    }
+
+    /// The child to take as the root, the earliest of those left. With a shell that waited
+    /// among them, only when the lease's `own_reports` could have started every one.
+    fn choose(&self, own_reports: usize) -> Option<&'a ProcessNode> {
+        if !self.waited.is_empty() && self.fresh.len() + self.waited.len() > own_reports.max(1) {
+            return None;
+        }
+        self.waited
+            .iter()
+            .chain(&self.fresh)
+            .copied()
+            .min_by_key(|node| (node.start_time, node.pid))
+    }
+}
+
+/// Whether a command reported at `report_ms` could run in `node`, whose work started at
+/// `worked`.
+fn could_run(node: &ProcessNode, worked: u64, report_ms: i64) -> bool {
+    start_ms(node) <= report_ms.saturating_add(REBIND_WINDOW_MS)
+        && !predates(worked, report_ms)
+        && (!started_before(node, report_ms) || may_have_waited(node, report_ms))
+}
+
+/// Whether `node`, older than a report at `report_ms`, is a shell that may have waited for it.
+pub(crate) fn may_have_waited(node: &ProcessNode, report_ms: i64) -> bool {
+    work::is_shell(node) && !started_before(node, report_ms.saturating_sub(WAITING_SHELL_MS))
+}
+
 /// Whether a command bound to `lease`, one of `leases`, runs or may still start at `now_ms`.
+///
+/// A binding still pending after [`REBIND_WINDOW_MS`] does not count: it waits for a shell that
+/// may never be handed the command, and [`waiting_shell_may_run`] sees one that was.
 pub fn command_may_run(lease: &Lease, leases: &[Lease], table: &ProcessTable, now_ms: i64) -> bool {
     lease.bindings.iter().any(|binding| {
         let claims = Claims::of(leases, lease, binding);
-        resolve(binding, &lease.holder, table, now_ms, &claims) != BindOutcome::Ended
+        match resolve(binding, &lease.holder, table, now_ms, &claims) {
+            BindOutcome::Bound(_) => true,
+            BindOutcome::Pending => {
+                binding.guard || now_ms <= binding.bound_at_ms.saturating_add(REBIND_WINDOW_MS)
+            }
+            BindOutcome::Ended => false,
+        }
     })
 }
 
@@ -194,9 +343,8 @@ pub fn command_runs(lease: &Lease, leases: &[Lease], table: &ProcessTable, now_m
 /// Whether a shell of `lease`'s holder that [`resolve`] cannot tie to a report may be running
 /// a command of the lease, one of `leases`.
 ///
-/// Claude Code starts a shell when a call begins to stream and hands it the command once the
-/// call is let through, so the command's shell can be older than its report by as long as that
-/// took.
+/// [`resolve`] takes no waiting shell it cannot tell apart from another call's, though the
+/// lease's command may run in one of them. Reports of ended calls do not count.
 ///
 /// A shell counts while it started at most [`WAITING_SHELL_MS`] before the grant, no other
 /// binding claims it, and a process under it started since the grant and later than the shell:
@@ -205,7 +353,11 @@ pub fn waiting_shell_may_run(lease: &Lease, leases: &[Lease], table: &ProcessTab
     let Some(granted_at_ms) = lease.granted_at_ms else {
         return false;
     };
-    let Some(report) = lease.bindings.iter().rfind(|binding| !binding.guard) else {
+    let Some(report) = lease
+        .bindings
+        .iter()
+        .rfind(|binding| !binding.guard && !binding.ended)
+    else {
         return false;
     };
     if !table.is_running(lease.holder.pid, lease.holder.pid_start_time) {
@@ -266,16 +418,15 @@ fn descendants(table: &ProcessTable, pid: u32) -> impl Iterator<Item = &ProcessN
 /// Whether `node` started early enough before `cutoff_ms` that it cannot belong to a command
 /// reported at `cutoff_ms`.
 pub fn started_before(node: &ProcessNode, cutoff_ms: i64) -> bool {
-    start_ms(node) < cutoff_ms.saturating_sub(START_TOLERANCE_MS)
+    predates(node.start_time, cutoff_ms)
 }
 
-fn is_candidate(node: &ProcessNode, bound_at_ms: i64) -> bool {
-    !is_excluded(&node.name)
-        && !started_before(node, bound_at_ms)
-        && start_ms(node) <= bound_at_ms.saturating_add(REBIND_WINDOW_MS)
+/// [`started_before`] for a start time in seconds.
+fn predates(start_time: u64, cutoff_ms: i64) -> bool {
+    seconds_to_ms(start_time) < cutoff_ms.saturating_sub(START_TOLERANCE_MS)
 }
 
-fn is_excluded(name: &str) -> bool {
+pub(crate) fn is_excluded(name: &str) -> bool {
     CONSOLE_HOSTS
         .iter()
         .chain(&ALLOT_BINARIES)
@@ -319,6 +470,7 @@ mod tests {
             bound_at_ms: REPORT_MS,
             root,
             guard: false,
+            ended: false,
         }
     }
 
@@ -337,7 +489,37 @@ mod tests {
             raw_process(11, Some(10), MCP_EXE, 51),
         ];
         processes.extend_from_slice(extra);
+        // Every shell the holder starts here runs a program.
+        processes.extend(
+            extra
+                .iter()
+                .filter(|process| process.parent_pid == Some(10))
+                .filter(|process| ["bash.exe", "cmd.exe"].contains(&process.name.as_str()))
+                .map(|shell| {
+                    let pid = Some(shell.pid);
+                    raw_process(shell.pid + 1_000, pid, "git.exe", shell.start_time)
+                }),
+        );
         ProcessTable::new(&processes)
+    }
+
+    /// As [`table`], but with nothing running that `extra` does not name.
+    fn bare(extra: &[RawProcess]) -> ProcessTable {
+        let mut processes = vec![raw_process(10, Some(1), "claude.exe", 50)];
+        processes.extend_from_slice(extra);
+        ProcessTable::new(&processes)
+    }
+
+    fn resolve_in(table: &ProcessTable, now_ms: i64, claims: &Claims) -> BindOutcome {
+        resolve(&binding(None), &holder(), table, now_ms, claims)
+    }
+
+    /// A shell that started at `start` and has run a program since `worked`.
+    fn worked(pid: u32, start: u64, worked: u64) -> [RawProcess; 2] {
+        [
+            raw_process(pid, Some(10), "bash.exe", start),
+            raw_process(pid + 100, Some(pid), "cargo.exe", worked),
+        ]
     }
 
     fn resolve_at(extra: &[RawProcess], root: Option<BoundProcess>, now_ms: i64) -> BindOutcome {
@@ -440,6 +622,7 @@ mod tests {
                 start_time: 101,
             }],
             next_report_ms: None,
+            ..Claims::default()
         };
         let outcome = resolve(&binding(None), &holder(), &table(&extra), 103_000, &claims);
         assert_eq!(outcome, bound(30, 102));
@@ -514,6 +697,7 @@ mod tests {
         let claims = Claims {
             taken: Vec::new(),
             next_report_ms: Some(103_400),
+            ..Claims::default()
         };
         let outcome = resolve(&binding(None), &holder(), &table(&extra), 104_000, &claims);
         assert_eq!(outcome, BindOutcome::Pending);
@@ -531,6 +715,7 @@ mod tests {
             bound_at_ms,
             root,
             guard: false,
+            ended: false,
         }
     }
 
@@ -675,5 +860,111 @@ mod tests {
             &table,
             now
         ));
+    }
+
+    #[test]
+    fn test_resolve_never_takes_a_shell_that_has_started_nothing() {
+        // A shell waiting since before the report and one started after it, both only Git's
+        // launcher and interpreter.
+        let table = bare(&[
+            raw_process(20, Some(10), "bash.exe", 97),
+            raw_process(21, Some(20), "bash.exe", 97),
+            raw_process(30, Some(10), "bash.exe", 101),
+            raw_process(31, Some(30), "bash.exe", 101),
+        ]);
+        let claims = Claims::default();
+        assert_eq!(resolve_in(&table, 103_000, &claims), BindOutcome::Pending);
+        // The older one may still be handed the command after a long permission prompt.
+        assert_eq!(resolve_in(&table, 300_000, &claims), BindOutcome::Pending);
+        assert_eq!(resolve_in(&table, 800_000, &claims), BindOutcome::Ended);
+    }
+
+    #[test]
+    fn test_resolve_takes_a_waiting_shell_once_it_works() {
+        let claims = Claims::default();
+        let table = bare(&worked(20, 97, 104));
+        assert_eq!(resolve_in(&table, 300_000, &claims), bound(20, 97));
+        // The next call's shell, started after the report, waits and is left alone.
+        let mut processes = worked(20, 97, 104).to_vec();
+        processes.push(raw_process(30, Some(10), "bash.exe", 102));
+        let table = bare(&processes);
+        assert_eq!(resolve_in(&table, 105_000, &claims), bound(20, 97));
+    }
+
+    #[test]
+    fn test_resolve_leaves_an_older_shell_that_worked_before_the_report() {
+        // A background command (PID 20) that was at work already, and a shell too old to wait.
+        let claims = Claims::default();
+        let table_of_busy = bare(&worked(20, 97, 98));
+        assert_eq!(
+            resolve_in(&table_of_busy, 111_000, &claims),
+            BindOutcome::Ended
+        );
+        let table_of_old = bare(&worked(20, 30, 104));
+        assert_eq!(
+            resolve_in(&table_of_old, 111_000, &claims),
+            BindOutcome::Ended
+        );
+    }
+
+    #[test]
+    fn test_resolve_takes_one_of_two_working_shells_only_for_two_reports() {
+        let mut processes = worked(20, 97, 104).to_vec();
+        processes.extend(worked(30, 98, 105));
+        let table = bare(&processes);
+        let one = Claims {
+            own_reports: 1,
+            ..Claims::default()
+        };
+        assert_eq!(resolve_in(&table, 106_000, &one), BindOutcome::Pending);
+        let two = Claims {
+            own_reports: 2,
+            ..Claims::default()
+        };
+        assert_eq!(resolve_in(&table, 106_000, &two), bound(20, 97));
+    }
+
+    #[test]
+    fn test_resolve_leaves_a_shell_another_leases_open_report_may_have_started() {
+        let table = bare(&worked(20, 99, 104));
+        let rival = |bound_at_ms| Claims {
+            rivals: vec![Rival {
+                bound_at_ms,
+                root: None,
+            }],
+            ..Claims::default()
+        };
+        // Reported before the shell worked: the command may be that call's.
+        assert_eq!(
+            resolve_in(&table, 105_000, &rival(102_000)),
+            BindOutcome::Pending
+        );
+        // Reported after it worked: it cannot be.
+        assert_eq!(resolve_in(&table, 109_000, &rival(108_000)), bound(20, 99));
+    }
+
+    #[test]
+    fn test_resolve_ends_a_reported_call_and_a_waited_shell_that_exited() {
+        let table = bare(&worked(30, 98, 105));
+        let ended = LeaseBinding {
+            ended: true,
+            ..binding(None)
+        };
+        let claims = Claims::default();
+        let outcome = resolve(&ended, &holder(), &table, 106_000, &claims);
+        assert_eq!(outcome, BindOutcome::Ended);
+        // The shell it waited in (PID 20) is gone; the other shell is a later call's.
+        let outcome = resolve(&binding(root(20, 97)), &holder(), &table, 106_000, &claims);
+        assert_eq!(outcome, BindOutcome::Ended);
+    }
+
+    #[test]
+    fn test_command_may_run_does_not_wait_on_an_unused_waiting_shell() {
+        let table = bare(&[raw_process(20, Some(10), "bash.exe", 97)]);
+        let mut lease = lease_with(1, "s", vec![reported("a", REPORT_MS, None)]);
+        lease.holder = holder();
+        let leases = std::slice::from_ref(&lease);
+        assert!(command_may_run(&lease, leases, &table, 105_000));
+        assert!(!command_may_run(&lease, leases, &table, 200_000));
     }
 }

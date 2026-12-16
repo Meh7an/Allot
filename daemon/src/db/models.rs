@@ -204,6 +204,7 @@ impl TryFrom<BindingRow> for LeaseBinding {
             bound_at_ms: row.bound_at_ms,
             root,
             guard: row.guard,
+            ended: false,
         })
     }
 }

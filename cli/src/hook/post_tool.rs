@@ -5,13 +5,15 @@
 //!
 //! A killed command fails (exit code 255), so PostToolUseFailure carries most notices, and the
 //! daemon ends the lease before it terminates the tree, so the notice is already there. The
-//! hook says nothing when allotd is unavailable: it runs after every call, and the PreToolUse
-//! hook already warns for the heavy ones.
+//! hook also tells allotd that the call ended, unless it left its command running, so allotd
+//! stops looking for its process. It says nothing when allotd is unavailable: it runs after
+//! every call, and the PreToolUse hook already warns for the heavy ones.
 
 use std::{fmt::Write as _, process::ExitCode, time::Duration};
 
 use allot_core::classifier::{Classification, Classifier, Shell};
 use allot_shared::{
+    api::CallEndedRequest,
     config::Config,
     types::{Lease, LeaseState, SessionKey},
 };
@@ -31,6 +33,27 @@ struct PostInput {
     tool_input: ToolInput,
     #[serde(default)]
     tool_use_id: Option<String>,
+    #[serde(default)]
+    tool_response: Option<serde_json::Value>,
+}
+
+impl PostInput {
+    fn call(&self) -> Option<&str> {
+        self.tool_use_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+    }
+
+    /// Whether the call returned while its command goes on: asked to run in the background,
+    /// or moved there, which names a background task in the response.
+    fn left_running(&self) -> bool {
+        self.tool_input.run_in_background == Some(true)
+            || self
+                .tool_response
+                .as_ref()
+                .and_then(|response| response.get("backgroundTaskId"))
+                .is_some_and(|task| !task.is_null())
+    }
 }
 
 /// Runs the hook on the payload from stdin.
@@ -73,6 +96,15 @@ fn respond<D: HookDaemon>(
         return Outcome::Pass;
     };
     let session = SessionKey(input.session_id.clone());
+    if let Some(tool_use_id) = input.call()
+        && !input.left_running()
+    {
+        // A failed report only leaves allotd to stop looking by itself.
+        let _ = daemon.end_call(&CallEndedRequest {
+            session: session.clone(),
+            tool_use_id: tool_use_id.to_owned(),
+        });
+    }
     let window = Duration::from_secs(config.resize.window_secs);
     let told = notice::deliver(
         &daemon,
@@ -100,10 +132,7 @@ fn still_held<D: HookDaemon>(
     shell: Shell,
     config: &Config,
 ) -> Option<String> {
-    let tool_use_id = input
-        .tool_use_id
-        .as_deref()
-        .filter(|id| !id.trim().is_empty())?;
+    let tool_use_id = input.call()?;
     if input.tool_input.run_in_background == Some(true) {
         return None;
     }
@@ -188,6 +217,7 @@ mod tests {
                 bound_at_ms: 1_793_000_000_000,
                 root: None,
                 guard: false,
+                ended: false,
             }],
             ..lease(id, LeaseState::Active, cpu())
         }
@@ -369,6 +399,25 @@ mod tests {
         assert_eq!(lines.len(), 2, "{text}");
         assert!(lines[0].starts_with("The user stopped"), "{text}");
         assert!(lines[1].starts_with("This command has finished"), "{text}");
+    }
+
+    #[test]
+    fn test_respond_reports_the_call_as_ended_unless_it_left_the_command_running() {
+        let ended = |payload: &str| {
+            let daemon = FakeDaemon::default();
+            let _ = respond(payload, || Ok(&daemon));
+            daemon.ends.borrow().clone()
+        };
+        let calls = ended(POWERSHELL_SUCCESS);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].tool_use_id, PASSED_CALL);
+        assert_eq!(calls[0].session.0, FIXTURE_SESSION);
+        assert_eq!(ended(BASH_FAILURE).len(), 1);
+        let background = with_input(POWERSHELL_SUCCESS, "run_in_background", true.into());
+        assert!(ended(&background).is_empty());
+        let mut moved: Value = serde_json::from_str(POWERSHELL_SUCCESS).unwrap();
+        moved["tool_response"]["backgroundTaskId"] = "b1".into();
+        assert!(ended(&moved.to_string()).is_empty());
     }
 
     #[test]

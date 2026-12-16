@@ -2,10 +2,10 @@
 
 use allot_shared::{
     api::{
-        AcquireRequest, AcquireResponse, AnswerRequest, AnswerResponse, BindRequest, CanFitRequest,
-        GuardRequest, HealthResponse, HeartbeatResponse, HistoryRunsResponse, JobSummary,
-        KillResponse, LeaseQuery, ReleaseResponse, RemoveResponse, SettingsPatch, SettingsState,
-        Verdict,
+        AcquireRequest, AcquireResponse, AnswerRequest, AnswerResponse, BindRequest,
+        CallEndedRequest, CanFitRequest, GuardRequest, HealthResponse, HeartbeatResponse,
+        HistoryRunsResponse, JobSummary, KillResponse, LeaseQuery, ReleaseResponse, RemoveResponse,
+        SettingsPatch, SettingsState, Verdict,
     },
     stop::{StopRecord, StoppedBy},
     types::{Holder, JobRun, Lease, LeaseId, NoticeId, SessionKey, SessionUsage, Snapshot},
@@ -148,6 +148,15 @@ impl BlockingClient {
     pub fn bind(&self, id: LeaseId, session: &SessionKey, request: &BindRequest) -> Result<()> {
         self.runtime
             .block_on(self.client.bind(id, session, request))
+    }
+
+    /// See [`Client::end_call`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::end_call`].
+    pub fn end_call(&self, request: &CallEndedRequest) -> Result<()> {
+        self.runtime.block_on(self.client.end_call(request))
     }
 
     /// See [`Client::guard`].

@@ -18,7 +18,7 @@ use allot_shared::{
 
 use crate::{
     ancestry::{ProcessNode, ancestry},
-    binding::started_before,
+    binding::{may_have_waited, started_before},
     process::ProcessTable,
 };
 
@@ -198,12 +198,14 @@ impl KillPlan {
     /// binding, of the trees below the guard, including children it starts later.
     ///
     /// Protected processes and processes older than the report are left running with
-    /// everything below them.
+    /// everything below them. A root that is a shell which waited for the command is planned
+    /// all the same, and then only what is older than that shell counts as old.
     ///
     /// # Errors
     ///
     /// A [`KillRefusal`] when the binding has no root, the root is not running, is protected,
-    /// or started before the report. A guard root is neither checked for protection nor age.
+    /// or started before the report without being a shell that may have waited for it. A guard
+    /// root is neither checked for protection nor age.
     pub fn new(
         binding: &LeaseBinding,
         table: &ProcessTable,
@@ -226,13 +228,22 @@ impl KillPlan {
                 name: node.name.clone(),
             });
         }
-        if started_before(node, binding.bound_at_ms) {
+        let older = started_before(node, binding.bound_at_ms);
+        if older && !may_have_waited(node, binding.bound_at_ms) {
             return Err(KillRefusal::RootOlderThanReport {
                 pid: node.pid,
                 name: node.name.clone(),
             });
         }
-        let mut plan = Self::with_tops(binding.bound_at_ms, protected, vec![target(node, 0)]);
+        // Everything under a shell that waited is the command's, its interpreter included.
+        let cutoff_ms = if older {
+            i64::try_from(node.start_time)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(1_000)
+        } else {
+            binding.bound_at_ms
+        };
+        let mut plan = Self::with_tops(cutoff_ms, protected, vec![target(node, 0)]);
         plan.grow(table);
         Ok(plan)
     }
@@ -528,6 +539,7 @@ mod tests {
             bound_at_ms: REPORT_MS,
             root: Some(BoundProcess { pid, start_time }),
             guard: false,
+            ended: false,
         }
     }
 
@@ -711,6 +723,31 @@ mod tests {
             KillRefusal::RootOlderThanReport {
                 pid: 20,
                 name: "node.exe".into()
+            }
+        );
+    }
+
+    #[test]
+    fn test_plan_takes_all_of_a_shell_that_waited_for_the_command() {
+        // Git's launcher and interpreter started before the report, the build after it.
+        let table = with(&[
+            raw_process(20, Some(10), "bash.exe", 97),
+            raw_process(22, Some(20), "bash.exe", 97),
+            raw_process(23, Some(22), "cargo.exe", 102),
+        ]);
+        let plan = plan(&table, &binding(20, 97)).unwrap();
+        assert_eq!(pids(plan.planned()), [20, 22, 23]);
+        assert!(plan.spared().is_empty());
+    }
+
+    #[test]
+    fn test_plan_refuses_a_shell_that_waited_too_long() {
+        let table = with(&[raw_process(20, Some(10), "bash.exe", 30)]);
+        assert_eq!(
+            plan(&table, &binding(20, 30)).unwrap_err(),
+            KillRefusal::RootOlderThanReport {
+                pid: 20,
+                name: "bash.exe".into()
             }
         );
     }

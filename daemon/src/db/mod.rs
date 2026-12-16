@@ -364,6 +364,7 @@ mod tests {
                     start_time: 1_793_000_013,
                 }),
                 guard: false,
+                ended: false,
             }]
         );
         assert_eq!(
@@ -373,6 +374,7 @@ mod tests {
                 bound_at_ms: 5_200,
                 root: None,
                 guard: false,
+                ended: false,
             }]
         );
         assert!(bindings(3).is_empty());
@@ -391,6 +393,7 @@ mod tests {
             bound_at_ms: 4_200,
             root: None,
             guard: false,
+            ended: false,
         };
         let guard = LeaseBinding::guard(
             BoundProcess {

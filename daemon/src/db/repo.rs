@@ -2108,6 +2108,7 @@ mod tests {
             bound_at_ms: 2_500,
             root,
             guard: false,
+            ended: false,
         }
     }
 
@@ -2122,6 +2123,7 @@ mod tests {
             bound_at_ms: 4_000,
             root: None,
             guard: false,
+            ended: false,
         }
     }
 

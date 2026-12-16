@@ -11,12 +11,12 @@ use allot_core::{
 };
 use allot_shared::{
     api::{
-        AcquireRequest, AcquireResponse, BindRequest, CanFitRequest, DeliveredResponse,
-        GuardRequest, HealthResponse, HeartbeatResponse, HistoryResponse, HistoryRunsQuery,
-        HistoryRunsResponse, KillResponse, KilledProcess, LeaseOwner, LeaseQuery, LeasesResponse,
-        NextReservation, NoticesResponse, ProfileSpec, RegisterSessionRequest, ReleaseResponse,
-        RemoveResponse, RunReport, SessionNoticesResponse, SessionsResponse, ShutdownRequest,
-        UnkilledProcess, Verdict, WaitRequest,
+        AcquireRequest, AcquireResponse, BindRequest, CallEndedRequest, CanFitRequest,
+        DeliveredResponse, GuardRequest, HealthResponse, HeartbeatResponse, HistoryResponse,
+        HistoryRunsQuery, HistoryRunsResponse, KillResponse, KilledProcess, LeaseOwner, LeaseQuery,
+        LeasesResponse, NextReservation, NoticesResponse, ProfileSpec, RegisterSessionRequest,
+        ReleaseResponse, RemoveResponse, RunReport, SessionNoticesResponse, SessionsResponse,
+        ShutdownRequest, UnkilledProcess, Verdict, WaitRequest,
     },
     config::{Config, ResizePin, Sizing},
     stop::StopRecord,
@@ -90,6 +90,7 @@ pub fn router(state: AppState) -> Router {
         .route("/leases/{id}/heartbeat", post(heartbeat))
         .route("/leases/{id}/wait", post(wait))
         .route("/leases/{id}/bind", post(bind))
+        .route("/calls/ended", post(call_ended))
         .route("/leases/{id}/guard", post(guard))
         .route("/leases/{id}/kill", post(kill))
         .route("/leases/{id}/remove", post(remove))
@@ -739,6 +740,7 @@ async fn bind(
         bound_at_ms: now_ms(),
         root: None,
         guard: false,
+        ended: false,
     };
     let tool_use_id = binding.tool_use_id.clone();
     let mut ledger = state.ledger.lock().await;
@@ -766,6 +768,17 @@ async fn bind(
     let command = clipped(request.command.unwrap_or_default(), MAX_LABEL_CHARS);
     tracing::info!(lease = id.0, tool_use_id, command, "command reported");
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Records that a tool call ended, as the PostToolUse hook reports it: a binding of the call
+/// that has no root yet takes none.
+async fn call_ended(
+    State(state): State<AppState>,
+    Json(request): Json<CallEndedRequest>,
+) -> StatusCode {
+    let mut ledger = state.ledger.lock().await;
+    ledger.end_call(&request.session, &request.tool_use_id);
+    StatusCode::NO_CONTENT
 }
 
 /// Records that `allot guard` is about to run a command under an active lease as a child of

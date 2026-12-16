@@ -147,6 +147,7 @@ mod tests {
                 start_time: 10,
             }),
             guard: false,
+            ended: false,
         })
     }
 
@@ -227,6 +228,7 @@ mod tests {
                 bound_at_ms: granted_at_ms + 6_400,
                 root: None,
                 guard: false,
+                ended: false,
             }))
         }
     }
@@ -271,6 +273,7 @@ mod tests {
                     start_time: 13,
                 }),
                 guard: false,
+                ended: false,
             }],
             ..active_lease(2, SESSION, profile(1.0, 0))
         };
@@ -291,6 +294,7 @@ mod tests {
                 start_time: 5,
             }),
             guard: false,
+            ended: false,
         };
         let mut leases = [lease(bound())];
         leases[0].bindings.insert(0, ended);

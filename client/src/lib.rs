@@ -15,11 +15,12 @@ use std::{
 
 use allot_shared::{
     api::{
-        AcquireRequest, AcquireResponse, AnswerRequest, AnswerResponse, BindRequest, CanFitRequest,
-        DeliveredResponse, GuardRequest, HealthResponse, HeartbeatResponse, HistoryResponse,
-        HistoryRunsResponse, JobSummary, KillResponse, LeaseQuery, LeasesResponse, NoticesResponse,
-        RegisterSessionRequest, ReleaseResponse, RemoveResponse, SessionNoticesResponse,
-        SessionsResponse, SettingsPatch, SettingsState, Verdict, WaitRequest,
+        AcquireRequest, AcquireResponse, AnswerRequest, AnswerResponse, BindRequest,
+        CallEndedRequest, CanFitRequest, DeliveredResponse, GuardRequest, HealthResponse,
+        HeartbeatResponse, HistoryResponse, HistoryRunsResponse, JobSummary, KillResponse,
+        LeaseQuery, LeasesResponse, NoticesResponse, RegisterSessionRequest, ReleaseResponse,
+        RemoveResponse, SessionNoticesResponse, SessionsResponse, SettingsPatch, SettingsState,
+        Verdict, WaitRequest,
     },
     config::Config,
     paths::Paths,
@@ -351,6 +352,18 @@ impl Client {
     ) -> Result<()> {
         let path = format!("/leases/{}/bind?session={}", id.0, encode(&session.0));
         let url = self.url(&path);
+        self.execute(|http, token| http.post(&url).bearer_auth(token).json(request))
+            .await?;
+        Ok(())
+    }
+
+    /// `POST /calls/ended`: the tool call `tool_use_id` of `session` ended.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; `Http` with 404 from a daemon that predates the route.
+    pub async fn end_call(&self, request: &CallEndedRequest) -> Result<()> {
+        let url = self.url("/calls/ended");
         self.execute(|http, token| http.post(&url).bearer_auth(token).json(request))
             .await?;
         Ok(())

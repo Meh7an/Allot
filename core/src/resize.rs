@@ -423,6 +423,7 @@ mod tests {
                     start_time: 0,
                 }),
                 guard: false,
+                ended: false,
             }],
             ..active_lease(id, SESSION, profile(8.0, 4_096))
         }

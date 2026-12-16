@@ -343,6 +343,16 @@ pub struct BindRequest {
     pub command: Option<String>,
 }
 
+/// Body of `POST /calls/ended`: the PostToolUse hook saw a tool call end, so its command
+/// starts nothing more. A call that left its command running is not reported.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallEndedRequest {
+    /// The Claude session that made the call.
+    pub session: SessionKey,
+    /// Claude Code's ID for the tool call.
+    pub tool_use_id: String,
+}
+
 /// Body of `POST /leases/{id}/guard`: `allot guard` is about to run a command under the lease
 /// as a child of `process`. The caller names its session, its holder's PID, or both, and
 /// allotd refuses when either differs from the lease's holder.

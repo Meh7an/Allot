@@ -18,9 +18,9 @@ use allot_core::sampler::RawProcess;
 use allot_shared::{
     api::{
         AcquireRequest, AcquireResponse, AnswerResponse, BenchmarkProgress, BindRequest,
-        CanFitRequest, DeliveredResponse, GuardRequest, HealthResponse, HeartbeatResponse,
-        HistoryResponse, HistoryRunsResponse, KillResponse, LeasesResponse, NoticesResponse,
-        ProfileSpec, RegisterSessionRequest, ReleaseResponse, RemoveResponse,
+        CallEndedRequest, CanFitRequest, DeliveredResponse, GuardRequest, HealthResponse,
+        HeartbeatResponse, HistoryResponse, HistoryRunsResponse, KillResponse, LeasesResponse,
+        NoticesResponse, ProfileSpec, RegisterSessionRequest, ReleaseResponse, RemoveResponse,
         SessionNoticesResponse, SessionsResponse, Verdict, WaitRequest,
     },
     config::Config,
@@ -422,6 +422,7 @@ async fn test_lease_bound_to_an_idle_looking_script_lasts_while_its_root_runs() 
             bound_at_ms: i64::try_from(script.start_time * 1_000).unwrap(),
             root: Some(script),
             guard: false,
+            ended: false,
         };
         repo::set_bindings(conn, id, &[binding]).unwrap();
         stored = Some(id);
@@ -501,6 +502,7 @@ async fn test_settled_long_run_is_lowered_and_the_queued_build_starts() {
             bound_at_ms: now_ms - 5_000,
             root: Some(root),
             guard: false,
+            ended: false,
         };
         repo::set_bindings(conn, lease.id, &[binding]).unwrap();
         stored = Some(lease.id);
@@ -628,6 +630,7 @@ async fn test_shrunk_lease_that_runs_over_grows_back_into_free_room() {
             bound_at_ms: now_ms - 5_000,
             root: Some(root),
             guard: false,
+            ended: false,
         };
         repo::set_bindings(conn, lease.id, &[binding]).unwrap();
         stored = Some(lease.id);
@@ -1831,6 +1834,17 @@ impl Daemon {
     fn add_process(&self, process: RawProcess) {
         self.machine.lock().unwrap().processes.push(process);
     }
+}
+
+#[tokio::test]
+async fn test_calls_ended_is_accepted_for_any_tool_call() {
+    let daemon = Daemon::start().await;
+    let request = CallEndedRequest {
+        session: SessionKey("alice".into()),
+        tool_use_id: "toolu_01Done".into(),
+    };
+    let response = send(daemon.post("/calls/ended").json(&request)).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]

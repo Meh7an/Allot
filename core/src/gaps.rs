@@ -172,6 +172,7 @@ mod tests {
                     start_time: 10,
                 }),
                 guard: false,
+                ended: false,
             }],
             ..active_lease(1, SESSION, profile(4.0, 1_024))
         }

@@ -352,6 +352,19 @@ impl Ledger {
         Ok(lease)
     }
 
+    /// Marks the reports of the tool call `tool_use_id` on `session`'s active leases as ended.
+    pub fn end_call(&mut self, session: &SessionKey, tool_use_id: &str) {
+        let held = self
+            .leases
+            .iter_mut()
+            .filter(|lease| lease.state == LeaseState::Active && lease.holder.session == *session);
+        for binding in held.flat_map(|lease| &mut lease.bindings) {
+            if binding.tool_use_id == tool_use_id && !binding.guard {
+                binding.ended = true;
+            }
+        }
+    }
+
     /// Replaces the bindings of an active lease with `bindings`: the roots a sample found for
     /// them, without the commands that ended.
     ///
@@ -1696,6 +1709,7 @@ mod tests {
             bound_at_ms,
             root: None,
             guard: false,
+            ended: false,
         };
         assert_eq!(
             ledger
@@ -1766,6 +1780,7 @@ mod tests {
             bound_at_ms: 2_000,
             root: None,
             guard: false,
+            ended: false,
         };
         let bound = ledger.bind(LeaseId(1), &session("s"), binding).unwrap();
         assert_eq!(bound.isolation, Some(cgroup.clone()));
@@ -1773,6 +1788,31 @@ mod tests {
             ledger.set_isolation(LeaseId(9), cgroup).unwrap_err(),
             LedgerError::NotFound(LeaseId(9))
         );
+    }
+
+    #[test]
+    fn test_end_call_marks_the_calls_report_on_its_sessions_leases() {
+        let mut ledger = Ledger::new(settings());
+        enqueue(&mut ledger, 1, 8.0, 300, 0);
+        assert_eq!(tick_seconds(&mut ledger, 0, 0, 0.0), [1]);
+        for tool_use_id in ["toolu_01", "toolu_02"] {
+            let binding = LeaseBinding {
+                tool_use_id: tool_use_id.into(),
+                bound_at_ms: 2_000,
+                root: None,
+                guard: false,
+                ended: false,
+            };
+            ledger.bind(LeaseId(1), &session("s"), binding).unwrap();
+        }
+        ledger.end_call(&session("other"), "toolu_01");
+        ledger.end_call(&session("s"), "toolu_02");
+        let ended: Vec<bool> = ledger.leases()[0]
+            .bindings
+            .iter()
+            .map(|binding| binding.ended)
+            .collect();
+        assert_eq!(ended, [false, true]);
     }
 
     #[test]
@@ -2210,6 +2250,7 @@ mod tests {
                 start_time: 1,
             }),
             guard: false,
+            ended: false,
         }];
         let bindings = active.bindings.clone();
         assert_eq!(ledger.restore(active, 10_000).unwrap().bindings, bindings);
@@ -2225,6 +2266,7 @@ mod tests {
             bound_at_ms: 900,
             root: None,
             guard: false,
+            ended: false,
         }];
         assert_eq!(
             ledger.set_bindings(LeaseId(1), found.clone()).unwrap_err(),

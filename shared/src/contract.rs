@@ -1059,6 +1059,7 @@ fn unleased() -> UiState {
                 start_time: 1_792_824_658,
             }),
             guard: false,
+            ended: false,
         }],
         ..active_lease(
             71,
@@ -1108,6 +1109,7 @@ fn killed_lease() -> Lease {
                 start_time: 1_792_824_625,
             }),
             guard: false,
+            ended: false,
         }],
         ..active_lease(
             39,

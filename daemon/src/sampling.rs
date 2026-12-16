@@ -15,6 +15,7 @@ use allot_core::{
     resize::{ResizeRule, ResizeWatch},
     sampler::{RawSample, Sampler, SnapshotBuilder},
     unleased::{Raised, UnleasedRule, UnleasedWatch},
+    work::WorkWatch,
 };
 use allot_shared::types::{
     BoundProcess, EndCause, Holder, JobRun, Lease, LeaseBinding, LeaseId, LeaseState, SessionKey,
@@ -133,6 +134,7 @@ struct Watches {
     idle: IdleWatch,
     unleased: UnleasedWatch,
     resize: ResizeWatch,
+    work: WorkWatch,
 }
 
 async fn ingest(
@@ -142,8 +144,10 @@ async fn ingest(
     watches: &mut Watches,
     raw: RawSample,
 ) -> Vec<Holder> {
-    let processes = ProcessTable::at(&raw.processes, raw.taken_at_ms);
+    let mut processes = ProcessTable::at(&raw.processes, raw.taken_at_ms);
     let sessions = state.live_sessions(&processes);
+    // Before anything looks for a command's process.
+    watches.work.observe(&mut processes, &sessions);
     let snapshot = {
         let ledger = state.ledger.lock().await;
         let mut leased = scoped_sessions(ledger.leases(), state.scopes.members());
@@ -430,6 +434,11 @@ async fn rebind(state: &AppState, ledger: &mut Ledger) -> anyhow::Result<()> {
             .map(|lease| lease.bindings.clone())
             .unwrap_or_default();
         ledger.set_bindings(id, bindings.clone())?;
+        let granted_at_ms = ledger
+            .leases()
+            .iter()
+            .find(|lease| lease.id == id)
+            .and_then(|lease| lease.granted_at_ms);
         for (bound, root) in bindings
             .iter()
             .filter_map(|bound| Some((bound, bound.root?)))
@@ -439,6 +448,15 @@ async fn rebind(state: &AppState, ledger: &mut Ledger) -> anyhow::Result<()> {
             });
             if !known {
                 tracing::info!(lease = id.0, pid = root.pid, "command process found");
+                // The lease's job, made at the grant, holds nothing an older shell does.
+                let started_ms = i64::try_from(root.start_time)
+                    .unwrap_or(i64::MAX)
+                    .saturating_mul(1_000);
+                if granted_at_ms.is_some_and(|granted| {
+                    started_ms < granted.saturating_sub(binding::START_TOLERANCE_MS)
+                }) {
+                    state.memory.doubt(id);
+                }
             }
         }
         state
@@ -540,6 +558,16 @@ mod tests {
                 .zip(starts)
                 .map(|(pid, &start)| process(pid, Some(HOLDER_PID), "bash.exe", start)),
         );
+        // Every shell runs a program.
+        let programs: Vec<RawProcess> = processes
+            .iter()
+            .filter(|process| process.parent_pid == Some(HOLDER_PID))
+            .map(|shell| {
+                let pid = shell.pid + 1_000;
+                process(pid, Some(shell.pid), "git.exe", shell.start_time)
+            })
+            .collect();
+        processes.extend(programs);
         ProcessTable::new(&processes)
     }
 
@@ -552,6 +580,7 @@ mod tests {
                 start_time: u64::try_from(bound_at_ms / 1_000).unwrap(),
             }),
             guard: false,
+            ended: false,
         }
     }
 

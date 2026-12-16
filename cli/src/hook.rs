@@ -34,7 +34,7 @@ use std::{
 use allot_client::{BlockingClient, ClientError, ClientOptions};
 use allot_core::classifier::{Classification, Classifier, Shell, SimpleCommand, describe_rule};
 use allot_shared::{
-    api::{BindRequest, LeaseQuery},
+    api::{BindRequest, CallEndedRequest, LeaseQuery},
     config::Config,
     paths::Paths,
     types::{JobClass, Lease, LeaseId, LeaseKind, LeaseState, NoticeId, SessionKey},
@@ -216,6 +216,8 @@ trait HookDaemon {
         session: &SessionKey,
         request: &BindRequest,
     ) -> allot_client::Result<()>;
+    /// See [`BlockingClient::end_call`].
+    fn end_call(&self, request: &CallEndedRequest) -> allot_client::Result<()>;
     /// See [`BlockingClient::session_notices`].
     fn notices(&self, session: &SessionKey) -> allot_client::Result<Vec<SessionNotice>>;
     /// See [`BlockingClient::mark_session_notice_delivered`].
@@ -240,6 +242,10 @@ impl HookDaemon for BlockingClient {
         request: &BindRequest,
     ) -> allot_client::Result<()> {
         BlockingClient::bind(self, id, session, request)
+    }
+
+    fn end_call(&self, request: &CallEndedRequest) -> allot_client::Result<()> {
+        BlockingClient::end_call(self, request)
     }
 
     fn notices(&self, session: &SessionKey) -> allot_client::Result<Vec<SessionNotice>> {
@@ -663,6 +669,7 @@ mod tests {
                 start_time: 2,
             }),
             guard: false,
+            ended: false,
         }];
         let daemon = FakeDaemon {
             leases: vec![running],

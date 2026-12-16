@@ -898,6 +898,10 @@ pub struct LeaseBinding {
     // emitter needs.
     #[serde(default)]
     pub guard: bool,
+    /// Whether the PostToolUse hook reported the call as ended: its command starts nothing
+    /// more. Kept only while allotd runs, and never sent.
+    #[serde(skip)]
+    pub ended: bool,
 }
 
 impl LeaseBinding {
@@ -908,6 +912,7 @@ impl LeaseBinding {
             bound_at_ms,
             root: Some(process),
             guard: true,
+            ended: false,
         }
     }
 }
@@ -1207,6 +1212,7 @@ mod tests {
             bound_at_ms: 1_793_000_013_000,
             root: None,
             guard: false,
+            ended: false,
         };
         let bound = LeaseBinding {
             root: Some(BoundProcess {

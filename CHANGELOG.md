@@ -21,6 +21,13 @@ All notable changes to this project are documented in this file. The format foll
 - allotd no longer ends a lease as forgotten while its command runs in a shell that Claude Code
   started before the call, when that command does its work outside the session's process tree,
   such as in WSL.
+- allotd now finds the process of a command that runs in a shell Claude Code started before the
+  call, once that shell starts a program, so such a lease can be resized and its command stopped
+  with Kill. It no longer takes a shell that only waits, such as the next call's, as a
+  command's process, which could make Kill stop the wrong command. Where it cannot tell which of
+  two sessions' leases a shell belongs to, it binds neither. A command that starts no program,
+  made only of shell built-ins or PowerShell cmdlets, has no process to bind. The PostToolUse
+  hook now tells allotd when a call has ended.
 
 ## [0.10.0] - 2026-12-11
 

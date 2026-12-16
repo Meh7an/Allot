@@ -4,7 +4,7 @@ use std::cell::RefCell;
 
 use allot_client::ClientError;
 use allot_shared::{
-    api::BindRequest,
+    api::{BindRequest, CallEndedRequest},
     types::{
         EndCause, Holder, JobProfile, Lease, LeaseId, LeaseKind, LeaseResize, LeaseState, NoticeId,
         ResizeCause, SessionKey,
@@ -28,6 +28,7 @@ pub struct FakeDaemon {
     pub fail_bind: bool,
     pub(in crate::hook) asked: RefCell<Vec<String>>,
     pub(in crate::hook) binds: RefCell<Vec<(LeaseId, BindRequest)>>,
+    pub(in crate::hook) ends: RefCell<Vec<CallEndedRequest>>,
     pub(in crate::hook) delivered: RefCell<Vec<NoticeId>>,
 }
 
@@ -75,6 +76,12 @@ impl HookDaemon for FakeDaemon {
         Ok(())
     }
 
+    fn end_call(&self, request: &CallEndedRequest) -> allot_client::Result<()> {
+        self.up()?;
+        self.ends.borrow_mut().push(request.clone());
+        Ok(())
+    }
+
     fn notices(&self, _session: &SessionKey) -> allot_client::Result<Vec<SessionNotice>> {
         self.up()?;
         let delivered = self.delivered.borrow();
@@ -108,6 +115,10 @@ impl HookDaemon for &FakeDaemon {
         request: &BindRequest,
     ) -> allot_client::Result<()> {
         (*self).bind(id, session, request)
+    }
+
+    fn end_call(&self, request: &CallEndedRequest) -> allot_client::Result<()> {
+        (*self).end_call(request)
     }
 
     fn notices(&self, session: &SessionKey) -> allot_client::Result<Vec<SessionNotice>> {
