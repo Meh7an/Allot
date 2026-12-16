@@ -125,9 +125,13 @@ public struct AnswerRequest: Codable, Sendable, Equatable {
     /// lease's asked cores. Ignored for `keep`.
     public let cores: Float?
 
+    /// The same for RAM, in MB; `nil` takes the lease's asked RAM. Ignored for `keep`.
+    public let ramMb: UInt64?
+
     private enum CodingKeys: String, CodingKey {
         case answer
         case cores
+        case ramMb = "ram_mb"
     }
 }
 
@@ -1267,7 +1271,7 @@ public struct Lease: Codable, Sendable, Equatable {
     public let resizeHold: ResizeHold?
 
     /// Every time allotd resized the lease while it ran, oldest first; empty when it never did.
-    /// `profile.cores` is the size after the newest one.
+    /// `profile` holds the cores and RAM after the newest one.
     public let resizes: [LeaseResize]
 
     /// Lifecycle state.
@@ -1760,8 +1764,8 @@ public struct Requirement: Codable, Sendable, Equatable {
 
 /// An answer to a resize of a running lease. Leaving a resize unanswered accepts it.
 public enum ResizeAnswer: String, Codable, Sendable, Equatable {
-    /// Grow to the cores asked for, as far as the room free now allows, and resize no more in
-    /// this run.
+    /// Grow to the cores and RAM asked for, as far as the room free now allows, and resize no
+    /// more in this run.
     case more
     /// Go back to the size before allotd's last resize, as far as the room allows, and resize
     /// no more in this run.
@@ -1776,9 +1780,10 @@ public enum ResizeAnswer: String, Codable, Sendable, Equatable {
 public enum ResizeCause: String, Codable, Sendable, Equatable {
     /// The lease used well below its reservation for a whole window, so it was lowered.
     case measuredBelow = "measured_below"
-    /// The lease used more than its reservation, so it grew into room that was free.
+    /// The lease used more cores or RAM than its reservation, so it grew into room that was
+    /// free. The same resize may lower the other one.
     case measuredAbove = "measured_above"
-    /// Its holder or the user asked for more cores, which it took from room that was free.
+    /// Its holder or the user asked for more, which it took from room that was free.
     case askedMore = "asked_more"
     /// Its holder or the user kept the size it had before allotd's last resize.
     case kept

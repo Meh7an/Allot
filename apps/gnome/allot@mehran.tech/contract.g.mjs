@@ -76,6 +76,8 @@
  * @property {number | null} cores
  *   For `more`, the cores to grow to, and for `pin`, the cores to pin; `null` takes the
  *   lease's asked cores. Ignored for `keep`.
+ * @property {number | null} ram_mb
+ *   The same for RAM, in MB; `null` takes the lease's asked RAM. Ignored for `keep`.
  */
 
 /**
@@ -800,7 +802,7 @@
  *   How an answer to a resize holds the lease; `null` while allotd resizes it freely.
  * @property {LeaseResize[]} resizes
  *   Every time allotd resized the lease while it ran, oldest first; empty when it never did.
- *   `profile.cores` is the size after the newest one.
+ *   `profile` holds the cores and RAM after the newest one.
  * @property {LeaseState} state
  *   Lifecycle state.
  */
@@ -1096,8 +1098,8 @@
 /**
  * An answer to a resize of a running lease. Leaving a resize unanswered accepts it.
  *
- * - `more`: Grow to the cores asked for, as far as the room free now allows, and resize no more in
- *   this run.
+ * - `more`: Grow to the cores and RAM asked for, as far as the room free now allows, and resize no
+ *   more in this run.
  * - `keep`: Go back to the size before allotd's last resize, as far as the room allows, and resize
  *   no more in this run.
  * - `pin`: Pin the job's size: this run takes it as far as the room allows, and every later run
@@ -1111,8 +1113,9 @@
  * `unknown`, so a later allotd can add causes that older panels show without one.
  *
  * - `measured_below`: The lease used well below its reservation for a whole window, so it was lowered.
- * - `measured_above`: The lease used more than its reservation, so it grew into room that was free.
- * - `asked_more`: Its holder or the user asked for more cores, which it took from room that was free.
+ * - `measured_above`: The lease used more cores or RAM than its reservation, so it grew into room that was
+ *   free. The same resize may lower the other one.
+ * - `asked_more`: Its holder or the user asked for more, which it took from room that was free.
  * - `kept`: Its holder or the user kept the size it had before allotd's last resize.
  * - `pinned`: Its holder or the user pinned its job's size, which the lease took.
  * - `unknown`: A value this build does not know, from a newer allotd.
@@ -1719,6 +1722,7 @@ const TYPES = {
     fields: {
       answer: { type: "ResizeAnswer" },
       cores: { type: "float", nullable: true, absent: null },
+      ram_mb: { type: "uint64", nullable: true, absent: null },
     },
   },
   AnswerResponse: {

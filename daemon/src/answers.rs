@@ -1,13 +1,13 @@
 //! `POST /leases/{id}/answer`: answers to a resize of a running lease.
 //!
 //! allotd resizes first and tells after, so leaving a resize unanswered accepts it. An answer
-//! asks for more cores, keeps the size the lease had before allotd's last resize, or pins the
-//! job's size in `config.toml` for every later run. Each holds the lease: asking for more and
-//! keeping stop resizing for the rest of the run, and a pin stops lowering. The holder's
-//! session answers with its `session`; without one the answer is the user's, from a panel or
-//! the CLI, and the session is told of any resize it makes.
+//! asks for more, keeps the size the lease had before allotd's last resize, or pins the job's
+//! size in `config.toml` for every later run; each covers cores and RAM. Each holds the lease:
+//! asking for more and keeping stop resizing for the rest of the run, and a pin stops lowering.
+//! The holder's session answers with its `session`; without one the answer is the user's, from a
+//! panel or the CLI, and the session is told of any resize it makes.
 
-use allot_core::history;
+use allot_core::{history, ledger::Size};
 use allot_shared::{
     api::{AnswerOwner, AnswerRequest, AnswerResponse, ResizeAnswer},
     config::ResizePin,
@@ -44,15 +44,19 @@ pub(crate) async fn answer(
             "cores must be a positive number".to_owned(),
         ));
     }
+    if request.ram_mb == Some(0) {
+        return Err(AppError::Validation("ram_mb must be above 0".to_owned()));
+    }
     let latest = state.latest().ok_or(AppError::Unavailable)?;
     let lease = answerable(&state, id, &owner).await?;
     // Stored before the lease changes, so a pin the file refuses changes nothing.
     let pin = match request.answer {
         ResizeAnswer::Pin => {
+            let asked = lease.asked_profile();
             let pin = ResizePin {
-                ram_mb: None,
                 job: history::fingerprint(&state.settings().classifier, &lease.label, &lease.cwd),
-                cores: request.cores.unwrap_or_else(|| lease.asked_profile().cores),
+                cores: request.cores.unwrap_or(asked.cores),
+                ram_mb: Some(request.ram_mb.unwrap_or(asked.ram_mb)),
             };
             settings::store_pin(&state, pin.clone()).await?;
             Some(pin)
@@ -68,16 +72,8 @@ pub(crate) async fn answer(
     };
     check(&lease, &owner)?;
     let plan = plan(&lease, request, pin.as_ref())?;
-    let from_cores = f64::from(lease.profile.cores);
-    let resize = match plan.to_cores {
-        Some(to_cores) if f64::from(to_cores) > from_cores + EPSILON => {
-            ledger.grow_for_answer(id, to_cores, plan.cause, &latest.snapshot, now)?
-        }
-        Some(to_cores) if f64::from(to_cores) < from_cores - EPSILON => {
-            Some(ledger.resize(id, to_cores, plan.cause, None, now)?)
-        }
-        _ => None,
-    };
+    let from = lease.profile;
+    let resize = ledger.resize_for_answer(id, &plan.to, plan.cause, &latest.snapshot, now)?;
     let lease = ledger.hold(id, plan.hold)?.clone();
     let notify = owner.session.is_none();
     // Written under the ledger lock, so a sample's resize cannot land between the two.
@@ -88,13 +84,15 @@ pub(crate) async fn answer(
         lease = id.0,
         answer = ?request.answer,
         by = if notify { "user" } else { "holder" },
-        from = from_cores,
-        to = lease.profile.cores,
+        from_cores = from.cores,
+        to_cores = lease.profile.cores,
+        from_ram_mb = from.ram_mb,
+        to_ram_mb = lease.profile.ram_mb,
         hold = plan.hold.as_str(),
         "resize answered"
     );
     state.notify_changes();
-    if resize.is_some_and(|resize| resize.to_cores < resize.from_cores) {
+    if lease.profile.cores < from.cores || lease.profile.ram_mb < from.ram_mb {
         // The room it gave back may let queued leases start.
         state.tick(&mut ledger).await?;
     }
@@ -143,8 +141,9 @@ fn check(lease: &Lease, owner: &AnswerOwner) -> Result<(), AppError> {
 /// What an answer does to a lease.
 #[derive(Debug, Clone, Copy)]
 struct Plan {
-    /// The size to resize to, as far as the room allows; `None` keeps the size.
-    to_cores: Option<f32>,
+    /// The size to resize to, as far as the room allows; a resource that is `None` keeps its
+    /// size.
+    to: Size,
     /// The cause the resize records.
     cause: ResizeCause,
     /// The hold the lease takes.
@@ -152,30 +151,33 @@ struct Plan {
 }
 
 fn plan(lease: &Lease, request: AnswerRequest, pin: Option<&ResizePin>) -> Result<Plan, AppError> {
-    let current = lease.profile.cores;
-    let floor = lease.min_cores.unwrap_or(current);
+    let floor_cores = lease.min_cores.unwrap_or(lease.profile.cores);
+    let floor_ram_mb = lease.min_ram_mb.unwrap_or(0);
     match request.answer {
-        ResizeAnswer::More => {
-            let wanted = request.cores.unwrap_or_else(|| lease.asked_profile().cores);
-            if f64::from(wanted) <= f64::from(current) + EPSILON {
-                return Err(AppError::Validation(format!(
-                    "lease {} already holds {current} cores; ask for more than that",
-                    lease.id.0
-                )));
-            }
+        ResizeAnswer::More => Ok(Plan {
+            to: more(lease, &request)?,
+            cause: ResizeCause::AskedMore,
+            hold: ResizeHold::Held,
+        }),
+        ResizeAnswer::Keep => {
+            let last = last_measured_resize(lease);
+            let from_ram_mb = last.and_then(|resize| resize.from_ram_mb);
             Ok(Plan {
-                to_cores: Some(wanted),
-                cause: ResizeCause::AskedMore,
+                to: Size {
+                    cores: last.map(|resize| resize.from_cores.max(floor_cores)),
+                    ram_mb: from_ram_mb.map(|mb| mb.max(floor_ram_mb)),
+                },
+                cause: ResizeCause::Kept,
                 hold: ResizeHold::Held,
             })
         }
-        ResizeAnswer::Keep => Ok(Plan {
-            to_cores: last_measured_resize(lease).map(|resize| resize.from_cores.max(floor)),
-            cause: ResizeCause::Kept,
-            hold: ResizeHold::Held,
-        }),
         ResizeAnswer::Pin => Ok(Plan {
-            to_cores: pin.map(|pin| pin.cores.max(floor)),
+            to: Size {
+                cores: pin.map(|pin| pin.cores.max(floor_cores)),
+                ram_mb: pin
+                    .and_then(|pin| pin.ram_mb)
+                    .map(|mb| mb.max(floor_ram_mb)),
+            },
             cause: ResizeCause::Pinned,
             // A run already held for good keeps that hold.
             hold: match lease.resize_hold {
@@ -187,6 +189,22 @@ fn plan(lease: &Lease, request: AnswerRequest, pin: Option<&ResizePin>) -> Resul
             "this allotd does not know that answer".to_owned(),
         )),
     }
+}
+
+/// The size `more` grows `lease` to: what `request` names, else what the lease asked for. A
+/// resource already that large stays as it is, as long as the other one grows.
+fn more(lease: &Lease, request: &AnswerRequest) -> Result<Size, AppError> {
+    let (held, asked) = (lease.profile, lease.asked_profile());
+    let above = |cores: &f32| f64::from(*cores) > f64::from(held.cores) + EPSILON;
+    let cores = Some(request.cores.unwrap_or(asked.cores)).filter(above);
+    let ram_mb = Some(request.ram_mb.unwrap_or(asked.ram_mb)).filter(|mb| *mb > held.ram_mb);
+    if cores.is_none() && ram_mb.is_none() {
+        return Err(AppError::Validation(format!(
+            "lease {} already holds {} cores and {} MB of RAM; ask for more than that",
+            lease.id.0, held.cores, held.ram_mb
+        )));
+    }
+    Ok(Size { cores, ram_mb })
 }
 
 /// The newest resize allotd made from what `lease` measured, which `keep` undoes.

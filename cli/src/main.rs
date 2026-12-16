@@ -142,7 +142,8 @@ Examples:
         json: bool,
     },
     /// Answer allotd's resize of a running lease, whichever session holds it: ask for more
-    /// cores, keep the size it had, or pin its job's size. The session is told of any resize.
+    /// cores and RAM, keep the size it had, or pin its job's size. The session is told of any
+    /// resize.
     #[command(after_help = "Examples:
   allot answer 12 more --cores 10
   allot answer 12 keep
@@ -156,12 +157,15 @@ Examples:
         /// asked for).
         #[arg(long, value_name = "N")]
         cores: Option<f32>,
+        /// The same for RAM, in MB.
+        #[arg(long, value_name = "MB")]
+        ram_mb: Option<u64>,
         /// Print allotd's response as JSON.
         #[arg(long)]
         json: bool,
     },
     /// List the jobs whose size is pinned, or pin or unpin one. A pinned job's leases reserve
-    /// the pinned cores and are never lowered.
+    /// the pinned cores and RAM and are never lowered.
     #[command(after_help = "Examples:
   allot pins
   allot pins set 'cargo test|/home/me/app' 6
@@ -382,6 +386,10 @@ enum PinsAction {
         job: String,
         /// The cores its leases reserve.
         cores: f32,
+        /// The RAM its leases reserve, in MB (default: what the pin has, or none, which leaves
+        /// RAM to the request and its history).
+        #[arg(long, value_name = "MB")]
+        ram_mb: Option<u64>,
     },
     /// Unpin a job, so its leases are resized again.
     Remove {
@@ -439,11 +447,12 @@ fn main() -> ExitCode {
             id,
             answer,
             cores,
+            ram_mb,
             json,
-        } => answers::answer(id, answer, cores, json),
+        } => answers::answer(id, answer, cores, ram_mb, json),
         Command::Pins { action, json } => match action {
             None => answers::pins(json),
-            Some(PinsAction::Set { job, cores }) => answers::set_pin(&job, cores),
+            Some(PinsAction::Set { job, cores, ram_mb }) => answers::set_pin(&job, cores, ram_mb),
             Some(PinsAction::Remove { job }) => answers::remove_pin(&job),
         },
         Command::Guard { lease, command } => std::process::exit(guarded::guard(lease, &command)),

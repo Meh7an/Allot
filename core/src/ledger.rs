@@ -17,9 +17,9 @@
 //!
 //! A running normal lease with a minimum may also be resized: lowered to what it measures by
 //! [`crate::resize`], never below its `min_cores`, so the room it gave back goes to the queue on
-//! the next tick; or grown back toward its asked cores when it uses more than it holds, into
-//! room free now that the queue head does not wait for ([`Ledger::grow`]). Benchmarks are never
-//! resized.
+//! the next tick; or grown back toward the cores and RAM it asked for when it uses more than it
+//! holds, into room free now that the queue head does not wait for ([`Ledger::resize`]).
+//! Benchmarks are never resized.
 //!
 //! A benchmark drains the machine and then runs alone, with two exceptions for normal leases.
 //! A low-impact one ([`JobProfile::is_low_impact`]) runs beside a benchmark at any stage and
@@ -37,7 +37,7 @@ use allot_shared::{
 };
 
 use crate::{
-    admission::{self, Extra, Minimum, Room, Running},
+    admission::{self, Extra, Minimum, RAM_STEP_MB, Room, Running},
     benchmark::{Quiet, QuietLimits, QuietWindow},
     meter::{MeteredRun, RunMeter, ScopeUsage},
 };
@@ -139,6 +139,23 @@ pub struct Released {
     /// Holder usage and noise of the run; `None` for a lease released while queued and when
     /// no sample arrived while it was active.
     pub run: Option<MeteredRun>,
+}
+
+/// The cores and RAM a resize goes to or was measured at; `None` is a resource it leaves alone
+/// or did not measure.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Size {
+    /// Logical cores.
+    pub cores: Option<f32>,
+    /// Physical memory.
+    pub ram_mb: Option<u64>,
+}
+
+/// What a running lease may grow by.
+#[derive(Debug, Clone, Copy)]
+struct GrowthRoom {
+    cores: f64,
+    ram_mb: f64,
 }
 
 /// Queued and active leases, in the order they were enqueued.
@@ -375,129 +392,130 @@ impl Ledger {
         Ok(lease)
     }
 
-    /// Resizes the active lease `id` to `to_cores` while it runs and returns the record to
-    /// persist. Its asked and minimum cores stay as they were; the next tick sees the new size.
+    /// Resizes the active lease `id` toward `to` for what it `measured`, as [`crate::resize`]
+    /// proposes, and returns the record to persist, or `None` when its size stays. Its asked and
+    /// minimum sizes stay as they were; the next tick sees the new size.
+    ///
+    /// A resource `to` puts below the reservation goes there at once. One it puts above grows as
+    /// far as the room allows, never past what the lease asked for: it takes what its session
+    /// already uses beyond its reservation, which admission counts already, and of the rest only
+    /// what is free now once each queued lease that may start has its share. When it still runs
+    /// at the time the queue head is planned to start, it takes no more than the head leaves
+    /// then, as a backfilled lease may; a lease past its expected end is taken to run on. What
+    /// the room limits is rounded down as a shrunk grant is.
+    ///
+    /// One record carries both resources. Its cause is [`ResizeCause::MeasuredAbove`] when
+    /// either grew, else [`ResizeCause::MeasuredBelow`].
     ///
     /// # Errors
     ///
     /// [`LedgerError::NotFound`], [`LedgerError::NotActive`], or
-    /// [`LedgerError::NotResizable`] for a benchmark, a lease with no minimum, a size below its
-    /// minimum, or its current size.
+    /// [`LedgerError::NotResizable`] for a benchmark, a lease with no minimum, or a size below
+    /// its minimum.
     pub fn resize(
         &mut self,
         id: LeaseId,
-        to_cores: f32,
-        cause: ResizeCause,
-        measured_cores: Option<f32>,
+        to: &Size,
+        measured: &Size,
+        snapshot: &Snapshot,
         now_ms: i64,
-    ) -> Result<LeaseResize, LedgerError> {
+    ) -> Result<Option<LeaseResize>, LedgerError> {
+        let lease = self.tracked(id)?;
+        let (asked, held) = (lease.asked_profile(), lease.profile);
+        let to = Size {
+            cores: to.cores.map(|cores| cores.min(asked.cores.max(held.cores))),
+            ram_mb: to.ram_mb.map(|mb| mb.min(asked.ram_mb.max(held.ram_mb))),
+        };
+        self.resize_to(id, &to, None, measured, snapshot, now_ms)
+    }
+
+    /// [`Ledger::resize`] for an answer to a resize, recorded with its `cause`: it may grow the
+    /// lease past what it asked for, into the same room.
+    ///
+    /// # Errors
+    ///
+    /// As [`Ledger::resize`].
+    pub fn resize_for_answer(
+        &mut self,
+        id: LeaseId,
+        to: &Size,
+        cause: ResizeCause,
+        snapshot: &Snapshot,
+        now_ms: i64,
+    ) -> Result<Option<LeaseResize>, LedgerError> {
+        self.resize_to(id, to, Some(cause), &Size::default(), snapshot, now_ms)
+    }
+
+    /// Resizes the active lease `id` toward `to` as far as the room allows; without a `cause`
+    /// the record names the measurement that moved it.
+    fn resize_to(
+        &mut self,
+        id: LeaseId,
+        to: &Size,
+        cause: Option<ResizeCause>,
+        measured: &Size,
+        snapshot: &Snapshot,
+        now_ms: i64,
+    ) -> Result<Option<LeaseResize>, LedgerError> {
         let index = self.index(id)?;
         let lease = &mut self.leases[index];
         if lease.state != LeaseState::Active {
             return Err(LedgerError::NotActive(id));
         }
-        let from_cores = lease.profile.cores;
+        let from = lease.profile;
+        let cores = to
+            .cores
+            .filter(|cores| (f64::from(*cores) - f64::from(from.cores)).abs() > EPSILON)
+            .unwrap_or(from.cores);
+        let ram_mb = to.ram_mb.unwrap_or(from.ram_mb);
         let allowed = lease.kind == LeaseKind::Normal
             && lease
                 .min_cores
-                .is_some_and(|min_cores| to_cores >= min_cores)
-            && to_cores.to_bits() != from_cores.to_bits();
+                .is_some_and(|min_cores| to.cores.is_none() || cores >= min_cores)
+            && (to.ram_mb.is_none() || ram_mb >= lease.min_ram_mb.unwrap_or(0));
         if !allowed {
             return Err(LedgerError::NotResizable(id));
         }
-        let resize = LeaseResize {
-            at_ms: now_ms,
-            from_cores,
-            to_cores,
-            cause,
-            measured_cores,
-            from_ram_mb: None,
-            to_ram_mb: None,
-            measured_ram_mb: None,
-        };
-        lease.profile.cores = to_cores;
-        lease.resizes.push(resize);
-        Ok(resize)
-    }
 
-    /// Grows the active lease `id` toward `wanted_cores` while it runs, as far as the room
-    /// allows, and returns the record to persist, or `None` when the room leaves it nothing.
-    ///
-    /// It takes what its session already uses beyond its reservation, which admission counts
-    /// already, and of the rest only what is free now once each queued lease that may start
-    /// has its share. When it still runs at the time the queue head is planned to start, it
-    /// takes no more than the head leaves then, as a backfilled lease may; a lease past its
-    /// expected end is taken to run on. The size is rounded down to a tenth, as a shrunk grant
-    /// is, and never passes the asked cores.
-    ///
-    /// # Errors
-    ///
-    /// [`LedgerError::NotFound`], [`LedgerError::NotActive`], or
-    /// [`LedgerError::NotResizable`] for a benchmark, a lease with no minimum, or a size not
-    /// above its reservation once capped at its asked cores.
-    pub fn grow(
-        &mut self,
-        id: LeaseId,
-        wanted_cores: f32,
-        measured_cores: Option<f32>,
-        snapshot: &Snapshot,
-        now_ms: i64,
-    ) -> Result<Option<LeaseResize>, LedgerError> {
-        let asked_cores = self.tracked(id)?.asked_profile().cores;
-        self.grow_by(
-            id,
-            wanted_cores.min(asked_cores),
-            ResizeCause::MeasuredAbove,
-            measured_cores,
-            snapshot,
-            now_ms,
-        )
-    }
-
-    /// Grows the active lease `id` toward `wanted_cores` for an answer to a resize, taking room
-    /// as [`Ledger::grow`] does but past its asked cores if the answer wants that.
-    ///
-    /// # Errors
-    ///
-    /// As [`Ledger::grow`]: [`LedgerError::NotResizable`] for a size not above the reservation.
-    pub fn grow_for_answer(
-        &mut self,
-        id: LeaseId,
-        wanted_cores: f32,
-        cause: ResizeCause,
-        snapshot: &Snapshot,
-        now_ms: i64,
-    ) -> Result<Option<LeaseResize>, LedgerError> {
-        self.grow_by(id, wanted_cores, cause, None, snapshot, now_ms)
-    }
-
-    fn grow_by(
-        &mut self,
-        id: LeaseId,
-        wanted_cores: f32,
-        cause: ResizeCause,
-        measured_cores: Option<f32>,
-        snapshot: &Snapshot,
-        now_ms: i64,
-    ) -> Result<Option<LeaseResize>, LedgerError> {
-        let lease = self.tracked(id)?;
-        if lease.state != LeaseState::Active {
-            return Err(LedgerError::NotActive(id));
+        // Lowered before the room is measured, so one resource does not grow into room that a
+        // queued lease can start in once the other is lowered.
+        lease.profile.cores = from.cores.min(cores);
+        lease.profile.ram_mb = from.ram_mb.min(ram_mb);
+        if cores > from.cores || ram_mb > from.ram_mb {
+            let room = self.growth_room(&self.leases[index], snapshot, now_ms);
+            let profile = &mut self.leases[index].profile;
+            if cores > from.cores {
+                profile.cores = grown_cores(from.cores, cores, room.cores);
+            }
+            if ram_mb > from.ram_mb {
+                profile.ram_mb = grown_ram(from.ram_mb, ram_mb, room.ram_mb);
+            }
         }
-        let from_cores = lease.profile.cores;
-        let allowed = lease.kind == LeaseKind::Normal
-            && lease.min_cores.is_some()
-            && f64::from(wanted_cores) > f64::from(from_cores) + EPSILON;
-        if !allowed {
-            return Err(LedgerError::NotResizable(id));
-        }
-        let limit = f64::from(from_cores) + self.growth_room(lease, snapshot, now_ms);
-        let to_cores = floor_to_tenth(limit).min(wanted_cores);
-        if f64::from(to_cores) <= f64::from(from_cores) + EPSILON {
+
+        let lease = &mut self.leases[index];
+        let held = lease.profile;
+        let cores_changed = held.cores.to_bits() != from.cores.to_bits();
+        let ram_changed = held.ram_mb != from.ram_mb;
+        if !cores_changed && !ram_changed {
             return Ok(None);
         }
-        self.resize(id, to_cores, cause, measured_cores, now_ms)
-            .map(Some)
+        let grew = held.cores > from.cores || held.ram_mb > from.ram_mb;
+        let resize = LeaseResize {
+            at_ms: now_ms,
+            from_cores: from.cores,
+            to_cores: held.cores,
+            cause: cause.unwrap_or(if grew {
+                ResizeCause::MeasuredAbove
+            } else {
+                ResizeCause::MeasuredBelow
+            }),
+            measured_cores: measured.cores.filter(|_| cores_changed),
+            from_ram_mb: ram_changed.then_some(from.ram_mb),
+            to_ram_mb: ram_changed.then_some(held.ram_mb),
+            measured_ram_mb: measured.ram_mb.filter(|_| ram_changed),
+        };
+        lease.resizes.push(resize);
+        Ok(Some(resize))
     }
 
     /// Puts `hold` on the active lease `id`, which the resize watch then follows, and returns
@@ -516,23 +534,30 @@ impl Ledger {
         Ok(lease)
     }
 
-    /// The cores the active `lease` may grow by now, per [`Ledger::grow`].
-    fn growth_room(&self, lease: &Lease, snapshot: &Snapshot, now_ms: i64) -> f64 {
+    /// What the active `lease` may grow by now, per [`Ledger::resize`].
+    fn growth_room(&self, lease: &Lease, snapshot: &Snapshot, now_ms: i64) -> GrowthRoom {
         let active = self.active();
         let own = active
             .iter()
             .position(|other| other.id == lease.id)
             .and_then(|at| admission::extras(snapshot, &active).get(at).copied())
-            .map_or(0.0, |extra| extra.overrun_cores);
+            .unwrap_or_default();
         let (_, pass) = self.plan_pass(snapshot, now_ms, &self.queued_candidates());
-        let mut free = pass.room.cores.max(0.0);
+        let mut free = GrowthRoom {
+            cores: pass.room.cores.max(0.0),
+            ram_mb: pass.room.ram_mb.max(0.0),
+        };
         if let Hold::Shadow { at_ms, spare, .. } = &pass.hold {
             let ends_ms = Running::of(lease).end_ms;
             if ends_ms <= now_ms || ends_ms > *at_ms {
-                free = free.min(spare.cores.max(0.0));
+                free.cores = free.cores.min(spare.cores.max(0.0));
+                free.ram_mb = free.ram_mb.min(spare.ram_mb.max(0.0));
             }
         }
-        own + free
+        GrowthRoom {
+            cores: own.overrun_cores + free.cores,
+            ram_mb: own.overrun_ram_mb + free.ram_mb,
+        }
     }
 
     /// Hands the usage of active leases' cgroups to their meters, for the next sample they
@@ -1175,6 +1200,28 @@ fn lease_minimum(lease: &Lease) -> Minimum {
 /// stays 4.0.
 fn floor_to_tenth(cores: f64) -> f32 {
     (((cores + EPSILON) * 10.0).floor() / 10.0) as f32
+}
+
+/// The cores a lease on `from` grows to with `room` to grow into: `wanted`, or as much as fits
+/// rounded down to a tenth, and `from` when that leaves nothing.
+fn grown_cores(from: f32, wanted: f32, room: f64) -> f32 {
+    let to = floor_to_tenth(f64::from(from) + room).min(wanted);
+    if f64::from(to) > f64::from(from) + EPSILON {
+        to
+    } else {
+        from
+    }
+}
+
+/// [`grown_cores`] for RAM in MB, rounded down to [`RAM_STEP_MB`].
+fn grown_ram(from: u64, wanted: u64, room: f64) -> u64 {
+    // The cast drops the fraction; a room is never negative.
+    let limit = from.saturating_add((room + EPSILON) as u64);
+    if wanted <= limit {
+        wanted
+    } else {
+        (limit / RAM_STEP_MB * RAM_STEP_MB).max(from)
+    }
 }
 
 /// "granted 3.8 of 4.0 cores and 2.0 of 4.0 GB RAM" when `granted` shrank a request for
@@ -2759,6 +2806,20 @@ mod tests {
         assert_eq!(lease.granted_profile().ram_mb, 6_144);
     }
 
+    fn cores(cores: f32) -> Size {
+        Size {
+            cores: Some(cores),
+            ram_mb: None,
+        }
+    }
+
+    fn ram(ram_mb: u64) -> Size {
+        Size {
+            cores: None,
+            ram_mb: Some(ram_mb),
+        }
+    }
+
     /// An 8-core normal lease that may go down to 2 cores, granted at 0 ms.
     fn granted_lowerable(ledger: &mut Ledger) {
         ledger
@@ -2779,13 +2840,8 @@ mod tests {
         assert!(granted(&ledger.tick(300_000, &idle(), &alive())).is_empty());
 
         let resize = ledger
-            .resize(
-                LeaseId(1),
-                3.5,
-                ResizeCause::MeasuredBelow,
-                Some(2.6),
-                300_500,
-            )
+            .resize(LeaseId(1), &cores(3.5), &cores(2.6), &idle(), 300_500)
+            .unwrap()
             .unwrap();
         assert_eq!(
             resize,
@@ -2812,25 +2868,19 @@ mod tests {
 
     #[test]
     fn test_resize_refuses_benchmarks_missing_minimums_and_sizes_below_them() {
-        let resize = |ledger: &mut Ledger, to_cores| {
-            ledger.resize(
-                LeaseId(1),
-                to_cores,
-                ResizeCause::MeasuredBelow,
-                None,
-                1_000,
-            )
+        let resize = |ledger: &mut Ledger, to| {
+            let done = ledger.resize(LeaseId(1), &cores(to), &Size::default(), &idle(), 1_000)?;
+            Ok(done.map(|done| done.to_cores))
         };
         let mut ledger = Ledger::new(settings());
         granted_lowerable(&mut ledger);
         let refused = Err(LedgerError::NotResizable(LeaseId(1)));
         assert_eq!(resize(&mut ledger, 1.5), refused);
-        assert_eq!(resize(&mut ledger, 8.0), refused);
-        assert_eq!(resize(&mut ledger, 2.0).map(|done| done.to_cores), Ok(2.0));
-        assert_eq!(
-            resize(&mut ledger, 2.0).unwrap_err(),
-            LedgerError::NotResizable(LeaseId(1))
-        );
+        // The size it has already: nothing to record.
+        assert_eq!(resize(&mut ledger, 8.0), Ok(None));
+        assert_eq!(resize(&mut ledger, 2.0), Ok(Some(2.0)));
+        assert_eq!(resize(&mut ledger, 2.0), Ok(None));
+        assert_eq!(ledger.leases()[0].resizes.len(), 1);
 
         let mut ledger = Ledger::new(settings());
         let mut bench = shrinkable(1, profile(8.0, 1_000), 2.0, 0);
@@ -2852,10 +2902,10 @@ mod tests {
         ledger
             .enqueue(shrinkable(2, timed(8.0, 300), 8.0, 0))
             .unwrap();
-        let queued = ledger.resize(LeaseId(2), 4.0, ResizeCause::MeasuredBelow, None, 1_000);
-        assert_eq!(queued, Err(LedgerError::NotActive(LeaseId(2))));
-        let unknown = ledger.resize(LeaseId(9), 4.0, ResizeCause::MeasuredBelow, None, 1_000);
-        assert_eq!(unknown, Err(LedgerError::NotFound(LeaseId(9))));
+        let mut other =
+            |id| ledger.resize(LeaseId(id), &cores(4.0), &Size::default(), &idle(), 1_000);
+        assert_eq!(other(2), Err(LedgerError::NotActive(LeaseId(2))));
+        assert_eq!(other(9), Err(LedgerError::NotFound(LeaseId(9))));
     }
 
     /// [`shrinkable`], held by `session`.
@@ -2883,7 +2933,7 @@ mod tests {
     fn grow(ledger: &mut Ledger, id: i64, wanted: f32, used: f32, now_ms: i64) -> Option<f32> {
         let sample = using(now_ms, &[("a", used)]);
         ledger
-            .grow(LeaseId(id), wanted, Some(used), &sample, now_ms)
+            .resize(LeaseId(id), &cores(wanted), &cores(used), &sample, now_ms)
             .unwrap()
             .map(|resize| resize.to_cores)
     }
@@ -2905,7 +2955,7 @@ mod tests {
         // It uses 7 cores; the watch wants 9.5, but it asked for 8.
         let sample = using(300_000, &[("a", 7.0)]);
         let resize = ledger
-            .grow(LeaseId(2), 9.5, Some(7.0), &sample, 300_000)
+            .resize(LeaseId(2), &cores(9.5), &cores(7.0), &sample, 300_000)
             .unwrap()
             .unwrap();
         assert!(approx(resize.from_cores, 4.4), "{resize:?}");
@@ -2920,36 +2970,33 @@ mod tests {
     }
 
     #[test]
-    fn test_grow_for_answer_passes_the_asked_cores_as_far_as_the_room_allows() {
+    fn test_resize_for_answer_passes_the_asked_cores_as_far_as_the_room_allows() {
         let mut ledger = Ledger::new(settings());
         ledger
             .enqueue(shrinkable_in(1, "a", timed(8.0, 3_600), 2.0))
             .unwrap();
         ledger.tick(0, &idle(), &alive());
 
-        let resize = ledger
-            .grow_for_answer(LeaseId(1), 12.0, ResizeCause::AskedMore, &idle(), 1_000)
-            .unwrap()
-            .unwrap();
+        let mut ask = |to| {
+            ledger.resize_for_answer(
+                LeaseId(1),
+                &cores(to),
+                ResizeCause::AskedMore,
+                &idle(),
+                1_000,
+            )
+        };
+        let resize = ask(12.0).unwrap().unwrap();
         assert_eq!(
             (resize.from_cores, resize.to_cores, resize.cause),
             (8.0, 12.0, ResizeCause::AskedMore)
         );
         assert_eq!(resize.measured_cores, None);
         // 14.4 usable cores: the rest of an ask for 20 is not there.
-        let resize = ledger
-            .grow_for_answer(LeaseId(1), 20.0, ResizeCause::AskedMore, &idle(), 2_000)
-            .unwrap()
-            .unwrap();
+        let resize = ask(20.0).unwrap().unwrap();
         assert!(approx(resize.to_cores, 14.4), "{resize:?}");
-        assert_eq!(
-            ledger.grow_for_answer(LeaseId(1), 20.0, ResizeCause::AskedMore, &idle(), 3_000),
-            Ok(None)
-        );
-        assert_eq!(
-            ledger.grow_for_answer(LeaseId(1), 5.0, ResizeCause::Kept, &idle(), 3_000),
-            Err(LedgerError::NotResizable(LeaseId(1)))
-        );
+        assert_eq!(ask(20.0), Ok(None));
+        assert_eq!(ask(1.0), Err(LedgerError::NotResizable(LeaseId(1))));
         assert_eq!(ledger.leases()[0].asked_cores, Some(8.0));
     }
 
@@ -2983,15 +3030,7 @@ mod tests {
             .enqueue(shrinkable_in(1, "a", timed(8.0, 3_600), 2.0))
             .unwrap();
         ledger.tick(0, &idle(), &alive());
-        ledger
-            .resize(
-                LeaseId(1),
-                3.5,
-                ResizeCause::MeasuredBelow,
-                Some(2.6),
-                300_000,
-            )
-            .unwrap();
+        assert_eq!(grow(&mut ledger, 1, 3.5, 2.5, 300_000), Some(3.5));
         // 5 cores used: 1.5 beyond its 3.5, and 9.4 of the 14.4 still free.
         assert_eq!(grow(&mut ledger, 1, 6.5, 5.0, 420_000), Some(6.5));
         assert_eq!(ledger.leases()[0].resizes.len(), 2);
@@ -3031,15 +3070,7 @@ mod tests {
             .enqueue(shrinkable_in(2, "a", timed(8.0, a_secs), 2.0))
             .unwrap();
         assert_eq!(granted(&ledger.tick(0, &idle(), &alive())), [1, 2]);
-        ledger
-            .resize(
-                LeaseId(2),
-                3.0,
-                ResizeCause::MeasuredBelow,
-                Some(2.0),
-                1_000,
-            )
-            .unwrap();
+        assert_eq!(grow(&mut ledger, 2, 3.0, 2.0, 1_000), Some(3.0));
         ledger
             .enqueue(Lease {
                 requested_at_ms: 2_000,
@@ -3078,19 +3109,15 @@ mod tests {
     }
 
     #[test]
-    fn test_grow_refuses_benchmarks_missing_minimums_and_sizes_not_above_it() {
-        let grow_to =
-            |ledger: &mut Ledger, wanted| ledger.grow(LeaseId(1), wanted, None, &idle(), 1_000);
+    fn test_resize_never_grows_past_the_asked_size_or_without_a_minimum() {
+        let grow_to = |ledger: &mut Ledger, wanted| {
+            ledger.resize(LeaseId(1), &cores(wanted), &Size::default(), &idle(), 1_000)
+        };
         let refused = Err(LedgerError::NotResizable(LeaseId(1)));
         let mut ledger = Ledger::new(settings());
         granted_lowerable(&mut ledger);
-        // Granted all 8 it asked for: nothing above it is allowed.
-        assert_eq!(grow_to(&mut ledger, 9.0), refused);
-        ledger
-            .resize(LeaseId(1), 4.0, ResizeCause::MeasuredBelow, None, 1_000)
-            .unwrap();
-        assert_eq!(grow_to(&mut ledger, 4.0), refused);
-        assert_eq!(grow_to(&mut ledger, 3.0), refused);
+        // Granted all 8 it asked for.
+        assert_eq!(grow_to(&mut ledger, 9.0), Ok(None));
 
         let mut ledger = Ledger::new(settings());
         let mut bench = shrinkable(1, profile(8.0, 1_000), 2.0, 0);
@@ -3106,16 +3133,225 @@ mod tests {
         ledger.enqueue(old).unwrap();
         ledger.tick(0, &idle(), &alive());
         assert_eq!(grow_to(&mut ledger, 8.0), refused);
+    }
 
+    /// Lease 2, which asked for 8,192 MB and may run on 2,048, on the 6,144 MB lease 1 left it
+    /// at 1 s.
+    fn shrunk_to_6_gb(est_secs: u64) -> Ledger {
+        let mut ledger = short_of_ram(2.0);
+        ledger
+            .enqueue(Lease {
+                holder: holder("a"),
+                ..ram_shrinkable(2, 8_192, 2_048, est_secs)
+            })
+            .unwrap();
+        assert_eq!(granted(&ledger.tick(1_000, &idle(), &alive())), [2]);
+        assert_eq!(ram_of(&ledger, 2), 6_144);
+        ledger
+    }
+
+    /// A sample at `now_ms` in which session `a` holds `ram_mb` and nothing else runs.
+    fn holding(now_ms: i64, ram_mb: u64) -> Snapshot {
+        let mut usage = session_usage("a", 0.0);
+        usage.usage.ram_mb = ram_mb;
+        Snapshot {
+            taken_at_ms: now_ms,
+            sessions: vec![usage],
+            ..snapshot(0.0, ram_mb, None)
+        }
+    }
+
+    /// Proposes `wanted` MB for lease 2, measured at `used` MB.
+    fn grow_ram(ledger: &mut Ledger, wanted: u64, used: u64) -> Option<LeaseResize> {
+        let sample = holding(300_000, used);
+        ledger
+            .resize(LeaseId(2), &ram(wanted), &ram(used), &sample, 300_000)
+            .unwrap()
+    }
+
+    #[test]
+    fn test_resize_grows_a_ram_shrunk_lease_back_and_leaves_its_cores_alone() {
+        let mut ledger = shrunk_to_6_gb(3_600);
+        ledger.release(LeaseId(1), &session("x"), 2_000).unwrap();
+
+        // It holds 7,000 MB; the watch wants 8,960, but it asked for 8,192.
+        let resize = grow_ram(&mut ledger, 8_960, 7_000).unwrap();
+        assert_eq!(
+            (resize.from_ram_mb, resize.to_ram_mb, resize.measured_ram_mb),
+            (Some(6_144), Some(8_192), Some(7_000))
+        );
+        assert_eq!(
+            (resize.from_cores, resize.to_cores, resize.measured_cores),
+            (2.0, 2.0, None)
+        );
+        assert_eq!(resize.cause, ResizeCause::MeasuredAbove);
+        let lease = &ledger.leases()[0];
+        assert_eq!((lease.profile.cores, lease.profile.ram_mb), (2.0, 8_192));
+        assert_eq!(lease.resizes, [resize]);
+        // Its expected end and its history still know what it started on.
+        assert_eq!(lease.granted_profile().ram_mb, 6_144);
+        assert_eq!(lease.asked_profile().ram_mb, 8_192);
+    }
+
+    #[test]
+    fn test_resize_grows_ram_in_whole_steps_into_what_is_free() {
+        // 29,491 usable MB less 23,200 and 6,144 leave 147 free, which its own 856 MB of
+        // overrun take: it may reach the 7,000 it holds, which is 6,912 in whole steps.
+        let mut ledger = shrunk_to_6_gb(3_600);
+        let resize = grow_ram(&mut ledger, 8_192, 7_000).unwrap();
+        assert_eq!(resize.to_ram_mb, Some(6_912));
+        // At 6,200 MB there is no whole step to take.
+        let mut ledger = shrunk_to_6_gb(3_600);
+        assert_eq!(grow_ram(&mut ledger, 7_936, 6_200), None);
+        assert!(ledger.leases()[1].resizes.is_empty());
+    }
+
+    #[test]
+    fn test_resize_never_grows_ram_into_what_the_queue_head_waits_for() {
+        // Lease 1 gives its 12,000 MB back at 300 s, when the 22,500 of lease 3 fit beside the
+        // 6,144 of lease 2 with 847 to spare. If lease 2 still runs then it may take three
+        // steps of those, though 11,347 are free now.
+        let grown = |est_secs| {
+            let mut ledger = Ledger::new(settings());
+            let first = queued_lease(1, "x", profile(2.0, 12_000), LeaseKind::Normal, 0);
+            ledger.enqueue(first).unwrap();
+            let lease = Lease {
+                holder: holder("a"),
+                ..ram_shrinkable(2, 8_192, 2_048, est_secs)
+            };
+            ledger.enqueue(lease).unwrap();
+            assert_eq!(granted(&ledger.tick(0, &idle(), &alive())), [1, 2]);
+            ledger
+                .resize(LeaseId(2), &ram(6_144), &ram(4_000), &idle(), 1_000)
+                .unwrap();
+            let head = queued_lease(3, "c", profile(2.0, 22_500), LeaseKind::Normal, 2_000);
+            ledger.enqueue(head).unwrap();
+            let sample = holding(10_000, 6_144);
+            assert!(granted(&ledger.tick(10_000, &sample, &alive())).is_empty());
+            ledger
+                .resize(LeaseId(2), &ram(8_192), &ram(6_300), &sample, 10_000)
+                .unwrap()
+                .and_then(|resize| resize.to_ram_mb)
+        };
+        assert_eq!(grown(3_600), Some(6_912));
+        // Ending before the head starts, it takes what is free until then.
+        assert_eq!(grown(100), Some(8_192));
+    }
+
+    #[test]
+    fn test_resize_changes_both_resources_in_one_record() {
+        let mut ledger = short_of_ram(10.0);
+        ledger
+            .enqueue(Lease {
+                asked_ram_mb: Some(8_192),
+                min_ram_mb: Some(2_048),
+                ..shrinkable_in(2, "a", profile(4.0, 8_192), 1.0)
+            })
+            .unwrap();
+        assert_eq!(granted(&ledger.tick(1_000, &idle(), &alive())), [2]);
+        ledger.release(LeaseId(1), &session("x"), 2_000).unwrap();
+
+        let mut resize = |to_cores, to_ram_mb| {
+            let to = Size {
+                cores: Some(to_cores),
+                ram_mb: Some(to_ram_mb),
+            };
+            let measured = Size {
+                cores: Some(1.5),
+                ram_mb: Some(6_300),
+            };
+            ledger
+                .resize(LeaseId(2), &to, &measured, &idle(), 300_000)
+                .unwrap()
+                .unwrap()
+        };
+        // Fewer cores and more RAM: something grew, so the cause says above.
+        let mixed = resize(2.0, 7_936);
+        assert_eq!((mixed.from_cores, mixed.to_cores), (4.0, 2.0));
+        assert_eq!(
+            (mixed.from_ram_mb, mixed.to_ram_mb),
+            (Some(6_144), Some(7_936))
+        );
+        assert_eq!(
+            (mixed.measured_cores, mixed.measured_ram_mb),
+            (Some(1.5), Some(6_300))
+        );
+        assert_eq!(mixed.cause, ResizeCause::MeasuredAbove);
+        let lower = resize(1.0, 4_096);
+        assert_eq!((lower.to_cores, lower.to_ram_mb), (1.0, Some(4_096)));
+        assert_eq!(lower.cause, ResizeCause::MeasuredBelow);
+        assert_eq!(ledger.leases()[0].resizes, [mixed, lower]);
+    }
+
+    #[test]
+    fn test_resize_lowers_before_it_grows_into_the_room() {
+        // Lease 3 needs the cores lease 2 gives up, and 4,000 MB; only then may lease 2 grow
+        // its RAM, into what lease 3 leaves.
         let mut ledger = Ledger::new(settings());
-        enqueue(&mut ledger, 1, 12.0, 300, 0);
+        ledger
+            .enqueue(Lease {
+                asked_ram_mb: Some(24_576),
+                min_ram_mb: Some(2_048),
+                ..shrinkable_in(2, "a", profile(10.0, 24_576), 2.0)
+            })
+            .unwrap();
         ledger.tick(0, &idle(), &alive());
         ledger
-            .enqueue(shrinkable(2, timed(8.0, 300), 8.0, 0))
+            .resize(LeaseId(2), &ram(20_480), &ram(9_000), &idle(), 1_000)
             .unwrap();
-        let queued = ledger.grow(LeaseId(2), 9.0, None, &idle(), 1_000);
-        assert_eq!(queued, Err(LedgerError::NotActive(LeaseId(2))));
-        let unknown = ledger.grow(LeaseId(9), 9.0, None, &idle(), 1_000);
-        assert_eq!(unknown, Err(LedgerError::NotFound(LeaseId(9))));
+        ledger
+            .enqueue(queued_lease(
+                3,
+                "c",
+                profile(8.0, 8_000),
+                LeaseKind::Normal,
+                2_000,
+            ))
+            .unwrap();
+        assert!(granted(&ledger.tick(10_000, &idle(), &alive())).is_empty());
+
+        let to = Size {
+            cores: Some(4.0),
+            ram_mb: Some(24_576),
+        };
+        let resize = ledger
+            .resize(LeaseId(2), &to, &Size::default(), &idle(), 10_000)
+            .unwrap()
+            .unwrap();
+        assert_eq!((resize.to_cores, resize.to_ram_mb), (4.0, Some(21_248)));
+        assert_eq!(granted(&ledger.tick(11_000, &idle(), &alive())), [3]);
+    }
+
+    #[test]
+    fn test_resize_refuses_ram_below_a_named_minimum() {
+        let mut ledger = shrunk_to_6_gb(3_600);
+        let mut lower = |mb| ledger.resize(LeaseId(2), &ram(mb), &Size::default(), &idle(), 2_000);
+        assert_eq!(lower(1_792), Err(LedgerError::NotResizable(LeaseId(2))));
+        let lowered = lower(2_048).unwrap().unwrap();
+        assert_eq!(lowered.to_ram_mb, Some(2_048));
+        assert_eq!(lowered.cause, ResizeCause::MeasuredBelow);
+    }
+
+    #[test]
+    fn test_resize_for_answer_grows_ram_past_what_was_asked_for() {
+        let mut ledger = shrunk_to_6_gb(3_600);
+        ledger.release(LeaseId(1), &session("x"), 2_000).unwrap();
+        let resize = ledger
+            .resize_for_answer(
+                LeaseId(2),
+                &ram(10_000),
+                ResizeCause::AskedMore,
+                &idle(),
+                3_000,
+            )
+            .unwrap()
+            .unwrap();
+        // A size that fits whole is not rounded.
+        assert_eq!(resize.to_ram_mb, Some(10_000));
+        assert_eq!(
+            (resize.cause, resize.measured_ram_mb),
+            (ResizeCause::AskedMore, None)
+        );
+        assert_eq!(ledger.leases()[0].asked_profile().ram_mb, 8_192);
     }
 }

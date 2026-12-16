@@ -233,9 +233,51 @@
               }
             },
             {
+              "key": "resize.ram_enabled",
+              "label": "Resize RAM too",
+              "help": "Lets a run that started with less RAM than it asked for take more once it needs it, from RAM that is free. RAM is never lowered.",
+              "control": {
+                "kind": "switch",
+                "default": true
+              },
+              "advanced": false,
+              "needs_restart": false,
+              "platforms": [],
+              "requires": {
+                "key": "resize.enabled",
+                "note": "Used only while resizing is on."
+              }
+            },
+            {
+              "key": "resize.ram_margin_pct",
+              "label": "RAM safety margin",
+              "help": "Added on top of the most RAM the run held when its RAM is resized.",
+              "control": {
+                "kind": "number",
+                "quantity": "percent",
+                "integer": false,
+                "default": 25.0,
+                "min": {
+                  "value": 0.0,
+                  "exclusive": false
+                },
+                "max": {
+                  "value": 100.0,
+                  "exclusive": false
+                }
+              },
+              "advanced": false,
+              "needs_restart": false,
+              "platforms": [],
+              "requires": {
+                "key": "resize.ram_enabled",
+                "note": "Used only while RAM is resized."
+              }
+            },
+            {
               "key": "resize.pins",
               "label": "Pinned jobs",
-              "help": "Every run of a pinned job reserves its cores and is never lowered. A job is pinned by answering a resize with Pin, or with allot pins set.",
+              "help": "Every run of a pinned job reserves its cores, and its RAM when the pin has any, and is never lowered. A job is pinned by answering a resize with Pin, or with allot pins set.",
               "control": {
                 "kind": "pin_list",
                 "fields": [

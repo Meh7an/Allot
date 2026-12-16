@@ -198,14 +198,15 @@ pub struct ReleaseParams {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AnswerParam {
-    /// Grow to `cores` (default: the cores the lease asked for) as far as free room allows,
-    /// and resize no more in this run, for a job about to get heavier.
+    /// Grow to `cores` and `ram_mb` (default: what the lease asked for) as far as free room
+    /// allows, and resize no more in this run, for a job about to get heavier.
     More,
     /// Go back to the size before Allot's last resize as far as the room allows, and resize no
     /// more in this run.
     Keep,
-    /// Pin this job's size at `cores` (default: the cores the lease asked for): every later run
-    /// reserves it and is never lowered, and this run takes it as far as the room allows.
+    /// Pin this job's size at `cores` and `ram_mb` (default: what the lease asked for): every
+    /// later run reserves it and is never lowered, and this run takes it as far as the room
+    /// allows.
     Pin,
 }
 
@@ -229,6 +230,9 @@ pub struct AnswerParams {
     /// For `more`, the cores to grow to; for `pin`, the cores to pin. Ignored for `keep`.
     #[serde(default)]
     pub cores: Option<f32>,
+    /// For `more`, the RAM to grow to, in MB; for `pin`, the RAM to pin. Ignored for `keep`.
+    #[serde(default)]
+    pub ram_mb: Option<u64>,
 }
 
 /// Parameters of `list_leases`.

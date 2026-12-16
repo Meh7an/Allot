@@ -269,9 +269,9 @@ pub fn shrink_lease(
     Ok(updated == 1)
 }
 
-/// Resizes lease `id` to `resize.to_cores` while it runs: stores the resize, records it in the
-/// audit trail, and raises a resized notice for the holder's session. Its asked and minimum
-/// cores stay as they were. Returns the notice, or `None` when no lease has `id`.
+/// Resizes lease `id` to the cores and RAM of `resize` while it runs: stores the resize, records
+/// it in the audit trail, and raises a resized notice for the holder's session. Its asked and
+/// minimum sizes stay as they were. Returns the notice, or `None` when no lease has `id`.
 ///
 /// Whether the resize is allowed is the ledger's decision; this only records it.
 ///
@@ -332,19 +332,19 @@ fn store_resize(
     notify: bool,
 ) -> anyhow::Result<Option<SessionNotice>> {
     let id = lease.id;
+    let to_ram_mb = resize.to_ram_mb.unwrap_or(lease.profile.ram_mb);
+    let to_ram_mb = i64::try_from(to_ram_mb).context("resized RAM is too large to store")?;
     diesel::update(leases::table.find(id.0))
-        .set(leases::cores.eq(resize.to_cores))
+        .set((
+            leases::cores.eq(resize.to_cores),
+            leases::ram_mb.eq(to_ram_mb),
+        ))
         .execute(conn)?;
     let resize_id = diesel::insert_into(lease_resizes::table)
         .values(NewResizeRow::new(id, resize)?)
         .returning(lease_resizes::id)
         .get_result::<i64>(conn)?;
-    let reason = format!(
-        "resized from {} to {} cores ({})",
-        resize.from_cores,
-        resize.to_cores,
-        resize.cause.as_str()
-    );
+    let reason = format!("resized {} ({})", resize.change(), resize.cause.as_str());
     append_event(
         conn,
         id,
@@ -1847,10 +1847,23 @@ mod tests {
             ..lowered(320_000, 8.0, 3.5)
         };
 
+        let asked_ram_mb = get_lease(&mut conn, id).unwrap().unwrap().asked_ram_mb;
+
         resize_lease(&mut conn, id, &resize).unwrap().unwrap();
 
         let lease = get_lease(&mut conn, id).unwrap().unwrap();
         assert_eq!(lease.resizes, [resize]);
+        assert_eq!((lease.profile.cores, lease.profile.ram_mb), (3.5, 2_048));
+        assert_eq!(lease.asked_ram_mb, asked_ram_mb);
+        let last = lease_events(&mut conn, id).unwrap().pop().unwrap();
+        assert_eq!(
+            last.reason,
+            "resized from 8.0 to 3.5 cores and from 5632 to 2048 MB of RAM (measured_below)"
+        );
+        // A resize of cores alone keeps the RAM.
+        resize_lease(&mut conn, id, &lowered(440_000, 3.5, 2.0)).unwrap();
+        let lease = get_lease(&mut conn, id).unwrap().unwrap();
+        assert_eq!((lease.profile.cores, lease.profile.ram_mb), (2.0, 2_048));
     }
 
     #[test]
@@ -1887,7 +1900,7 @@ mod tests {
                 320_000,
                 Some(LeaseState::Active),
                 LeaseState::Active,
-                "resized from 8 to 3.5 cores (measured_below)"
+                "resized from 8.0 to 3.5 cores (measured_below)"
             )
         );
         let pending = undelivered_session_notices(&mut conn, &SessionKey("s1".into())).unwrap();
@@ -1987,7 +2000,7 @@ mod tests {
             reasons,
             [
                 "resize hold set to held",
-                "resized from 3.5 to 8 cores (kept)"
+                "resized from 3.5 to 8.0 cores (kept)"
             ]
         );
         let pending = undelivered_session_notices(&mut conn, &SessionKey("s1".into())).unwrap();

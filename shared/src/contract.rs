@@ -1592,6 +1592,7 @@ fn test_request_fixtures_match_committed_files() {
         &AnswerRequest {
             answer: ResizeAnswer::More,
             cores: Some(10.0),
+            ram_mb: Some(10_240),
         },
     );
 }

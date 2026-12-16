@@ -393,19 +393,16 @@ pub struct ResizeConfig {
     pub ram_margin_pct: f32,
     /// The least RAM, in MB, a resize lowers a lease to.
     pub ram_floor_mb: u64,
-    /// Jobs whose size is pinned, each at most once: a lease of one reserves the pinned cores
-    /// and is never lowered. Written by the "don't ask again" answer to a resize.
+    /// Jobs whose size is pinned, each at most once: a lease of one reserves the pinned cores,
+    /// and the pinned RAM if there is any, and is never lowered. Written by the "don't ask again" answer to a resize.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<ResizePin>,
 }
 
 impl ResizeConfig {
-    /// The cores `job`, a fingerprint, is pinned to, if it is.
-    pub fn pinned_cores(&self, job: &str) -> Option<f32> {
-        self.pins
-            .iter()
-            .find(|pin| pin.job == job)
-            .map(|pin| pin.cores)
+    /// The pin of `job`, a fingerprint, if it has one.
+    pub fn pin_of(&self, job: &str) -> Option<&ResizePin> {
+        self.pins.iter().find(|pin| pin.job == job)
     }
 }
 
@@ -1179,9 +1176,10 @@ mod tests {
         let text = "[[resize.pins]]\njob = 'cargo test|e:\\app'\ncores = 6\n\n\
                     [[resize.pins]]\njob = 'pnpm build|e:\\web'\ncores = 2.5\n";
         let resize = Config::from_toml(text).unwrap().resize;
-        assert_eq!(resize.pinned_cores(r"cargo test|e:\app"), Some(6.0));
-        assert_eq!(resize.pinned_cores(r"pnpm build|e:\web"), Some(2.5));
-        assert_eq!(resize.pinned_cores(r"cargo test|e:\other"), None);
+        let pinned_cores = |job| resize.pin_of(job).map(|pin| pin.cores);
+        assert_eq!(pinned_cores(r"cargo test|e:\app"), Some(6.0));
+        assert_eq!(pinned_cores(r"pnpm build|e:\web"), Some(2.5));
+        assert_eq!(pinned_cores(r"cargo test|e:\other"), None);
         assert!(Config::from_toml("").unwrap().resize.pins.is_empty());
 
         let blank = "[[resize.pins]]\njob = ' '\ncores = 2\n";

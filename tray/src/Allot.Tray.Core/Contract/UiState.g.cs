@@ -141,6 +141,11 @@ public sealed record AnswerRequest
     /// lease's asked cores. Ignored for <c>keep</c>.
     /// </summary>
     public float? Cores { get; init; }
+
+    /// <summary>
+    /// The same for RAM, in MB; <c>null</c> takes the lease's asked RAM. Ignored for <c>keep</c>.
+    /// </summary>
+    public ulong? RamMb { get; init; }
 }
 
 /// <summary>
@@ -1449,7 +1454,7 @@ public sealed record Lease
 
     /// <summary>
     /// Every time allotd resized the lease while it ran, oldest first; empty when it never did.
-    /// <c>profile.cores</c> is the size after the newest one.
+    /// <c>profile</c> holds the cores and RAM after the newest one.
     /// </summary>
     public IReadOnlyList<LeaseResize> Resizes { get; set; } = [];
 
@@ -2087,8 +2092,8 @@ public sealed record Requirement
 public enum ResizeAnswer
 {
     /// <summary>
-    /// Grow to the cores asked for, as far as the room free now allows, and resize no more in
-    /// this run.
+    /// Grow to the cores and RAM asked for, as far as the room free now allows, and resize no
+    /// more in this run.
     /// </summary>
     [JsonStringEnumMemberName("more")]
     More,
@@ -2126,12 +2131,13 @@ public enum ResizeCause
     MeasuredBelow,
 
     /// <summary>
-    /// The lease used more than its reservation, so it grew into room that was free.
+    /// The lease used more cores or RAM than its reservation, so it grew into room that was
+    /// free. The same resize may lower the other one.
     /// </summary>
     MeasuredAbove,
 
     /// <summary>
-    /// Its holder or the user asked for more cores, which it took from room that was free.
+    /// Its holder or the user asked for more, which it took from room that was free.
     /// </summary>
     AskedMore,
 

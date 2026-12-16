@@ -19,6 +19,15 @@
         "null"
       ],
       "format": "float"
+    },
+    "ram_mb": {
+      "description": "The same for RAM, in MB; `None` takes the lease's asked RAM. Ignored for `keep`.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint64",
+      "minimum": 0
     }
   },
   "required": [
@@ -29,7 +38,7 @@
       "description": "An answer to a resize of a running lease. Leaving a resize unanswered accepts it.",
       "oneOf": [
         {
-          "description": "Grow to the cores asked for, as far as the room free now allows, and resize no more in\nthis run.",
+          "description": "Grow to the cores and RAM asked for, as far as the room free now allows, and resize no\nmore in this run.",
           "type": "string",
           "const": "more"
         },

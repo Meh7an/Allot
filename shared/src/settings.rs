@@ -402,6 +402,7 @@ fn admission(config: &Config) -> SettingsPageSpec {
 
 const RESIZE_KEY: &str = "resize.enabled";
 const RESIZE_NOTE: &str = "Used only while resizing is on.";
+const RESIZE_RAM_KEY: &str = "resize.ram_enabled";
 
 fn resize_group(resize: &ResizeConfig) -> SettingsGroupSpec {
     let step = whole(MIN_RESIZE_STEP_SECS);
@@ -475,10 +476,30 @@ fn resize_group(resize: &ResizeConfig) -> SettingsGroupSpec {
             )
             .requires(RESIZE_KEY, RESIZE_NOTE),
             setting(
+                RESIZE_RAM_KEY,
+                "Resize RAM too",
+                "Lets a run that started with less RAM than it asked for take more once it \
+                 needs it, from RAM that is free. RAM is never lowered.",
+                switch(resize.ram_enabled),
+            )
+            .requires(RESIZE_KEY, RESIZE_NOTE),
+            setting(
+                "resize.ram_margin_pct",
+                "RAM safety margin",
+                "Added on top of the most RAM the run held when its RAM is resized.",
+                number(
+                    Quantity::Percent,
+                    f64::from(resize.ram_margin_pct),
+                    Limits::percent(),
+                ),
+            )
+            .requires(RESIZE_RAM_KEY, "Used only while RAM is resized."),
+            setting(
                 "resize.pins",
                 "Pinned jobs",
-                "Every run of a pinned job reserves its cores and is never lowered. A job is \
-                 pinned by answering a resize with Pin, or with allot pins set.",
+                "Every run of a pinned job reserves its cores, and its RAM when the pin has \
+                 any, and is never lowered. A job is pinned by answering a resize with Pin, or \
+                 with allot pins set.",
                 SettingControl::PinList {
                     fields: pin_fields(),
                 },
@@ -1218,21 +1239,16 @@ mod tests {
         }
     }
 
-    /// Keys `config.toml` takes that no page shows until RAM resizing and RAM grants use them.
-    const UNSHOWN_RESIZE_KEYS: [&str; 3] = [
-        "resize.ram_enabled",
-        "resize.ram_margin_pct",
-        "resize.ram_floor_mb",
-    ];
+    /// A key `config.toml` takes that no page shows until a resize lowers RAM.
+    const UNSHOWN_RESIZE_KEY: &str = "resize.ram_floor_mb";
 
     /// Off by default and on no page until RAM resizing uses the peaks it measures.
     const UNSHOWN_WINDOWS_KEY: &str = "windows.lease_peaks";
 
-    /// [`UNSHOWN_RESIZE_KEYS`], [`UNSHOWN_WINDOWS_KEY`] and the RAM values of rows and pins,
+    /// [`UNSHOWN_RESIZE_KEY`], [`UNSHOWN_WINDOWS_KEY`] and the RAM values of rows and pins,
     /// spelled as [`config_keys`] spells them.
     fn unshown_keys(spec: &SettingsSpec) -> BTreeSet<String> {
-        let mut keys: BTreeSet<String> = UNSHOWN_RESIZE_KEYS.map(str::to_owned).into();
-        keys.insert(UNSHOWN_WINDOWS_KEY.into());
+        let mut keys = BTreeSet::from([UNSHOWN_RESIZE_KEY, UNSHOWN_WINDOWS_KEY].map(str::to_owned));
         keys.insert("resize.pins[].ram_mb".into());
         for setting in spec.settings() {
             if let SettingControl::SizeTable { rows, .. } = &setting.control {
@@ -1609,7 +1625,7 @@ mod tests {
         let section = runbook_section();
         let documented = runbook_keys(&section);
         let mut described: BTreeSet<String> = spec.settings().map(|s| s.key.clone()).collect();
-        described.extend(UNSHOWN_RESIZE_KEYS.map(str::to_owned));
+        described.insert(UNSHOWN_RESIZE_KEY.into());
         described.insert(UNSHOWN_WINDOWS_KEY.into());
         let missing: Vec<_> = described.difference(&documented).collect();
         let unknown: Vec<_> = documented.difference(&described).collect();
@@ -1642,7 +1658,7 @@ mod tests {
             let cells: Vec<&str> = line.split('|').map(str::trim).collect();
             let key = cells[1].trim_matches('`');
             let documented = cells[2];
-            if UNSHOWN_RESIZE_KEYS.contains(&key) {
+            if key == UNSHOWN_RESIZE_KEY {
                 let default = &config["resize"][key.trim_start_matches("resize.")];
                 // TOML keeps the point of a whole float, which the table leaves out.
                 let expected = default.to_string();
@@ -1669,11 +1685,7 @@ mod tests {
             .filter(|setting| setting.key.starts_with("resize."))
             .filter(|setting| !matches!(setting.control, SettingControl::PinList { .. }))
             .count();
-        assert_eq!(
-            checked,
-            resize_keys + UNSHOWN_RESIZE_KEYS.len(),
-            "one runbook row per resize key"
-        );
+        assert_eq!(checked, resize_keys + 1, "one runbook row per resize key");
     }
 
     #[test]

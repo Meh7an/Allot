@@ -17,8 +17,7 @@ use allot_core::{
     unleased::{Raised, UnleasedRule, UnleasedWatch},
 };
 use allot_shared::types::{
-    BoundProcess, EndCause, Holder, JobRun, Lease, LeaseBinding, LeaseId, LeaseState, ResizeCause,
-    SessionKey,
+    BoundProcess, EndCause, Holder, JobRun, Lease, LeaseBinding, LeaseId, LeaseState, SessionKey,
 };
 use anyhow::Context;
 use tokio::sync::{mpsc, watch};
@@ -364,8 +363,8 @@ async fn release_idle(
 }
 
 /// Lowers the active leases whose use settled below their reservation for a whole window and
-/// grows those that used more than they hold into room the queue does not wait for, stores
-/// each resize with its notice, and ticks so the queue gets lowered room at once.
+/// grows those that used more cores or RAM than they hold into room the queue does not wait for,
+/// stores each resize with its notice, and ticks so the queue gets lowered room at once.
 async fn resize_running(
     state: &AppState,
     ledger: &mut Ledger,
@@ -379,27 +378,26 @@ async fn resize_running(
         ledger.leases(),
         &latest.snapshot,
         &latest.processes,
+        |id| state.memory.get(id),
         rule.as_ref(),
     );
     let now = now_ms();
     let mut resized = false;
     for proposal in proposals {
-        let (id, to_cores) = (proposal.id, proposal.to_cores);
-        let measured = Some(proposal.measured_cores);
-        let resize = if proposal.cause == ResizeCause::MeasuredAbove {
-            // A grow the room leaves no space for is checked again one interval later.
-            match ledger.grow(id, to_cores, measured, &latest.snapshot, now)? {
-                Some(resize) => resize,
-                None => continue,
-            }
-        } else {
-            ledger.resize(id, to_cores, proposal.cause, measured, now)?
+        let id = proposal.id;
+        let resize = ledger.resize(id, &proposal.to, &proposal.measured, &latest.snapshot, now)?;
+        // A grow the room leaves no space for is checked again one interval later.
+        let Some(resize) = resize else {
+            continue;
         };
         tracing::info!(
             lease = id.0,
             from_cores = resize.from_cores,
             to_cores = resize.to_cores,
-            measured_cores = proposal.measured_cores,
+            measured_cores = resize.measured_cores,
+            from_ram_mb = resize.from_ram_mb,
+            to_ram_mb = resize.to_ram_mb,
+            measured_ram_mb = resize.measured_ram_mb,
             "lease resized"
         );
         state

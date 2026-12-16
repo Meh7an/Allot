@@ -184,8 +184,8 @@ pub async fn classify(
     )?))
 }
 
-/// Pins `pin.job` at `pin.cores` in the config file, replacing an older pin of the job, and puts
-/// the result into effect. The pin goes into the file as it is now, not as allotd last read it.
+/// Writes `pin` to the config file, replacing an older pin of the job, and puts the result into
+/// effect. The pin goes into the file as it is now, not as allotd last read it.
 ///
 /// # Errors
 ///
@@ -202,7 +202,7 @@ pub(crate) async fn store_pin(state: &Shared, pin: ResizePin) -> Result<(), AppE
                 .map_err(|error| WriteError::File(error.to_string()))?;
             let mut pins = config.resize.pins;
             match pins.iter_mut().find(|old| old.job == pin.job) {
-                Some(old) => old.cores = pin.cores,
+                Some(old) => *old = pin,
                 None => pins.push(pin),
             }
             config_write::apply(&path, snapshot.revision, &[Change::SetPins { pins }])

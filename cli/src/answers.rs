@@ -7,7 +7,7 @@ use allot_shared::{
     config::{Config, ResizePin},
     config_write::{self, Change},
     paths::Paths,
-    types::{LeaseId, ResizeHold},
+    types::{LeaseId, ResizeHold, size_text},
 };
 use anyhow::{Context, bail};
 
@@ -16,13 +16,13 @@ use crate::output::print_json;
 /// An answer as the command line names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum AnswerArg {
-    /// Grow to --cores (default: what the lease asked for) as far as free room allows, and
-    /// resize no more in this run.
+    /// Grow to --cores and --ram-mb (default: what the lease asked for) as far as free room
+    /// allows, and resize no more in this run.
     More,
     /// Go back to the size before allotd's last resize, and resize no more in this run.
     Keep,
-    /// Pin the job at --cores (default: what the lease asked for): later runs reserve it and
-    /// are never lowered.
+    /// Pin the job at --cores and --ram-mb (default: what the lease asked for): later runs
+    /// reserve them and are never lowered.
     Pin,
 }
 
@@ -42,11 +42,18 @@ impl From<AnswerArg> for ResizeAnswer {
 /// # Errors
 ///
 /// Fails when allotd cannot be reached or refuses the answer.
-pub fn answer(id: i64, answer: AnswerArg, cores: Option<f32>, json: bool) -> anyhow::Result<()> {
+pub fn answer(
+    id: i64,
+    answer: AnswerArg,
+    cores: Option<f32>,
+    ram_mb: Option<u64>,
+    json: bool,
+) -> anyhow::Result<()> {
     let client = BlockingClient::discover(true)?;
     let request = AnswerRequest {
         answer: answer.into(),
         cores,
+        ram_mb,
     };
     let response = client.answer(LeaseId(id), None, &request)?;
     if json {
@@ -71,24 +78,30 @@ pub fn pins(json: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Pins `job` at `cores`, or changes its pin, through allotd.
+/// Pins `job` at `cores` and, when given, `ram_mb`, or changes its pin, through allotd. A pin
+/// keeps the RAM it has when none is given.
 ///
 /// # Errors
 ///
 /// Fails when the config file cannot be read or allotd refuses the change.
-pub fn set_pin(job: &str, cores: f32) -> anyhow::Result<()> {
+pub fn set_pin(job: &str, cores: f32, ram_mb: Option<u64>) -> anyhow::Result<()> {
+    let mut pinned_ram_mb = ram_mb;
     change_pins(|pins| {
         match pins.iter_mut().find(|pin| pin.job == job) {
-            Some(pin) => pin.cores = cores,
+            Some(pin) => {
+                pin.cores = cores;
+                pin.ram_mb = ram_mb.or(pin.ram_mb);
+                pinned_ram_mb = pin.ram_mb;
+            }
             None => pins.push(ResizePin {
                 job: job.to_owned(),
                 cores,
-                ram_mb: None,
+                ram_mb,
             }),
         }
         Ok(())
     })?;
-    anstream::println!("{job} pinned at {cores:.1} cores");
+    anstream::println!("{job} pinned at {}", size_text(cores, pinned_ram_mb));
     Ok(())
 }
 
@@ -132,18 +145,20 @@ fn change_pins(
 
 fn format_answer(response: &AnswerResponse) -> String {
     let lease = &response.lease;
-    let (id, cores) = (lease.id.0, lease.profile.cores);
+    let (id, held) = (lease.id.0, lease.profile);
     let mut text = match &response.resize {
-        Some(resize) => format!(
-            "lease {id} resized from {:.1} to {cores:.1} cores: {}\n",
-            resize.from_cores, lease.label
+        Some(resize) => format!("lease {id} resized {}: {}\n", resize.change(), lease.label),
+        None => format!(
+            "lease {id} keeps {}: {}\n",
+            size_text(held.cores, Some(held.ram_mb)),
+            lease.label
         ),
-        None => format!("lease {id} keeps {cores:.1} cores: {}\n", lease.label),
     };
     if let Some(pin) = &response.pin {
         text.push_str(&format!(
-            "pinned {} at {:.1} cores; later runs reserve it and are never lowered\n",
-            pin.job, pin.cores
+            "pinned {} at {}; later runs reserve it and are never lowered\n",
+            pin.job,
+            size_text(pin.cores, pin.ram_mb)
         ));
     } else if lease.resize_hold == Some(ResizeHold::Held) {
         text.push_str("not resized again in this run\n");
@@ -236,13 +251,13 @@ mod tests {
             pin: Some(ResizePin {
                 job: "cargo test|".into(),
                 cores: 8.0,
-                ram_mb: None,
+                ram_mb: Some(6_144),
             }),
         };
         assert_eq!(
             format_answer(&pinned),
-            "lease 42 keeps 3.5 cores: cargo test\npinned cargo test| at 8.0 cores; later runs \
-             reserve it and are never lowered\n"
+            "lease 42 keeps 3.5 cores and 4096 MB of RAM: cargo test\npinned cargo test| at 8.0 \
+             cores and 6144 MB of RAM; later runs reserve it and are never lowered\n"
         );
     }
 

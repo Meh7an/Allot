@@ -648,7 +648,7 @@ pub struct Lease {
     #[serde(default)]
     pub bindings: Vec<LeaseBinding>,
     /// Every time allotd resized the lease while it ran, oldest first; empty when it never did.
-    /// `profile.cores` is the size after the newest one.
+    /// `profile` holds the cores and RAM after the newest one.
     // Always written: schemars gives the field its default only then, which the contract
     // emitter needs.
     #[serde(default)]
@@ -719,6 +719,38 @@ pub struct LeaseResize {
     pub measured_ram_mb: Option<u64>,
 }
 
+impl LeaseResize {
+    /// `from 8.0 to 2.5 cores`, or `None` when it left the cores alone.
+    pub fn cores_change(&self) -> Option<String> {
+        (self.from_cores.to_bits() != self.to_cores.to_bits())
+            .then(|| format!("from {:.1} to {:.1} cores", self.from_cores, self.to_cores))
+    }
+
+    /// `from 5632 to 2048 MB of RAM`, or `None` when it left RAM alone.
+    pub fn ram_change(&self) -> Option<String> {
+        self.from_ram_mb
+            .zip(self.to_ram_mb)
+            .filter(|(from, to)| from != to)
+            .map(|(from, to)| format!("from {from} to {to} MB of RAM"))
+    }
+
+    /// What it changed: [`LeaseResize::cores_change`], [`LeaseResize::ram_change`], or both
+    /// with "and" between them.
+    pub fn change(&self) -> String {
+        let parts: Vec<String> = [self.cores_change(), self.ram_change()]
+            .into_iter()
+            .flatten()
+            .collect();
+        parts.join(" and ")
+    }
+}
+
+/// `6.0 cores and 4096 MB of RAM`, or `6.0 cores` without RAM.
+pub fn size_text(cores: f32, ram_mb: Option<u64>) -> String {
+    let ram = ram_mb.map_or_else(String::new, |mb| format!(" and {mb} MB of RAM"));
+    format!("{cores:.1} cores{ram}")
+}
+
 /// Why allotd resized a running lease. Generated clients read a cause they do not know as
 /// `unknown`, so a later allotd can add causes that older panels show without one.
 #[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
@@ -729,9 +761,10 @@ pub struct LeaseResize {
 pub enum ResizeCause {
     /// The lease used well below its reservation for a whole window, so it was lowered.
     MeasuredBelow,
-    /// The lease used more than its reservation, so it grew into room that was free.
+    /// The lease used more cores or RAM than its reservation, so it grew into room that was
+    /// free. The same resize may lower the other one.
     MeasuredAbove,
-    /// Its holder or the user asked for more cores, which it took from room that was free.
+    /// Its holder or the user asked for more, which it took from room that was free.
     AskedMore,
     /// Its holder or the user kept the size it had before allotd's last resize.
     Kept,
@@ -1077,6 +1110,29 @@ mod tests {
         let lease: Lease = serde_json::from_value(value).unwrap();
         assert_eq!((lease.asked_ram_mb, lease.min_ram_mb), (None, None));
         assert_eq!(lease.resizes, [without]);
+    }
+
+    #[test]
+    fn test_resize_change_names_only_what_changed() {
+        let resize = |to_cores, ram: Option<(u64, u64)>| LeaseResize {
+            at_ms: 0,
+            from_cores: 8.0,
+            to_cores,
+            cause: ResizeCause::MeasuredBelow,
+            measured_cores: None,
+            from_ram_mb: ram.map(|(from, _)| from),
+            to_ram_mb: ram.map(|(_, to)| to),
+            measured_ram_mb: None,
+        };
+        assert_eq!(resize(3.5, None).change(), "from 8.0 to 3.5 cores");
+        assert_eq!(
+            resize(8.0, Some((2_048, 4_096))).change(),
+            "from 2048 to 4096 MB of RAM"
+        );
+        assert_eq!(
+            resize(3.5, Some((2_048, 4_096))).change(),
+            "from 8.0 to 3.5 cores and from 2048 to 4096 MB of RAM"
+        );
     }
 
     #[test]

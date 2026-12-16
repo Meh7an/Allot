@@ -19,7 +19,7 @@ use allot_shared::types::{
 pub const LOWERED_HOLD_MS: i64 = 15_000;
 
 /// The step of RAM sizes allotd picks itself, in MB: a shrunk grant rounds down to a multiple
-/// of it.
+/// of it, and a resize to what a lease measured rounds up.
 pub const RAM_STEP_MB: u64 = 256;
 
 // Tolerance for float sums of reservations, so 8.0 cores fit in 8.0 cores of room.

@@ -49,7 +49,8 @@ flowchart LR
 - **Resizing.** A long run is checked after 5 minutes, then every 2. One that settles well
   below its reserved cores is lowered to what it uses plus a margin, never below its minimum,
   and queued jobs start in the room it gave back; one that then needs more grows back, up to
-  what it asked for, into room free now. The session and the panels are told, and the user or
+  what it asked for, into room free now. A run that started on less RAM than it asked for
+  grows back the same way; RAM is never lowered. The session and the panels are told, and the user or
   the session can ask for more, keep the old size for the run, or pin the job's size.
 - **Learned profiles.** Every released lease records what the job really used. The next run
   of the same command in the same folder is estimated from that history, not only from what

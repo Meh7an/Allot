@@ -298,6 +298,7 @@ async fn test_client_answers_a_resize_as_the_holder_or_the_user() {
     let more = AnswerRequest {
         answer: ResizeAnswer::More,
         cores: Some(10.0),
+        ram_mb: None,
     };
     let answered = client
         .answer(lease.id, Some(&session), &more)
@@ -323,12 +324,14 @@ async fn test_client_answers_a_resize_as_the_holder_or_the_user() {
     let keep = AnswerRequest {
         answer: ResizeAnswer::Keep,
         cores: None,
+        ram_mb: None,
     };
     let kept = client.answer(lease.id, None, &keep).await.unwrap();
     assert_eq!((kept.resize, kept.lease.profile.cores), (None, 10.0));
     let pin = AnswerRequest {
         answer: ResizeAnswer::Pin,
         cores: None,
+        ram_mb: None,
     };
     let error = client.answer(lease.id, None, &pin).await.unwrap_err();
     assert!(

@@ -573,8 +573,9 @@ async fn test_settled_long_run_is_lowered_and_the_queued_build_starts() {
     daemon.stop().await;
 }
 
-/// A run under an 8-core lease shrunk to 3 cores that keeps 5 busy grows back after a full
-/// window into the free room, and its session is told.
+/// A run under an 8-core, 8 GB lease shrunk to 3 cores and 2 GB that keeps 5 cores and 4,000 MB
+/// busy grows back in both after a full window, into the free room and in one resize, and its
+/// session is told once.
 #[tokio::test]
 async fn test_shrunk_lease_that_runs_over_grows_back_into_free_room() {
     let mut config = Config::default();
@@ -600,13 +601,13 @@ async fn test_shrunk_lease_that_runs_over_grows_back_into_free_room() {
             class: None,
             profile: JobProfile {
                 cores: 8.0,
-                ram_mb: 100,
+                ram_mb: 8_192,
                 gpu_pct: 0.0,
                 vram_mb: 0,
                 est_secs: 3_600,
             },
             min_cores: 2.0,
-            min_ram_mb: None,
+            min_ram_mb: Some(1_024),
             declared_cores: None,
             label: "long run".into(),
             cwd: String::new(),
@@ -618,6 +619,7 @@ async fn test_shrunk_lease_that_runs_over_grows_back_into_free_room() {
         repo::transition_lease(conn, lease.id, LeaseState::Active, now_ms, "granted").unwrap();
         let granted = JobProfile {
             cores: 3.0,
+            ram_mb: 2_048,
             ..lease.profile
         };
         repo::shrink_lease(conn, lease.id, &granted).unwrap();
@@ -640,6 +642,7 @@ async fn test_shrunk_lease_that_runs_over_grows_back_into_free_room() {
         name: "python.exe".into(),
         usage: ResourceUsage {
             cores: 5.0,
+            ram_mb: 4_000,
             ..ResourceUsage::default()
         },
         job: alice_job,
@@ -667,10 +670,17 @@ async fn test_shrunk_lease_that_runs_over_grows_back_into_free_room() {
     // 5 cores plus the 25% margin, rounded up to half a core.
     assert_eq!(lease.profile.cores, 6.5);
     assert_eq!(lease.asked_cores, Some(8.0));
+    // 4,000 MB plus the 25% margin, rounded up to 256.
+    assert_eq!(lease.profile.ram_mb, 5_120);
+    assert_eq!(lease.asked_ram_mb, Some(8_192));
     let [resize] = lease.resizes.as_slice() else {
         panic!("expected one resize: {:?}", lease.resizes);
     };
     assert_eq!((resize.from_cores, resize.to_cores), (3.0, 6.5));
+    assert_eq!(
+        (resize.from_ram_mb, resize.to_ram_mb, resize.measured_ram_mb),
+        (Some(2_048), Some(5_120), Some(4_000))
+    );
     assert_eq!(
         resize.cause,
         allot_shared::types::ResizeCause::MeasuredAbove
@@ -2669,6 +2679,163 @@ async fn test_answer_more_from_the_holder_grows_into_free_room_without_a_notice(
     daemon.stop().await;
 }
 
+/// An active 8-core, 8 GB lease of alice's, `long run`, that started on 2 GB and that allotd
+/// then resized to 3 cores and 3 GB.
+fn resized_ram_run(conn: &mut SqliteConnection) -> LeaseId {
+    let now_ms = now_ms();
+    let draft = LeaseDraft {
+        holder: alice(),
+        kind: LeaseKind::Normal,
+        class: None,
+        profile: JobProfile {
+            cores: 8.0,
+            ram_mb: 8_192,
+            gpu_pct: 0.0,
+            vram_mb: 0,
+            est_secs: 3_600,
+        },
+        min_cores: 2.0,
+        min_ram_mb: Some(1_024),
+        declared_cores: None,
+        label: "long run".into(),
+        cwd: String::new(),
+        requested_at_ms: now_ms,
+        expires_at_ms: now_ms + 1,
+        resize_hold: None,
+    };
+    let lease = repo::insert_lease(conn, &draft).unwrap();
+    repo::transition_lease(conn, lease.id, LeaseState::Active, now_ms, "granted").unwrap();
+    let granted = JobProfile {
+        ram_mb: 2_048,
+        ..lease.profile
+    };
+    repo::shrink_lease(conn, lease.id, &granted).unwrap();
+    let resized = LeaseResize {
+        at_ms: now_ms,
+        from_cores: 8.0,
+        to_cores: 3.0,
+        cause: ResizeCause::MeasuredAbove,
+        measured_cores: Some(2.3),
+        from_ram_mb: Some(2_048),
+        to_ram_mb: Some(3_072),
+        measured_ram_mb: Some(2_400),
+    };
+    repo::resize_lease(conn, lease.id, &resized).unwrap();
+    lease.id
+}
+
+/// The cores and RAM `answer` leaves the lease of [`resized_ram_run`] with, and its resize.
+async fn answer_ram_run(answer: Value) -> ((f32, u64), LeaseResize) {
+    let mut stored = None;
+    let daemon = Daemon::start_with(Config::default(), |conn| {
+        stored = Some(resized_ram_run(conn));
+    })
+    .await;
+    let answered = daemon.answered(stored.unwrap(), None, answer).await;
+    let held = &daemon.leases("?session=alice").await[0];
+    assert_eq!(held.profile, answered.lease.profile);
+    assert_eq!(held.asked_ram_mb, Some(8_192));
+    daemon.stop().await;
+    let profile = answered.lease.profile;
+    ((profile.cores, profile.ram_mb), answered.resize.unwrap())
+}
+
+#[tokio::test]
+async fn test_answer_keep_restores_the_cores_and_ram_of_the_last_resize() {
+    let (size, resize) = answer_ram_run(serde_json::json!({ "answer": "keep" })).await;
+    assert_eq!(size, (8.0, 2_048));
+    assert_eq!(
+        (resize.from_ram_mb, resize.to_ram_mb, resize.cause),
+        (Some(3_072), Some(2_048), ResizeCause::Kept)
+    );
+}
+
+#[tokio::test]
+async fn test_answer_more_raises_ram_to_the_asked_or_the_named_size() {
+    let (size, resize) = answer_ram_run(serde_json::json!({ "answer": "more" })).await;
+    assert_eq!(size, (8.0, 8_192));
+    assert_eq!(
+        (resize.from_ram_mb, resize.to_ram_mb, resize.measured_ram_mb),
+        (Some(3_072), Some(8_192), None)
+    );
+    let named = serde_json::json!({ "answer": "more", "ram_mb": 12_000 });
+    assert_eq!(answer_ram_run(named).await.0, (8.0, 12_000));
+}
+
+#[tokio::test]
+async fn test_answer_more_grows_one_resource_when_the_other_has_its_size() {
+    let same_cores = serde_json::json!({ "answer": "more", "cores": 3.0 });
+    let (size, resize) = answer_ram_run(same_cores).await;
+    assert_eq!(size, (3.0, 8_192));
+    assert_eq!((resize.from_cores, resize.to_cores), (3.0, 3.0));
+    let same_ram = serde_json::json!({ "answer": "more", "ram_mb": 3_072 });
+    let (size, resize) = answer_ram_run(same_ram).await;
+    assert_eq!(size, (8.0, 3_072));
+    assert_eq!(resize.to_ram_mb, None);
+}
+
+/// A pin stores the job's RAM with its cores, over an older pin without any, and the job's next
+/// lease reserves both.
+#[tokio::test]
+async fn test_answer_pin_stores_ram_and_the_next_lease_reserves_it() {
+    let daemon = Daemon::start().await;
+    let request = AcquireRequest {
+        profile: ProfileSpec::Custom(JobProfile {
+            cores: 8.0,
+            ram_mb: 4_096,
+            gpu_pct: 0.0,
+            vram_mb: 0,
+            est_secs: 3_600,
+        }),
+        min_ram_mb: Some(1_024),
+        ..long_run(alice(), "long run")
+    };
+    let acquire = || async {
+        let response = send(daemon.post("/leases").json(&request)).await;
+        response.json::<AcquireResponse>().await.unwrap()
+    };
+    // Without lowering, so the runs released here do not shrink the next ones.
+    let pinned_cores = "[estimates]\nlower = false\n\n\
+                        [[resize.pins]]\njob = 'long run|'\ncores = 6\n";
+    daemon.write_config(pinned_cores);
+    eventually("the pin of cores alone to be read", || async {
+        let lease = acquire().await.lease;
+        daemon.release(lease.id, "alice").await;
+        (lease.profile.cores, lease.profile.ram_mb) == (6.0, 4_096)
+    })
+    .await;
+
+    let first = acquire().await.lease;
+    let body = serde_json::json!({ "answer": "pin", "ram_mb": 6_000 });
+    let pinned = daemon.answered(first.id, None, body).await;
+    let pin = pinned.pin.unwrap();
+    assert_eq!((pin.cores, pin.ram_mb), (6.0, Some(6_000)));
+    assert_eq!(pinned.lease.profile.ram_mb, 6_000);
+    let file = fs::read_to_string(daemon.config_file()).unwrap();
+    assert!(file.contains("ram_mb = 6000"), "{file}");
+    daemon.release(first.id, "alice").await;
+
+    let next = acquire().await;
+    let lease = &next.lease;
+    assert_eq!((lease.profile.cores, lease.profile.ram_mb), (6.0, 6_000));
+    assert_eq!(lease.asked_ram_mb, Some(6_000));
+    assert_eq!(lease.min_ram_mb, Some(1_024));
+    assert_eq!(lease.resize_hold, Some(ResizeHold::Pinned));
+    assert!(
+        next.verdict
+            .reasons
+            .iter()
+            .any(|reason| reason == "this job is pinned to 6 cores and 6000 MB RAM"),
+        "{:?}",
+        next.verdict.reasons
+    );
+    // Without a size the pin takes what the lease asked for.
+    let body = serde_json::json!({ "answer": "pin", "cores": 5.0 });
+    let pin = daemon.answered(lease.id, None, body).await.pin.unwrap();
+    assert_eq!((pin.cores, pin.ram_mb), (5.0, Some(6_000)));
+    daemon.stop().await;
+}
+
 #[tokio::test]
 async fn test_answer_refuses_other_sessions_unknown_queued_and_unusable_requests() {
     let mut stored = None;
@@ -2696,6 +2863,11 @@ async fn test_answer_refuses_other_sessions_unknown_queued_and_unusable_requests
     let negative = serde_json::json!({ "answer": "pin", "cores": -1.0 });
     assert_eq!(
         status(daemon.answer(id, None, negative).await),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let no_ram = serde_json::json!({ "answer": "more", "ram_mb": 0 });
+    assert_eq!(
+        status(daemon.answer(id, None, no_ram).await),
         StatusCode::UNPROCESSABLE_ENTITY
     );
     let unknown = serde_json::json!({ "answer": "later" });
@@ -2808,7 +2980,7 @@ async fn test_pinned_job_is_not_lowered_on_its_next_run() {
         next.verdict
             .reasons
             .iter()
-            .any(|reason| reason == "this job is pinned to 8 cores"),
+            .any(|reason| reason == "this job is pinned to 8 cores and 100 MB RAM"),
         "{:?}",
         next.verdict.reasons
     );

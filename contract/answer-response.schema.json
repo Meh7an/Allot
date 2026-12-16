@@ -398,7 +398,7 @@
           ]
         },
         "resizes": {
-          "description": "Every time allotd resized the lease while it ran, oldest first; empty when it never did.\n`profile.cores` is the size after the newest one.",
+          "description": "Every time allotd resized the lease while it ran, oldest first; empty when it never did.\n`profile` holds the cores and RAM after the newest one.",
           "type": "array",
           "default": [],
           "items": {
@@ -618,12 +618,12 @@
           "const": "measured_below"
         },
         {
-          "description": "The lease used more than its reservation, so it grew into room that was free.",
+          "description": "The lease used more cores or RAM than its reservation, so it grew into room that was\nfree. The same resize may lower the other one.",
           "type": "string",
           "const": "measured_above"
         },
         {
-          "description": "Its holder or the user asked for more cores, which it took from room that was free.",
+          "description": "Its holder or the user asked for more, which it took from room that was free.",
           "type": "string",
           "const": "asked_more"
         },

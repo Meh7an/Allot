@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use allot_core::{
+    admission::Room,
     history::{self, ESTIMATE_RUNS, Estimate, Lowering},
     kill::{KillPlan, KillRefusal, KillReport, Protected, SpareReason},
     ledger::{Ledger, LedgerError, Transition},
@@ -17,7 +18,7 @@ use allot_shared::{
         RemoveResponse, RunReport, SessionNoticesResponse, SessionsResponse, ShutdownRequest,
         UnkilledProcess, Verdict, WaitRequest,
     },
-    config::{Config, Sizing},
+    config::{Config, ResizePin, Sizing},
     stop::StopRecord,
     types::{
         EndCause, JobClass, JobProfile, JobRun, Lease, LeaseBinding, LeaseId, LeaseKind,
@@ -345,8 +346,8 @@ fn start_minimum_ram(min_ram_mb: Option<u64>, estimated: &JobProfile) -> Option<
 
 /// `declared` changed by what similar past runs of `label` in `cwd` used: raised, and lowered
 /// as far as `lowering` allows. Before the first sample there is no ceiling to cap at, so
-/// history is left out. A normal request whose job is pinned reserves the pinned cores in place
-/// of history's, up to the ceiling, and comes with [`ResizeHold::Pinned`] for its lease.
+/// history is left out. A normal request whose job is pinned reserves the pinned cores and RAM in
+/// place of history's, up to the ceiling, and comes with [`ResizeHold::Pinned`] for its lease.
 async fn estimate(
     state: &AppState,
     declared: JobProfile,
@@ -357,15 +358,15 @@ async fn estimate(
 ) -> Result<(Estimate, Option<ResizeHold>), AppError> {
     let settings = state.settings();
     let fingerprint = history::fingerprint(&settings.classifier, label, cwd);
-    let pinned_cores = (kind == LeaseKind::Normal)
-        .then(|| settings.config.resize.pinned_cores(&fingerprint))
+    let pin = (kind == LeaseKind::Normal)
+        .then(|| settings.config.resize.pin_of(&fingerprint))
         .flatten();
     let mut estimate = Estimate {
         profile: declared,
         reasons: Vec::new(),
     };
     let Some(latest) = state.latest() else {
-        return Ok(pinned(estimate, pinned_cores, None));
+        return Ok(pinned(estimate, pin, None));
     };
     let runs = state
         .with_db(move |conn| repo::recent_job_runs(conn, &fingerprint, ESTIMATE_SCAN))
@@ -374,27 +375,31 @@ async fn estimate(
     if let Some(learned) = history::learned(&runs) {
         estimate = history::estimate(&declared, Some(&learned), &ceiling, lowering.as_ref());
     }
-    Ok(pinned(estimate, pinned_cores, Some(ceiling.cores)))
+    Ok(pinned(estimate, pin, Some(&ceiling)))
 }
 
-/// `estimate` with its cores set to `pinned_cores`, capped at `ceiling_cores`, when the job is
-/// pinned, and the hold its lease starts with.
+/// `estimate` with its cores, and its RAM when the pin names it, set to those of `pin`, each
+/// capped at `ceiling`, and the hold its lease starts with.
 fn pinned(
     mut estimate: Estimate,
-    pinned_cores: Option<f32>,
-    ceiling_cores: Option<f64>,
+    pin: Option<&ResizePin>,
+    ceiling: Option<&Room>,
 ) -> (Estimate, Option<ResizeHold>) {
-    let Some(pinned_cores) = pinned_cores else {
+    let Some(pin) = pin else {
         return (estimate, None);
     };
     // A ceiling is a sum of whole and fractional cores of this machine, well inside f32.
-    let cores = ceiling_cores.map_or(pinned_cores, |ceiling| {
-        pinned_cores.min(ceiling.max(0.0) as f32)
+    estimate.profile.cores = ceiling.map_or(pin.cores, |ceiling| {
+        pin.cores.min(ceiling.cores.max(0.0) as f32)
     });
-    estimate.profile.cores = cores;
-    estimate
-        .reasons
-        .push(format!("this job is pinned to {pinned_cores} cores"));
+    let mut reason = format!("this job is pinned to {} cores", pin.cores);
+    if let Some(ram_mb) = pin.ram_mb {
+        // The cast drops the fraction and takes a negative room as 0.
+        estimate.profile.ram_mb =
+            ceiling.map_or(ram_mb, |ceiling| ram_mb.min(ceiling.ram_mb as u64));
+        reason.push_str(&format!(" and {ram_mb} MB RAM"));
+    }
+    estimate.reasons.push(reason);
     (estimate, Some(ResizeHold::Pinned))
 }
 

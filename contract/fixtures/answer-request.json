@@ -1,4 +1,5 @@
 {
   "answer": "more",
-  "cores": 10.0
+  "cores": 10.0,
+  "ram_mb": 10240
 }

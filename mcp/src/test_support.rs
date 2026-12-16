@@ -401,7 +401,7 @@ impl DaemonApi for MockDaemon {
         async move { result }
     }
 
-    /// `more` grows to the cores asked for at once and `pin` pins the lease's label; both, like
+    /// `more` grows to the cores and RAM asked for at once and `pin` pins the lease's label; both, like
     /// `keep`, hold the lease. Another session's lease is refused as allotd refuses it.
     fn answer(
         &self,
@@ -419,11 +419,13 @@ impl DaemonApi for MockDaemon {
                     message: format!("lease {} belongs to another session", id.0),
                 });
             }
-            let wanted = request.cores.unwrap_or(lease.profile.cores);
+            let held = lease.profile;
+            let wanted = request.cores.unwrap_or(held.cores);
+            let wanted_mb = request.ram_mb.unwrap_or(held.ram_mb);
             let (cause, hold, pin) = match request.answer {
                 ResizeAnswer::Pin => {
                     let pin = ResizePin {
-                        ram_mb: None,
+                        ram_mb: Some(wanted_mb),
                         job: format!("{}|{}", lease.label, lease.cwd),
                         cores: wanted,
                     };
@@ -432,18 +434,20 @@ impl DaemonApi for MockDaemon {
                 ResizeAnswer::Keep => (ResizeCause::Kept, ResizeHold::Held, None),
                 _ => (ResizeCause::AskedMore, ResizeHold::Held, None),
             };
-            let resize = (wanted > lease.profile.cores).then_some(LeaseResize {
+            let more_ram = wanted_mb > held.ram_mb;
+            let resize = (wanted > held.cores || more_ram).then_some(LeaseResize {
                 at_ms: 5_000,
-                from_cores: lease.profile.cores,
+                from_cores: held.cores,
                 to_cores: wanted,
                 cause,
                 measured_cores: None,
-                from_ram_mb: None,
-                to_ram_mb: None,
+                from_ram_mb: more_ram.then_some(held.ram_mb),
+                to_ram_mb: more_ram.then_some(wanted_mb),
                 measured_ram_mb: None,
             });
             if let Some(resize) = resize {
-                lease.profile.cores = resize.to_cores;
+                lease.profile.cores = wanted;
+                lease.profile.ram_mb = wanted_mb;
                 lease.resizes.push(resize);
             }
             lease.resize_hold = Some(hold);

@@ -74,34 +74,47 @@ pub fn describe(
         NoticeKind::Resized => {
             let resize = notice.resize.as_ref()?;
             let lease = notice.lease.as_ref()?;
-            let verb = match resize.cause {
-                ResizeCause::MeasuredBelow => "lowered",
-                ResizeCause::MeasuredAbove => "raised",
-                _ => return answered_text(lease, resize),
-            };
-            Some(resized_text(verb, lease, resize, window))
+            match resize.cause {
+                ResizeCause::MeasuredBelow | ResizeCause::MeasuredAbove => {
+                    Some(resized_text(lease, resize, window))
+                }
+                _ => answered_text(lease, resize),
+            }
         }
         _ => None,
     }
 }
 
-fn resized_text(verb: &str, lease: &NoticeLease, resize: &LeaseResize, window: Duration) -> String {
+fn resized_text(lease: &NoticeLease, resize: &LeaseResize, window: Duration) -> String {
+    let verb = |grew| if grew { "raised" } else { "lowered" };
+    let cores_grew = resize.to_cores > resize.from_cores;
+    let ram_grew = resize.to_ram_mb > resize.from_ram_mb;
+    // One check may lower one resource and raise the other.
+    let (leading_grew, change) = match (resize.cores_change(), resize.ram_change()) {
+        (Some(cores), Some(ram)) if cores_grew != ram_grew => (
+            cores_grew,
+            format!("{cores} and {} it {ram}", verb(ram_grew)),
+        ),
+        _ => (cores_grew || ram_grew, resize.change()),
+    };
     let mut text = format!(
-        "Allot {verb} lease {} (`{}`) {}",
+        "Allot {} lease {} (`{}`) {change}",
+        verb(leading_grew),
         lease.lease_id.0,
         lease.command,
-        size_change(resize)
     );
     let cores = resize
         .measured_cores
-        .map(|cores| format!("{cores:.1} cores"));
-    let ram = resize.measured_ram_mb.map(|mb| format!("{mb} MB of RAM"));
+        .map(|cores| format!("about {cores:.1} cores"));
+    let ram = resize
+        .measured_ram_mb
+        .map(|mb| format!("up to {mb} MB of RAM"));
     let measured: Vec<String> = [cores, ram].into_iter().flatten().collect();
     if !measured.is_empty() {
         // Writing to a String cannot fail.
         let _ = write!(
             text,
-            ": it used about {} for the last {}",
+            ": it used {} for the last {}",
             measured.join(" and "),
             span(window)
         );
@@ -110,32 +123,19 @@ fn resized_text(verb: &str, lease: &NoticeLease, resize: &LeaseResize, window: D
     text
 }
 
-/// `from 8.0 to 2.5 cores`, `from 5632 to 2048 MB of RAM`, or both, for what `resize` changed.
-fn size_change(resize: &LeaseResize) -> String {
-    let cores = format!(
-        "from {:.1} to {:.1} cores",
-        resize.from_cores, resize.to_cores
-    );
-    let ram = resize
-        .from_ram_mb
-        .zip(resize.to_ram_mb)
-        .filter(|(from, to)| from != to)
-        .map(|(from, to)| format!("from {from} to {to} MB of RAM"));
-    match ram {
-        Some(ram) if resize.from_cores.to_bits() == resize.to_cores.to_bits() => ram,
-        Some(ram) => format!("{cores} and {ram}"),
-        None => cores,
-    }
-}
-
 /// The user's answer to a resize, which changed the lease's size; `None` for a cause this build
 /// does not know.
 fn answered_text(lease: &NoticeLease, resize: &LeaseResize) -> Option<String> {
     let (id, command) = (lease.lease_id.0, &lease.command);
-    let change = size_change(resize);
+    let asked = match (resize.cores_change(), resize.ram_change()) {
+        (None, Some(_)) => "RAM",
+        (Some(_), Some(_)) => "cores and RAM",
+        _ => "cores",
+    };
+    let change = resize.change();
     let text = match resize.cause {
         ResizeCause::AskedMore => format!(
-            "The user asked Allot for more cores for lease {id} (`{command}`), which went \
+            "The user asked Allot for more {asked} for lease {id} (`{command}`), which went \
              {change}; Allot does not resize it again in this run."
         ),
         ResizeCause::Kept => format!(
@@ -305,8 +305,8 @@ mod tests {
         assert_eq!(
             text(&both, None, false),
             "Allot lowered lease 42 (`cargo build`) from 8.0 to 3.5 cores and from 5632 to \
-             2048 MB of RAM: it used about 2.6 cores and 900 MB of RAM for the last 2 min. The \
-             command keeps running and nothing needs doing."
+             2048 MB of RAM: it used about 2.6 cores and up to 900 MB of RAM for the last 2 min. \
+             The command keeps running and nothing needs doing."
         );
         if let Some(resize) = &mut both.resize {
             resize.to_cores = 8.0;
@@ -314,8 +314,43 @@ mod tests {
         }
         assert_eq!(
             text(&both, None, false),
-            "Allot lowered lease 42 (`cargo build`) from 5632 to 2048 MB of RAM: it used about \
+            "Allot lowered lease 42 (`cargo build`) from 5632 to 2048 MB of RAM: it used up to \
              900 MB of RAM for the last 2 min. The command keeps running and nothing needs doing."
+        );
+    }
+
+    #[test]
+    fn test_describe_a_grow_of_ram_alone_or_beside_fewer_cores() {
+        let mut grown = resized_notice(8, 42);
+        if let Some(resize) = &mut grown.resize {
+            resize.cause = ResizeCause::MeasuredAbove;
+            resize.from_ram_mb = Some(2_048);
+            resize.to_ram_mb = Some(4_096);
+            resize.measured_ram_mb = Some(3_200);
+        }
+        assert_eq!(
+            text(&grown, None, false),
+            "Allot lowered lease 42 (`cargo build`) from 8.0 to 3.5 cores and raised it from 2048 \
+             to 4096 MB of RAM: it used about 2.6 cores and up to 3200 MB of RAM for the last \
+             2 min. The command keeps running and nothing needs doing."
+        );
+        if let Some(resize) = &mut grown.resize {
+            resize.to_cores = 8.0;
+            resize.measured_cores = None;
+        }
+        assert_eq!(
+            text(&grown, None, false),
+            "Allot raised lease 42 (`cargo build`) from 2048 to 4096 MB of RAM: it used up to \
+             3200 MB of RAM for the last 2 min. The command keeps running and nothing needs doing."
+        );
+        if let Some(resize) = &mut grown.resize {
+            resize.cause = ResizeCause::AskedMore;
+        }
+        assert_eq!(
+            text(&grown, None, false),
+            "The user asked Allot for more RAM for lease 42 (`cargo build`), which went from 2048 \
+             to 4096 MB of RAM; Allot does not resize it again in this run. The command keeps \
+             running and nothing needs doing."
         );
     }
 

@@ -283,8 +283,8 @@ pub struct RemoveResponse {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ResizeAnswer {
-    /// Grow to the cores asked for, as far as the room free now allows, and resize no more in
-    /// this run.
+    /// Grow to the cores and RAM asked for, as far as the room free now allows, and resize no
+    /// more in this run.
     More,
     /// Go back to the size before allotd's last resize, as far as the room allows, and resize
     /// no more in this run.
@@ -304,6 +304,9 @@ pub struct AnswerRequest {
     /// lease's asked cores. Ignored for `keep`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cores: Option<f32>,
+    /// The same for RAM, in MB; `None` takes the lease's asked RAM. Ignored for `keep`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ram_mb: Option<u64>,
 }
 
 /// Who answers a resize: the session that holds the lease, or the user when `session` is

@@ -11,7 +11,7 @@ use allot_shared::{
     config::ResizePin,
     types::{
         EndCause, Holder, JobProfile, Lease, LeaseId, LeaseKind, LeaseResize, LeaseState,
-        NoiseReport, ResizeHold,
+        NoiseReport, ResizeHold, size_text,
     },
 };
 use rmcp::{
@@ -104,6 +104,8 @@ struct AnswerOutcome {
     lease_id: i64,
     /// The cores the lease reserves now.
     cores: f32,
+    /// The RAM it reserves now.
+    ram_mb: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     hold: Option<ResizeHold>,
     /// The resize the answer made, when the size changed.
@@ -118,19 +120,19 @@ struct AnswerOutcome {
 impl AnswerOutcome {
     fn new(response: AnswerResponse) -> Self {
         let lease = &response.lease;
-        let (id, cores) = (lease.id.0, lease.profile.cores);
+        let (id, held) = (lease.id.0, lease.profile);
         let size = match &response.resize {
-            Some(resize) => format!(
-                "Lease {id} went from {:.1} to {cores:.1} cores.",
-                resize.from_cores
+            Some(resize) => format!("Lease {id} went {}.", resize.change()),
+            None => format!(
+                "Lease {id} keeps {}.",
+                size_text(held.cores, Some(held.ram_mb))
             ),
-            None => format!("Lease {id} keeps {cores:.1} cores."),
         };
         let hold = match (&response.pin, lease.resize_hold) {
             (Some(pin), _) => format!(
-                " Job `{}` is pinned at {:.1} cores: its later runs reserve that and are never \
-                 lowered.",
-                pin.job, pin.cores
+                " Job `{}` is pinned at {}: its later runs reserve that and are never lowered.",
+                pin.job,
+                size_text(pin.cores, pin.ram_mb)
             ),
             (None, Some(ResizeHold::Held)) => {
                 " Allot does not resize it again in this run.".to_owned()
@@ -139,7 +141,8 @@ impl AnswerOutcome {
         };
         Self {
             lease_id: id,
-            cores,
+            cores: held.cores,
+            ram_mb: held.ram_mb,
             hold: lease.resize_hold,
             resize: response.resize,
             note: format!("{size}{hold}"),
@@ -371,13 +374,14 @@ impl<C: DaemonApi> AllotServer<C> {
     #[tool(
         description = "Answers Allot's resize of one of this session's running leases. Allot \
                        resizes a long run to what it uses and tells the session; leaving it \
-                       unanswered accepts it. more: grow to cores (default: what the lease \
-                       asked for) as far as free room allows, for a job about to get \
-                       heavier; keep: go back to the size before Allot's last resize; both \
-                       stop resizing for the rest of this run. pin: store cores (default: \
-                       what the lease asked for) for this job, so its later runs reserve \
-                       that and are never lowered, and this run takes it as far as room \
-                       allows. Returns the lease's cores now and a note."
+                       unanswered accepts it. more: grow to cores and ram_mb (default: what \
+                       the lease asked for) as far as free room allows, for a job about to \
+                       get heavier; keep: go back to the size before Allot's last resize, \
+                       cores and RAM; both stop resizing for the rest of this run. pin: \
+                       store cores and ram_mb (default: what the lease asked for) for this \
+                       job, so its later runs reserve that and are never lowered, and this \
+                       run takes it as far as room allows. Returns the lease's cores and RAM \
+                       now and a note."
     )]
     async fn answer_resize(
         &self,
@@ -386,6 +390,7 @@ impl<C: DaemonApi> AllotServer<C> {
         let request = AnswerRequest {
             answer: params.answer.into(),
             cores: params.cores,
+            ram_mb: params.ram_mb,
         };
         let response = self
             .client
@@ -904,7 +909,48 @@ mod tests {
             lease_id,
             answer,
             cores,
+            ram_mb: None,
         })
+    }
+
+    #[tokio::test]
+    async fn test_answer_resize_passes_ram_on_and_names_it_in_the_note() {
+        let (server, daemon) = server_with(MockDaemon::default());
+        daemon.add_lease(lease(1, holder("me"), LeaseState::Active));
+        let with_ram = |kind, ram_mb| {
+            let Parameters(params) = answer(1, kind, None);
+            Parameters(AnswerParams {
+                ram_mb: Some(ram_mb),
+                ..params
+            })
+        };
+
+        let more = json(
+            server
+                .answer_resize(with_ram(AnswerParam::More, 9_000))
+                .await,
+        );
+        assert_eq!(
+            (&more["cores"], &more["ram_mb"]),
+            (&8.0.into(), &9_000.into())
+        );
+        assert_eq!(
+            more["note"],
+            "Lease 1 went from 4096 to 9000 MB of RAM. Allot does not resize it again in this \
+             run."
+        );
+        let pinned = json(
+            server
+                .answer_resize(with_ram(AnswerParam::Pin, 9_000))
+                .await,
+        );
+        assert_eq!(pinned["pin"]["ram_mb"], 9_000);
+        let asked: Vec<_> = daemon
+            .answers()
+            .iter()
+            .map(|(_, _, request)| (request.cores, request.ram_mb))
+            .collect();
+        assert_eq!(asked, [(None, Some(9_000)); 2]);
     }
 
     #[tokio::test]
@@ -950,7 +996,7 @@ mod tests {
         assert!(kept.get("resize").is_none());
         assert_eq!(
             kept["note"],
-            "Lease 1 keeps 8.0 cores. Allot does not resize it again in this run."
+            "Lease 1 keeps 8.0 cores and 4096 MB of RAM. Allot does not resize it again in this run."
         );
         assert_eq!(daemon.answers()[0].2.answer, ResizeAnswer::Keep);
     }
@@ -971,8 +1017,8 @@ mod tests {
         assert_eq!(pinned["pin"]["cores"], 8.0);
         assert_eq!(
             pinned["note"],
-            "Lease 1 keeps 8.0 cores. Job `cargo build|` is pinned at 8.0 cores: its later runs \
-             reserve that and are never lowered."
+            "Lease 1 keeps 8.0 cores and 4096 MB of RAM. Job `cargo build|` is pinned at 8.0 \
+             cores and 4096 MB of RAM: its later runs reserve that and are never lowered."
         );
         assert_eq!(daemon.answers()[0].2.answer, ResizeAnswer::Pin);
     }
