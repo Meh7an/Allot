@@ -137,6 +137,34 @@ test("granted names the asked cores only when fewer", () => {
   }
 });
 
+test("granted RAM names the asked RAM only when less", () => {
+  /** @type {[number, number | null, string][]} */
+  const cases = [
+    [2048, 4096, "2 of 4 GB"],
+    [1536, 4096, "1.5 of 4 GB"],
+    [4096, 4096, "4 GB"],
+    [4090, 4096, "4 GB"],
+    [4096, 2048, "4 GB"],
+    [2048, null, "2 GB"],
+  ];
+  for (const [granted, asked, expected] of cases) {
+    assert.equal(format.grantedRam(granted, asked), expected);
+  }
+});
+
+test("a size in a sentence names what is given", () => {
+  /** @type {[number | null, number | null, string][]} */
+  const cases = [
+    [1, 4096, "1 core and 4 GB of RAM"],
+    [8, null, "8 cores"],
+    [8, 0, "8 cores"],
+    [null, 1536, "1.5 GB of RAM"],
+  ];
+  for (const [cores, ramMb, expected] of cases) {
+    assert.equal(format.sizeText(cores, ramMb), expected);
+  }
+});
+
 test("stats show median and max, with GPU and VRAM only when used", () => {
   const median = { cores: 0.85, ram_mb: 1229, gpu_pct: 0, vram_mb: 0, est_secs: 190 };
   const max = { ...median, cores: 3.4, ram_mb: 2048, est_secs: 292 };

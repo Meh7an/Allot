@@ -4,9 +4,9 @@ import { NOT_YET_TEXT } from "./shared/fit-previews.js";
 import { METERS_HELP, METERS_TITLE, NOTIFICATIONS_TITLE, changedPanelLines, meterToggles, notificationToggles, toggleEnabled, toggleValue, } from "./shared/panel-toggles.js";
 import { formatRowNumber, markupEscaped, rowDescription, } from "./shared/row-text.js";
 import { NO_RULES_TEXT, matchedRules, ruleDialogTitle, rulesStatus, useBuiltInConfirmation, } from "./shared/rules-text.js";
-import { DurationModel, NO_PINS_TEXT, NumberModel, StringListModel, SwitchModel, issueText, } from "./shared/setting-values.js";
+import { DurationModel, NO_PINS_TEXT, NumberModel, PinRamModel, StringListModel, SwitchModel, issueText, } from "./shared/setting-values.js";
 import { bannerActionLabel } from "./shared/settings-banners.js";
-import { debounced, deleteRule, draftRules, moveRule, numberEnabled, removeSizeRow, resettableRow, ruleRowItems, savedRules, settingNotes, sizeDialogFit, sizeRowItems, testCommand, } from "./shared/settings-editors.js";
+import { debounced, deleteRule, draftRules, moveRule, numberEnabled, pinNumberLines, removeSizeRow, resettableRow, ruleRowItems, savedRules, settingNotes, sizeDialogFit, sizeRowItems, testCommand, } from "./shared/settings-editors.js";
 import { LOADING_TEXT, NOTHING_TO_RESET, fieldResetText, resetButtonName, resetPageLines, } from "./shared/settings-text.js";
 import { ALLOTD_PAGES, TEST_COMMAND_HELP, TEST_COMMAND_TITLE, TEST_RULE_HELP, WHAT_FITS_TITLE, pageSections, } from "./shared/settings-window.js";
 import { automaticMinCores, deletePresetConfirmation, renameWarning, sizeDialogTitle, } from "./shared/sizes-text.js";
@@ -164,7 +164,8 @@ export function offSwitchView(model, readOnly) {
  *
  * @typedef {RowView & {
  *   shown: number,
- *   integer: boolean,
+ *   decimals: number,
+ *   emptyAtZero: boolean,
  *   grouped: boolean,
  *   units: string[],
  *   unitIndex: number,
@@ -182,22 +183,22 @@ export function offSwitchView(model, readOnly) {
 export function numberView(model, number, readOnly, note, withReset = true) {
     var _a;
     const units = model.units.map((unit) => unit.name);
-    return Object.assign(Object.assign({}, rowView(model, number, numberEnabled(model, readOnly), withReset, readOnly, note)), { shown: (_a = model.shown) !== null && _a !== void 0 ? _a : 0, integer: model.control.integer, 
+    return Object.assign(Object.assign({}, rowView(model, number, numberEnabled(model, readOnly), withReset, readOnly, note)), { shown: (_a = model.shown) !== null && _a !== void 0 ? _a : 0, decimals: model.decimals, emptyAtZero: model instanceof PinRamModel, 
         // DESIGN.md section 3: a port is never grouped.
         grouped: model.quantity !== "port", units, unitIndex: units.indexOf(model.unit.name), indented: model instanceof DurationModel && model.off !== null });
 }
 /**
- * One pinned job's cores editor, named for its command.
+ * One pinned job's cores or RAM editor, named for its command.
  *
  * @param {PinRow} pin
+ * @param {NumberModel} model
  * @param {(value: number) => string} number
  * @param {boolean} readOnly
  * @returns {NumberView}
  */
-export function pinRowView(pin, number, readOnly) {
-    const view = numberView(pin.cores, number, readOnly, null, false);
-    const label = `Cores for ${pin.command}`;
-    return Object.assign(Object.assign({}, view), { label, description: view.issue === null ? "" : view.issue, notes: [] });
+export function pinNumberView(pin, model, number, readOnly) {
+    const { note, description } = pinNumberLines(model, number);
+    return Object.assign(Object.assign({}, numberView(model, number, readOnly, null, false)), { label: pin.nameOf(model), description, notes: note === "" ? [] : [note] });
 }
 /**
  * What the pin list shows under its help: allotd's reason for a refused write. A bad number

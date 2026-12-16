@@ -120,7 +120,7 @@ test("an answer sends the lease and the answer only and decodes the fixture", as
 
   const result = await daemon.answer(42, "keep");
 
-  assert.deepEqual(result, { answered: true, cores: 10, text: "" });
+  assert.deepEqual(result, { answered: true, cores: 10, ramMb: 8192, text: "" });
   assert.deepEqual(fake.calls, [
     { method: "Answer", signature: "(xs)", args: [42, '{"answer":"keep"}'], timeoutMs: 10_000 },
   ]);
@@ -133,6 +133,7 @@ test("a refused answer reads as the reason the card shows", async () => {
   assert.deepEqual(await conflict.daemon.answer(42, "more"), {
     answered: false,
     cores: null,
+    ramMb: null,
     text: "lease 42 already holds 8 cores; ask for more than that",
   });
 

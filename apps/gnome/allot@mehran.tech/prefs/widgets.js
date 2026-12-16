@@ -8,6 +8,7 @@ import { bannerActionLabel } from "../lib/settings-banners.js";
 import {
   DurationModel,
   NumberModel,
+  PinRamModel,
   StringListModel,
   SwitchModel,
   issueText,
@@ -223,14 +224,14 @@ export class HelpLine {
   }
 
   /**
-   * @param {string} help The line that always shows, empty for none.
+   * @param {string} help The line that shows without an error too, empty for none.
    * @param {string | null} issue The error, if any.
    */
   show(help, issue) {
     this.#label.label = issue === null || help === "" ? (issue ?? help) : `${help}
 ${issue}`;
     this.#icon.visible = issue !== null;
-    this.widget.visible = !this.#issueOnly || issue !== null;
+    this.widget.visible = issue !== null || (!this.#issueOnly && help !== "");
   }
 }
 
@@ -425,21 +426,31 @@ export function numberRow(context, model, note = () => null) {
  * }}
  */
 export function numberEditor(context, model) {
-  const control = model.control;
+  const emptyAtZero = model instanceof PinRamModel;
   const spin = new Gtk.SpinButton({
     adjustment: new Gtk.Adjustment({
       // Wide limits, so a value out of range shows its issue line instead of being clamped.
-      lower: -RANGE_LIMIT,
+      lower: emptyAtZero ? 0 : -RANGE_LIMIT,
       upper: RANGE_LIMIT,
       step_increment: 1,
       page_increment: 10,
     }),
-    digits: control.integer ? 0 : 2,
+    digits: model.decimals,
     numeric: true,
     valign: Gtk.Align.CENTER,
     width_chars: 7,
   });
   spin.update_property([Gtk.AccessibleProperty.LABEL], [model.label]);
+  if (emptyAtZero) {
+    spin.connect("output", () => {
+      if (spin.value !== 0) {
+        return false;
+      }
+      spin.text = "";
+      return true;
+    });
+    spin.text = "";
+  }
   let syncing = false;
   spin.connect("value-changed", () => {
     if (!syncing) {
@@ -484,6 +495,9 @@ export function numberEditor(context, model) {
     },
     sync: () => {
       syncing = true;
+      if (spin.digits !== model.decimals) {
+        spin.digits = model.decimals;
+      }
       const shown = model.shown ?? 0;
       // Setting an equal value rewrites the text, which would wipe what the user is typing.
       if (Math.abs(spin.value - shown) > 1e-9) {

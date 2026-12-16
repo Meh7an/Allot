@@ -8,6 +8,8 @@
  *   allotd took the answer.
  * @property {number | null} cores
  *   Answered: the cores the lease holds after the answer.
+ * @property {number | null} ramMb
+ *   Answered: the RAM the lease holds after the answer, in MB; 0 when it reserves none.
  * @property {string} text
  *   Not answered: why not, as allotd or the client words it; empty otherwise.
  */
@@ -17,7 +19,8 @@
  * @returns {AnswerResult}
  */
 export function taken(response) {
-  return { answered: true, cores: response.lease.profile.cores, text: "" };
+  const { cores, ram_mb: ramMb } = response.lease.profile;
+  return { answered: true, cores, ramMb, text: "" };
 }
 
 /**
@@ -25,5 +28,5 @@ export function taken(response) {
  * @returns {AnswerResult}
  */
 export function refused(why) {
-  return { answered: false, cores: null, text: why };
+  return { answered: false, cores: null, ramMb: null, text: why };
 }

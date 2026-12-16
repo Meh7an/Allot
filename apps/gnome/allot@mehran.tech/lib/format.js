@@ -54,18 +54,22 @@ export function gigabytes(megabytes) {
  * @returns {string}
  */
 export function reservation(profile) {
-  return reservationWith(profile, cores(profile.cores));
+  return reservationWith(profile, cores(profile.cores), `${size(profile.ram_mb)} GB`);
 }
 
 /**
- * A lease's reservation as {@link reservation}, with its cores as `5.6 of 8 cores` when the
- * grant shrank them below what it asked for.
+ * A lease's reservation as {@link reservation}, with its cores as `5.6 of 8 cores` and its RAM as
+ * `2 of 4 GB` when it holds less than it asked for.
  *
  * @param {Lease} lease
  * @returns {string}
  */
 export function leaseReservation(lease) {
-  return reservationWith(lease.profile, granted(lease.profile.cores, lease.asked_cores));
+  return reservationWith(
+    lease.profile,
+    granted(lease.profile.cores, lease.asked_cores),
+    grantedRam(lease.profile.ram_mb, lease.asked_ram_mb),
+  );
 }
 
 /**
@@ -77,11 +81,67 @@ export function leaseReservation(lease) {
  * @returns {string}
  */
 export function granted(grantedCores, askedCores) {
-  const shown = upToOneDecimal(grantedCores);
-  if (askedCores === null || askedCores <= grantedCores || upToOneDecimal(askedCores) === shown) {
-    return cores(grantedCores);
+  return isShort(grantedCores, askedCores, upToOneDecimal)
+    ? `${upToOneDecimal(grantedCores)} of ${upToOneDecimal(askedCores)} cores`
+    : cores(grantedCores);
+}
+
+/**
+ * `2 of 4 GB` when less RAM was granted than asked for, otherwise `2 GB`. A lease from before RAM
+ * could shrink has no asked RAM.
+ *
+ * @param {number} grantedMb
+ * @param {number | null} askedMb
+ * @returns {string}
+ */
+export function grantedRam(grantedMb, askedMb) {
+  return isShort(grantedMb, askedMb, size)
+    ? `${size(grantedMb)} of ${size(askedMb)} GB`
+    : `${size(grantedMb)} GB`;
+}
+
+/**
+ * Whether {@link leaseReservation} names both the asked cores and the asked RAM.
+ *
+ * @param {Lease} lease
+ * @returns {boolean}
+ */
+export function isShortOfBoth(lease) {
+  return (
+    isShort(lease.profile.cores, lease.asked_cores, upToOneDecimal) &&
+    isShort(lease.profile.ram_mb, lease.asked_ram_mb, size)
+  );
+}
+
+/**
+ * Sizes that read the same are no shortage worth showing.
+ *
+ * @param {number} held
+ * @param {number | null} asked
+ * @param {(value: number) => string} text
+ * @returns {asked is number}
+ */
+function isShort(held, asked, text) {
+  return asked !== null && asked > held && text(asked) !== text(held);
+}
+
+/**
+ * A size in a sentence: `8 cores and 4 GB of RAM`, or the one of them that is given; no RAM reads
+ * as none given.
+ *
+ * @param {number | null} count
+ * @param {number | null} ramMb
+ * @returns {string}
+ */
+export function sizeText(count, ramMb) {
+  const parts = [];
+  if (count !== null) {
+    parts.push(cores(count));
   }
-  return `${shown} of ${upToOneDecimal(askedCores)} cores`;
+  if (ramMb !== null && ramMb > 0) {
+    parts.push(`${size(ramMb)} GB of RAM`);
+  }
+  return parts.join(" and ");
 }
 
 /**
@@ -123,12 +183,13 @@ function used(profile, gpu, vram) {
 /**
  * @param {JobProfile} profile
  * @param {string} coresText
+ * @param {string} ramText
  * @returns {string}
  */
-function reservationWith(profile, coresText) {
+function reservationWith(profile, coresText, ramText) {
   const parts = [coresText];
   if (profile.ram_mb > 0) {
-    parts.push(`${size(profile.ram_mb)} GB`);
+    parts.push(ramText);
   }
   if (profile.gpu_pct > 0) {
     parts.push(`GPU ${whole(profile.gpu_pct)}%`);

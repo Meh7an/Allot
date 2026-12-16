@@ -11,7 +11,8 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
 import { CancelledError } from "./results.js";
 import { SERVICE_STOPPED_TEXT } from "./live-text.js";
 import { DRAFT_NOT_READY_TEXT, classLabels, ruleArguments, ruleDeletedText, ruleMenuName, ruleRowName, testLines, } from "./rules-text.js";
-import { DurationModel, issueText } from "./setting-values.js";
+import { rowDescription } from "./row-text.js";
+import { CORES_ONLY_TEXT, DurationModel, PinRamModel, issueText } from "./setting-values.js";
 import { SAVE_DELAY_MS } from "./settings-session.js";
 import { deleteRowName, dialogFitsText, editRowName, resetRowName, rowRemovedText, sizeSummary, } from "./sizes-text.js";
 /**
@@ -49,6 +50,19 @@ export function settingNotes(model, number, note = null) {
 export function numberEnabled(model, readOnly) {
     const on = !(model instanceof DurationModel) || model.isOn;
     return model.enabled && on && !readOnly;
+}
+/**
+ * What goes under a pin's number box, and what a screen reader says after the box's name.
+ *
+ * @param {NumberModel} model
+ * @param {(value: number) => string} number
+ * @returns {{ note: string, issue: string | null, description: string }} The note is empty for
+ *   none.
+ */
+export function pinNumberLines(model, number) {
+    const issue = model.issue === null ? null : issueText(model.issue, number);
+    const note = model instanceof PinRamModel && model.automatic ? CORES_ONLY_TEXT : "";
+    return { note, issue, description: rowDescription(model.spec.help, null, [note], issue) };
 }
 /**
  * Names a class from the Classes table's spec, such as "CPU heavy".

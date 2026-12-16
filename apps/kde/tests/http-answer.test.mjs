@@ -62,7 +62,12 @@ test("a 200 decodes the answer-response fixture to the lease's cores", async () 
     body: fixtureText("answer-response-more.json"),
   }));
 
-  assert.deepEqual(await daemon.answer(42, "more"), { answered: true, cores: 10, text: "" });
+  assert.deepEqual(await daemon.answer(42, "more"), {
+    answered: true,
+    cores: 10,
+    ramMb: 8192,
+    text: "",
+  });
 });
 
 test("a refusal gives allotd's body as the reason", async () => {
@@ -72,6 +77,7 @@ test("a refusal gives allotd's body as the reason", async () => {
     assert.deepEqual(await daemon.answer(42, "more"), {
       answered: false,
       cores: null,
+      ramMb: null,
       text: WHY,
     });
   }

@@ -334,6 +334,11 @@ export class NumberModel extends ValueModel {
     return this.value === null;
   }
 
+  /** How many decimals a number box shows. */
+  get decimals() {
+    return this.control.integer ? 0 : 2;
+  }
+
   /**
    * Shows the value in another unit; the value itself does not change.
    *
@@ -494,6 +499,57 @@ export class MemoryModel extends NumberModel {
    */
   constructor(spec, host, value) {
     super(spec, host, value, MEMORY_UNITS);
+  }
+}
+
+/**
+ * A pin's RAM; `null` while the pin holds cores only. GNOME's and KDE's number boxes always hold a
+ * number, so they show 0 as an empty box, and 0 pins the cores only.
+ */
+export class PinRamModel extends MemoryModel {
+  /**
+   * @param {SettingSpec} spec
+   * @param {ValueHost} host
+   * @param {number | null} value
+   */
+  constructor(spec, host, value) {
+    super(spec, host, value);
+    this.#useGigabytesWhileEmpty();
+  }
+
+  /** A pin keeps the RAM a job asked for, which is seldom whole gigabytes. */
+  get decimals() {
+    return this.unit.factor === 1 ? 0 : 2;
+  }
+
+  /** @param {number} shown */
+  commit(shown) {
+    const held = this.shown;
+    if (shown === 0) {
+      if (held !== null || this.issue !== null) {
+        this.setAutomatic(true);
+      }
+      return;
+    }
+    // A box that shows 5.40 GB for 5533 MB reads 5.4 back when it is left, which is no edit.
+    const rounded = held !== null && shown !== held;
+    if (rounded && shown.toFixed(this.decimals) === held.toFixed(this.decimals)) {
+      return;
+    }
+    super.commit(shown);
+  }
+
+  /** @protected */
+  loaded() {
+    super.loaded();
+    this.#useGigabytesWhileEmpty();
+  }
+
+  // An empty box would show MB, where a typed 4 pins 4 MB.
+  #useGigabytesWhileEmpty() {
+    if (this.automatic) {
+      this.setUnit("GB");
+    }
   }
 }
 
@@ -1145,6 +1201,9 @@ export class RuleDraft {
 
 export const NO_PINS_TEXT = "No job is pinned. Answer a resize with Pin, or run allot pins set.";
 
+/** The note under an empty RAM box. */
+export const CORES_ONLY_TEXT = "Empty: pins the cores only";
+
 export class PinRow {
   /** @type {number} */
   index;
@@ -1156,19 +1215,37 @@ export class PinRow {
   project;
   /** @type {NumberModel} The cores every run of the job reserves. */
   cores;
+  /**
+   * The RAM every run of the job reserves; `null` when allotd is too old to describe it.
+   *
+   * @type {PinRamModel | null}
+   */
+  ram;
 
   /**
    * @param {number} index
    * @param {ResizePin} pin
    * @param {NumberModel} cores
+   * @param {PinRamModel | null} ram
    */
-  constructor(index, pin, cores) {
+  constructor(index, pin, cores, ram) {
     this.index = index;
     this.job = pin.job;
     this.cores = cores;
+    this.ram = ram;
     const cut = pin.job.lastIndexOf("|");
     this.command = cut < 0 ? pin.job : pin.job.slice(0, cut);
     this.project = cut < 0 ? "" : project(pin.job.slice(cut + 1));
+  }
+
+  /**
+   * The accessible name of one of the row's number boxes, such as "RAM for cargo test".
+   *
+   * @param {NumberModel} model
+   * @returns {string}
+   */
+  nameOf(model) {
+    return `${model.label} for ${this.command}`;
   }
 
   /** The accessible name of the row's Remove button. */
@@ -1178,18 +1255,20 @@ export class PinRow {
 }
 
 /**
- * The pinned jobs, `resize.pins`: one row per pin with its cores to edit and a Remove button,
- * written whole on every change. Pins are added by answering a resize, so the list has no Add,
- * no reset and no order to change.
+ * The pinned jobs, `resize.pins`: one row per pin with its cores and RAM to edit and a Remove
+ * button, written whole on every change. Pins are added by answering a resize, so the list has no
+ * Add, no reset and no order to change.
  *
  * @augments {ValueModel<ResizePin[]>}
  */
 export class PinListModel extends ValueModel {
   /** @type {SettingSpec} */
   #coresSpec;
+  /** @type {SettingSpec | undefined} */
+  #ramSpec;
   /** @type {PinRow[]} */
   #rows;
-  /** @type {ValueHost} What a row's cores editor reports to. */
+  /** @type {ValueHost} What a row's number editors report to. */
   #rowHost;
 
   /**
@@ -1203,16 +1282,18 @@ export class PinListModel extends ValueModel {
     if (control.kind !== "pin_list") {
       throw new Error(`${spec.key} is not a pin list`);
     }
-    const cores = control.fields.find(
-      (field) => field.key === "cores" && field.control.kind === "number",
-    );
+    /** @param {string} key */
+    const numberField = (key) =>
+      control.fields.find((field) => field.key === key && field.control.kind === "number");
+    const cores = numberField("cores");
     if (cores === undefined) {
       throw new Error(`${spec.key} has no cores field`);
     }
     this.#coresSpec = cores;
+    this.#ramSpec = numberField("ram_mb");
     this.#rowHost = {
       valueOf: () => undefined,
-      labelOf: () => cores.label,
+      labelOf: (key) => control.fields.find((field) => field.key === key)?.label ?? key,
       edited: (model) => this.#rowEdited(model),
     };
     this.#rows = this.#rowsOf(value);
@@ -1228,8 +1309,8 @@ export class PinListModel extends ValueModel {
   }
 
   /**
-   * The rows in file order. The same array stays while the pins' jobs and cores do, so an
-   * editor keeps its focus through a refresh.
+   * The rows in file order. The same array stays while the pins do, so an editor keeps its focus
+   * through a refresh.
    *
    * @returns {readonly PinRow[]}
    */
@@ -1267,8 +1348,7 @@ export class PinListModel extends ValueModel {
   }
 
   /**
-   * Keeps the rows while their jobs and cores are the saved ones, and builds them again
-   * otherwise.
+   * Keeps the rows while they show the saved pins, and builds them again otherwise.
    *
    * @protected
    */
@@ -1281,36 +1361,39 @@ export class PinListModel extends ValueModel {
         return (
           pin !== undefined &&
           row.job === pin.job &&
-          row.cores.value === pin.cores &&
-          row.cores.issue === null
+          shows(row.cores, pin.cores) &&
+          (row.ram === null || shows(row.ram, pin.ram_mb ?? null))
         );
       });
     if (!same) {
       this.#rows = this.#rowsOf(pins);
+      return;
+    }
+    for (const row of this.#rows) {
+      settle(row.cores);
+      settle(row.ram);
     }
   }
 
   /**
-   * A row's cores were edited: a valid number writes the whole list, a bad one shows its issue
-   * on the row and sends nothing.
+   * A row's cores or RAM were edited: a valid number writes the whole list, a bad one shows its
+   * issue on the row and sends nothing.
    *
    * @param {ValueModel<unknown>} model
    */
   #rowEdited(model) {
-    const row = this.#rows.find((candidate) => candidate.cores === model);
+    const row = this.#rows.find(({ cores, ram }) => cores === model || ram === model);
     const pin = row === undefined ? undefined : this.value[row.index];
     if (row === undefined || pin === undefined) {
       return;
     }
-    const cores = row.cores.value;
-    if (row.cores.issue !== null || cores === null) {
+    const edited = model.issue === null ? editedPin(pin, row, model) : null;
+    if (edited === null) {
       this.show(this.value, null);
       this.host.edited(this, [], false);
       return;
     }
-    const pins = this.value.map((candidate, at) =>
-      at === row.index ? { ...pin, cores } : candidate
-    );
+    const pins = this.value.map((candidate, at) => (at === row.index ? edited : candidate));
     if (sameValue(pins, this.saved)) {
       this.undo();
     } else {
@@ -1333,9 +1416,49 @@ export class PinListModel extends ValueModel {
   #rowsOf(pins) {
     return pins.map((pin, index) => {
       const cores = new NumberModel(this.#coresSpec, this.#rowHost, pin.cores);
-      return new PinRow(index, pin, cores);
+      const ram =
+        this.#ramSpec === undefined
+          ? null
+          : new PinRamModel(this.#ramSpec, this.#rowHost, pin.ram_mb ?? null);
+      return new PinRow(index, pin, cores, ram);
     });
   }
+}
+
+/**
+ * @param {NumberModel} model
+ * @param {number | null} saved
+ * @returns {boolean}
+ */
+function shows(model, saved) {
+  return model.value === saved && model.issue === null;
+}
+
+/**
+ * Takes the number a pin's box shows as saved, so Escape no longer brings back the one before. A
+ * box without an edit is left alone, as loading it would put back its unit.
+ *
+ * @param {NumberModel | null} model
+ */
+function settle(model) {
+  if (model?.dirty) {
+    model.load(model.value);
+    model.markSaved(model.generation);
+  }
+}
+
+/**
+ * @param {ResizePin} pin
+ * @param {PinRow} row
+ * @param {ValueModel<unknown>} model The row's box that was edited.
+ * @returns {ResizePin | null} The pin with the number the box shows, or `null` when it must have
+ *   one and shows none.
+ */
+function editedPin(pin, row, model) {
+  if (row.ram !== null && model === row.ram) {
+    return { ...pin, ram_mb: row.ram.value };
+  }
+  return row.cores.value === null ? null : { ...pin, cores: row.cores.value };
 }
 
 /**

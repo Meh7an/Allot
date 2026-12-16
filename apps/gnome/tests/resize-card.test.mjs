@@ -30,6 +30,7 @@ function lowered(edit = () => {}) {
   const lease = json.active[0].lease;
   lease.profile.cores = 3.5;
   lease.asked_cores = 8;
+  lease.asked_ram_mb = 4096;
   lease.min_cores = 4;
   lease.resizes = [
     {
@@ -53,6 +54,25 @@ function resizedAs(fields = {}) {
     Object.assign(lease.resizes[0], fields);
   };
 }
+
+/**
+ * The lease holding `to` MB of RAM, which its only resize also changed from `from`.
+ *
+ * @param {number} from
+ * @param {number} to
+ * @param {number | null} peak
+ * @param {object} [fields] Other fields of the resize.
+ * @returns {(lease: any) => void}
+ */
+function ramResizedAs(from, to, peak, fields = {}) {
+  return (lease) => {
+    lease.profile.ram_mb = to;
+    resizedAs({ from_ram_mb: from, to_ram_mb: to, measured_ram_mb: peak, ...fields })(lease);
+  };
+}
+
+// The fields of a resize that left the cores alone.
+const SAME_CORES = { from_cores: 8, to_cores: 8, measured_cores: null };
 
 /**
  * @param {UiState} state
@@ -109,7 +129,7 @@ test("any other cause, even an unknown one, is plainly resized and offers no str
 test("a held run reads Kept and says allotd stopped resizing", () => {
   const card = cardOf(lowered((lease) => (lease.resize_hold = "held")));
 
-  assert.equal(card.detail, "Kept at 3.5 cores");
+  assert.equal(card.detail, "Kept at 3.5 cores · 4 GB");
   assert.equal(card.detailTooltip, `${RESERVATION}\nallotd no longer resizes this run`);
   assert.equal(card.icon, "resize");
   assert.equal(card.answers, null);
@@ -118,8 +138,11 @@ test("a held run reads Kept and says allotd stopped resizing", () => {
 test("a pinned run reads Pinned and says every run reserves it", () => {
   const card = cardOf(lowered((lease) => (lease.resize_hold = "pinned")));
 
-  assert.equal(card.detail, "Pinned at 3.5 cores");
-  assert.equal(card.detailTooltip, `${RESERVATION}\nEvery run of this job reserves 3.5 cores`);
+  assert.equal(card.detail, "Pinned at 3.5 cores · 4 GB");
+  assert.equal(
+    card.detailTooltip,
+    `${RESERVATION}\nEvery run of this job reserves its pinned size`,
+  );
   assert.equal(card.answers, null);
 });
 
@@ -131,8 +154,7 @@ test("one core reads singular", () => {
     }),
   );
 
-  assert.equal(card.detail, "Pinned at 1 core");
-  assert.ok(card.detailTooltip.endsWith("\nEvery run of this job reserves 1 core"));
+  assert.equal(card.detail, "Pinned at 1 core · 4 GB");
 });
 
 test("a hold without a resize still shows", () => {
@@ -143,7 +165,7 @@ test("a hold without a resize still shows", () => {
     }),
   );
 
-  assert.equal(card.detail, "Pinned at 3.5 cores");
+  assert.equal(card.detail, "Pinned at 3.5 cores · 4 GB");
 });
 
 test("an unknown hold is plainly resized, without a strip or a second tooltip line", () => {
@@ -163,7 +185,86 @@ test("without a resize or a hold the card reads as before", () => {
   assert.equal(card.answers, null);
 });
 
-test("a measured resize offers More, Keep and Pin by the asked cores", () => {
+test("a resize of RAM alone names only RAM", () => {
+  /** @type {[string, number, number, number | null, string][]} */
+  const cases = [
+    ["measured_above", 2048, 4096, 3482, "Raised 2 → 4 GB · used up to 3.4"],
+    ["measured_below", 4096, 2048, 922, "Lowered 4 → 2 GB · used up to 0.9"],
+    ["measured_above", 2048, 4096, null, "Raised 2 → 4 GB"],
+    ["asked_more", 2048, 4096, null, "Resized 2 → 4 GB"],
+  ];
+  for (const [cause, from, to, peak, expected] of cases) {
+    const card = cardOf(lowered(ramResizedAs(from, to, peak, { ...SAME_CORES, cause })));
+
+    assert.equal(card.detail, expected);
+    assert.ok(card.detailTooltip.endsWith(`\n${expected.split(" ")[0]} by allotd 2 min ago`));
+  }
+});
+
+test("cores and RAM going different ways each take their verb", () => {
+  const down = cardOf(lowered(ramResizedAs(2048, 4096, 3482, { cause: "measured_above" })));
+  const up = cardOf(
+    lowered(
+      ramResizedAs(4096, 2048, 1229, {
+        cause: "measured_above",
+        from_cores: 4,
+        to_cores: 6,
+        measured_cores: 6.4,
+      }),
+    ),
+  );
+
+  assert.equal(down.detail, "Lowered 8 → 3.5 cores · raised 2 → 4 GB");
+  assert.equal(
+    down.detailTooltip,
+    `${RESERVATION}\nResized by allotd 2 min ago` +
+      "\nUsed about 2.6 cores and up to 3.4 GB of RAM",
+  );
+  assert.equal(up.detail, "Raised 4 → 6 cores · lowered 4 → 2 GB");
+});
+
+test("cores and RAM going the same way share the verb", () => {
+  const card = cardOf(lowered(ramResizedAs(4096, 2048, 1229, { measured_cores: null })));
+
+  assert.equal(card.detail, "Lowered 8 → 3.5 cores · 4 → 2 GB");
+  assert.ok(
+    card.detailTooltip.endsWith("\nLowered by allotd 2 min ago\nUsed up to 1.2 GB of RAM"),
+  );
+});
+
+test("an answer that changed both is plainly resized", () => {
+  const card = cardOf(
+    lowered(ramResizedAs(2048, 4096, null, { cause: "asked_more", from_cores: 4, to_cores: 8 })),
+  );
+
+  assert.equal(card.detail, "Resized 4 → 8 cores · 2 → 4 GB");
+  assert.ok(card.detailTooltip.endsWith("\nResized by allotd 2 min ago"));
+});
+
+test("a run short of both leaves the PID to the tooltip", () => {
+  const card = cardOf(
+    lowered((lease) => {
+      lease.resizes = [];
+      lease.profile.ram_mb = 2048;
+    }),
+  );
+
+  assert.equal(card.detail, "cargo · 3.5 of 8 cores · 2 of 4 GB");
+  assert.equal(card.detailTooltip, "cargo 18244 · 3.5 of 8 cores · 2 of 4 GB");
+});
+
+test("a run short of RAM alone keeps the PID", () => {
+  const card = cardOf(
+    lowered((lease) => {
+      lease.resizes = [];
+      Object.assign(lease.profile, { cores: 8, ram_mb: 2048 });
+    }),
+  );
+
+  assert.equal(card.detail, "cargo 18244 · 8 cores · 2 of 4 GB");
+});
+
+test("a measured resize offers More, Keep and Pin by the asked size", () => {
   const { answers } = cardOf(lowered());
 
   assert.deepEqual(answers, {
@@ -181,11 +282,75 @@ test("a measured resize offers More, Keep and Pin by the asked cores", () => {
     },
     pin: {
       answer: "pin",
-      label: "Pin 8 cores",
-      name: "Pin cargo to 8 cores",
-      tooltip: "Every run of this job reserves 8 cores and is never lowered",
+      label: "Pin 8 cores · 4 GB",
+      name: "Pin cargo to 8 cores and 4 GB of RAM",
+      tooltip: "Every run of this job reserves 8 cores and 4 GB of RAM and is never lowered",
     },
   });
+});
+
+test("More shows when only RAM is short, and Keep names only what changed", () => {
+  const answers = cardOf(
+    lowered((lease) => {
+      ramResizedAs(1024, 2048, 2000, { ...SAME_CORES, cause: "measured_above" })(lease);
+      lease.profile.cores = 8;
+    }),
+  ).answers;
+
+  assert.deepEqual(answers?.more, {
+    answer: "more",
+    label: "More",
+    name: "More RAM for cargo",
+    tooltip: "Grow to 4 GB of RAM as room allows, and stop resizing this run",
+  });
+  assert.equal(answers?.keep.name, "Keep cargo at 1 GB of RAM");
+  assert.equal(
+    answers?.keep.tooltip,
+    "Go back to 1 GB of RAM as room allows, and stop resizing this run",
+  );
+  assert.equal(answers?.pin.label, "Pin 8 cores · 4 GB");
+});
+
+test("More and Keep name both when both changed and are short", () => {
+  const answers = cardOf(lowered(ramResizedAs(4096, 2048, 1229))).answers;
+
+  assert.equal(answers?.more?.name, "More cores and RAM for cargo");
+  assert.equal(
+    answers?.more?.tooltip,
+    "Grow to 8 cores and 4 GB of RAM as room allows, and stop resizing this run",
+  );
+  assert.equal(answers?.keep.name, "Keep cargo at 8 cores and 4 GB of RAM");
+});
+
+test("a lease without asked RAM asks for what it holds", () => {
+  const answers = cardOf(
+    lowered((lease) => {
+      ramResizedAs(1024, 2048, 2000, { ...SAME_CORES, cause: "measured_above" })(lease);
+      lease.profile.cores = 8;
+      lease.asked_ram_mb = null;
+    }),
+  ).answers;
+
+  assert.ok(answers);
+  assert.equal(answers.more, null);
+  assert.equal(answers.pin.label, "Pin 8 cores · 2 GB");
+});
+
+test("a lease without RAM names cores only", () => {
+  /** @param {any} lease */
+  const withoutRam = (lease) => {
+    lease.profile.ram_mb = 0;
+    lease.asked_ram_mb = null;
+  };
+  const held = cardOf(
+    lowered((lease) => {
+      withoutRam(lease);
+      lease.resize_hold = "held";
+    }),
+  );
+
+  assert.equal(cardOf(lowered(withoutRam)).answers?.pin.label, "Pin 8 cores");
+  assert.equal(held.detail, "Kept at 3.5 cores");
 });
 
 test("More is hidden when the job holds the asked cores or none are recorded", () => {
@@ -197,7 +362,7 @@ test("More is hidden when the job holds the asked cores or none are recorded", (
 
     assert.ok(answers);
     assert.equal(answers.more, null);
-    assert.equal(answers.pin.label, "Pin 3.5 cores");
+    assert.equal(answers.pin.label, "Pin 3.5 cores · 4 GB");
     assert.equal(answers.keep.name, "Keep cargo at 8 cores");
   }
 });
@@ -297,6 +462,20 @@ test("a resize line reads in full for a screen reader", () => {
   );
 });
 
+test("a resize of both reads its use too for a screen reader", () => {
+  const state = lowered(ramResizedAs(2048, 4096, 3482, { cause: "measured_above" }));
+  const row = panelSnapshot("running", state, { nowMs: NOW_MS }).groups.flatMap(
+    (group) => group.jobs,
+  )[0];
+  assert.ok(row);
+
+  assert.equal(
+    detailText(row),
+    `Lowered 8 → 3.5 cores · raised 2 → 4 GB, ${RESERVATION}, Resized by allotd 2 min ago, ` +
+      "Used about 2.6 cores and up to 3.4 GB of RAM",
+  );
+});
+
 /**
  * @returns {JobAnswers} A tracker that has seen the lowered cargo job.
  */
@@ -307,7 +486,7 @@ function observed() {
 }
 
 /** @type {AnswerResult} */
-const REFUSED = { answered: false, cores: null, text: "no room" };
+const REFUSED = { answered: false, cores: null, ramMb: null, text: "no room" };
 
 test("a press starts one answer at a time", () => {
   const answers = observed();
@@ -333,15 +512,16 @@ test("a refusal holds until the next answer, and the card announces it", () => {
 
 test("an answer that goes through leaves no state and is announced", () => {
   const spoken = {
-    keep: "cargo kept at 6 cores",
-    pin: "cargo pinned to 6 cores",
-    more: "cargo grew to 6 cores",
+    keep: "cargo kept at 6 cores and 2 GB of RAM",
+    pin: "cargo pinned to 6 cores and 2 GB of RAM",
+    more: "cargo grew to 6 cores and 2 GB of RAM",
   };
   for (const [answer, text] of Object.entries(spoken)) {
     const answers = observed();
     answers.press(CARGO, /** @type {"keep" | "pin" | "more"} */ (answer));
 
-    assert.equal(answers.finished(CARGO, { answered: true, cores: 6, text: "" }), text);
+    const taken = { answered: true, cores: 6, ramMb: 2048, text: "" };
+    assert.equal(answers.finished(CARGO, taken), text);
     assert.equal(answers.views.size, 0);
   }
 });
@@ -353,7 +533,7 @@ test("an answer for a job that left is dropped, refused or not", () => {
   answers.observe(decodeState(stateJson({ run: ["py"] })));
 
   assert.equal(answers.views.size, 0);
-  assert.equal(answers.finished(CARGO, { answered: true, cores: 6, text: "" }), null);
+  assert.equal(answers.finished(CARGO, { answered: true, cores: 6, ramMb: 2048, text: "" }), null);
 });
 
 /** Answers every answer as given and records them. */
@@ -398,7 +578,7 @@ function cargoCard(model) {
 }
 
 test("a model sends the answer, shows Answering…, then drops the state and polls", async () => {
-  const { model, answerer } = answeringModel({ answered: true, cores: 8, text: "" });
+  const { model, answerer } = answeringModel({ answered: true, cores: 8, ramMb: 4096, text: "" });
   /** @type {string[]} */
   const events = [];
   model.onAnnounce = (text) => events.push(text);
@@ -413,7 +593,7 @@ test("a model sends the answer, shows Answering…, then drops the state and pol
   await request;
 
   assert.deepEqual(answerer.calls, [`more ${CARGO}`]);
-  assert.deepEqual(events, ["cargo grew to 8 cores", `done more ${CARGO}`]);
+  assert.deepEqual(events, ["cargo grew to 8 cores and 4 GB of RAM", `done more ${CARGO}`]);
   assert.equal(cargoCard(model).detail, "Lowered 8 → 3.5 cores · used ~2.6");
   assert.ok(cargoCard(model).answers);
 });
@@ -422,6 +602,7 @@ test("a refused answer shows why and its announcement comes from the card", asyn
   const { model } = answeringModel({
     answered: false,
     cores: null,
+    ramMb: null,
     text: "the service is not running",
   });
   /** @type {string[]} */
@@ -438,7 +619,7 @@ test("a refused answer shows why and its announcement comes from the card", asyn
 });
 
 test("a refusal holds through polls and goes when the job leaves", async () => {
-  const { model } = answeringModel({ answered: false, cores: null, text: "no room" });
+  const { model } = answeringModel({ answered: false, cores: null, ramMb: null, text: "no room" });
   await model.pressAnswer(CARGO, "keep");
   const again = lowered();
 
@@ -452,7 +633,7 @@ test("a refusal holds through polls and goes when the job leaves", async () => {
 });
 
 test("a Kill under way blocks an answer, and an answer without an answerer does nothing", () => {
-  const { model, answerer } = answeringModel({ answered: true, cores: 8, text: "" });
+  const { model, answerer } = answeringModel({ answered: true, cores: 8, ramMb: 4096, text: "" });
 
   model.pressKill(CARGO);
   assert.equal(model.pressAnswer(CARGO, "keep"), null);

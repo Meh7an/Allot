@@ -41,6 +41,7 @@ export const SHARED_MODULES = [
   "panel-toggles",
   "poller",
   "popup-model",
+  "resize-change",
   "resources-view",
   "results",
   "row-text",

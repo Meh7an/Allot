@@ -17,6 +17,7 @@ import {
   deleteRule,
   draftRules,
   moveRule,
+  pinNumberLines,
   removeSizeRow,
   resettableRow,
   ruleRowItems,
@@ -50,7 +51,7 @@ import {
  * @import { CommandTest } from "../contract.g.mjs"
  * @import { FitPreviews } from "../lib/fit-previews.js"
  * @import { Timers } from "../lib/poller.js"
- * @import { NumberModel, PinListModel, RowDraft, RuleDraft, RuleListModel, SizeTableModel }
+ * @import { NumberModel, PinListModel, PinRow, RowDraft, RuleDraft, RuleListModel, SizeTableModel }
  *   from "../lib/setting-values.js"
  * @import { SettingsSession } from "../lib/settings-session.js"
  * @import { RuleRowItem, SizeRowItem, TestAgainst } from "../lib/settings-editors.js"
@@ -383,26 +384,36 @@ export function pinListRows(context, group, pins) {
       const row = new Adw.ActionRow({
         title: `<tt>${escaped(pin.command)}</tt>`,
         title_lines: 0,
+        subtitle: escaped(pin.project),
         tooltip_text: pin.job,
       });
-      const editor = numberEditor(context, pin.cores);
-      for (const widget of editor.widgets) {
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [`Cores for ${pin.command}`]);
-        row.add_suffix(widget);
+      const numbers = new Gtk.Box({
+        orientation: Gtk.Orientation.VERTICAL,
+        spacing: 6,
+        valign: Gtk.Align.CENTER,
+      });
+      for (const model of [pin.cores, pin.ram]) {
+        if (model !== null) {
+          const number = pinNumber(context, pin, model);
+          numbers.append(number.widget);
+          syncs.push(number.sync);
+        }
       }
       const remove = textButton("Remove", () => pins.remove(pin.index));
       remove.update_property([Gtk.AccessibleProperty.LABEL], [pin.removeName]);
-      row.add_suffix(remove);
-      row.sensitive = !readOnly;
-      syncs.push(() => {
-        editor.sync();
-        const issue = pin.cores.issue === null ? null : issueText(pin.cores.issue, context.number);
-        row.subtitle = [pin.project, issue]
-          .filter((line) => line !== null && line !== "")
-          .map((line) => escaped(line ?? ""))
-          .join("\n");
-        editor.describe(issue ?? "", issue !== null);
+      // In the narrowest window Remove goes under the numbers, which fill the row by themselves.
+      const controls = new Adw.WrapBox({
+        child_spacing: 6,
+        line_spacing: 6,
+        margin_top: 6,
+        margin_bottom: 6,
+        valign: Gtk.Align.CENTER,
+        hexpand: false,
       });
+      controls.append(numbers);
+      controls.append(remove);
+      row.add_suffix(controls);
+      row.sensitive = !readOnly;
       return row;
     });
     if (pins.rows.length === 0) {
@@ -426,6 +437,38 @@ export function pinListRows(context, group, pins) {
     // allotd's reason for a refused write; a bad number shows on its own row.
     const refusal = pins.issue?.kind === "service" ? issueText(pins.issue, context.number) : null;
     group.description = helpMarkup(pins.spec.help, pins.key, [refusal]);
+  };
+}
+
+/**
+ * One of a pin's number boxes, with its note or what is wrong with it below.
+ *
+ * @param {RowContext} context
+ * @param {PinRow} pin
+ * @param {NumberModel} model
+ * @returns {{ widget: Gtk.Box, sync: Sync }}
+ */
+function pinNumber(context, pin, model) {
+  const editor = numberEditor(context, model);
+  const name = pin.nameOf(model);
+  const boxes = new Gtk.Box({ spacing: 6 });
+  editor.widgets.forEach((widget, index) => {
+    const label = index === 0 ? name : `${name} unit`;
+    widget.update_property([Gtk.AccessibleProperty.LABEL], [label]);
+    boxes.append(widget);
+  });
+  const line = new HelpLine();
+  const widget = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL });
+  widget.append(boxes);
+  widget.append(line.widget);
+  return {
+    widget,
+    sync: () => {
+      editor.sync();
+      const { note, issue, description } = pinNumberLines(model, context.number);
+      line.show(note, issue);
+      editor.describe(description, issue !== null);
+    },
   };
 }
 

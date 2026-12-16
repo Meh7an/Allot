@@ -22,8 +22,8 @@ import {
   helpText,
   localeNumber,
   numberView,
+  pinNumberView,
   pinRefusal,
-  pinRowView,
   offSwitchView,
   panelResetConfirmation,
   panelView,
@@ -82,7 +82,7 @@ test("a number row: the port is never grouped, and a duration offers its units",
   const idle = as(session.setting("leases.idle_release_secs"), DurationModel);
 
   assert.equal(port.grouped, false);
-  assert.equal(port.integer, true);
+  assert.equal(port.decimals, 0);
   assert.equal(port.resetVisible, true, "the fixture's port differs from the default");
   assert.equal(numberView(portModel, english, false, null, false).resetVisible, false);
   assert.equal(numberView(quiet, english, false, null).units.join(","), "seconds,minutes,hours");
@@ -320,23 +320,43 @@ test("the Panel page's switches and reset change the widget's settings and save"
   subject.widget.stop();
 });
 
-test("the pin list has no row of the generic kinds, and each pin names its cores editor", async () => {
+test("the pin list has no row of the generic kinds, and each pin names its editors", async () => {
   const { session } = await loaded();
   const pins = as(session.setting("resize.pins"), PinListModel);
   const row = pins.rows[0];
   assert.ok(row !== undefined);
 
   assert.equal(rowKind(pins), "none");
-  const view = pinRowView(row, localeNumber.bind(null), false);
+  const plain = (/** @type {number} */ value) => String(value);
+  const view = pinNumberView(row, row.cores, plain, false);
   assert.equal(view.label, "Cores for cargo test --workspace");
   assert.equal(view.shown, 6);
+  assert.equal(view.decimals, 2);
+  assert.equal(view.emptyAtZero, false);
   assert.equal(view.resetVisible, false);
   assert.equal(view.issue, null);
   row.cores.commit(0);
-  assert.equal(
-    pinRowView(row, (value) => String(value), false).issue,
-    "Enter a number above 0.",
-  );
+  assert.equal(pinNumberView(row, row.cores, plain, false).issue, "Enter a number above 0.");
+});
+
+test("a pin's RAM editor is empty at 0, offers its units and says what empty means", async () => {
+  const { session } = await loaded();
+  const row = as(session.setting("resize.pins"), PinListModel).rows[0];
+  const ram = row?.ram;
+  assert.ok(row && ram);
+  const plain = (/** @type {number} */ value) => String(value);
+
+  const empty = pinNumberView(row, ram, plain, false);
+  assert.equal(empty.label, "RAM for cargo test --workspace");
+  assert.deepEqual([empty.shown, empty.emptyAtZero, empty.decimals], [0, true, 2]);
+  assert.deepEqual(empty.units, ["MB", "GB"]);
+  assert.equal(empty.unitIndex, 1);
+  assert.deepEqual(empty.notes, ["Empty: pins the cores only"]);
+
+  ram.commit(1.5);
+  const held = pinNumberView(row, ram, plain, false);
+  assert.equal(ram.value, 1536);
+  assert.deepEqual([held.shown, held.notes], [1.5, []]);
 });
 
 test("the pin list shows allotd's refusal and nothing for a bad number", async () => {

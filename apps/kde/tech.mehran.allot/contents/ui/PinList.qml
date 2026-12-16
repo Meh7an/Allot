@@ -5,10 +5,10 @@ import org.kde.kirigami as Kirigami
 
 import "../code/settings-view.mjs" as View
 
-// The pinned jobs: one row per pin with its command, project, a cores number and Remove. A pin
-// is added by answering a resize, so there is no Add. Every change writes the whole list. The
+// The pinned jobs: one row per pin with its command, project, its cores above its RAM, and Remove.
+// A pin is added by answering a resize, so there is no Add. Every change writes the whole list. The
 // rows are read from the model again on every revision, so a refresh keeps the focus in a field
-// while the pins' jobs and cores stay.
+// while the pins stay.
 SettingsSection {
     id: list
 
@@ -33,7 +33,7 @@ SettingsSection {
     Repeater {
         model: list.rowCount
 
-        ColumnLayout {
+        RowLayout {
             id: row
 
             required property int index
@@ -41,66 +41,83 @@ SettingsSection {
                 list.host.revision;
                 return list.pins.rows[row.index];
             }
-            readonly property var view: {
+
+            // What an editor shows; null without one: a removed pin's row is dropped just after the
+            // rows shrink, and an older allotd describes no RAM.
+            function viewOf(model) {
                 list.host.revision;
-                // A removed pin's row is dropped just after the rows shrink.
-                return row.pin === undefined ? null
-                    : View.pinRowView(row.pin, list.host.number, list.host.readOnly);
+                return model === null ? null
+                    : View.pinNumberView(row.pin, model, list.host.number, list.host.readOnly);
             }
 
             Layout.fillWidth: true
-            spacing: 0
 
-            RowLayout {
+            ColumnLayout {
+                // The full job reads as the row's tooltip.
                 Layout.fillWidth: true
+                spacing: 0
 
-                ColumnLayout {
-                    // The full job reads as the row's tooltip.
+                QQC2.Label {
                     Layout.fillWidth: true
-                    spacing: 0
+                    text: row.pin?.command ?? ""
+                    elide: Text.ElideRight
+                    font.family: "monospace"
+                }
 
-                    QQC2.Label {
-                        Layout.fillWidth: true
-                        text: row.pin?.command ?? ""
-                        elide: Text.ElideRight
-                        font.family: "monospace"
-                    }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    text: row.pin?.project ?? ""
+                    visible: text !== ""
+                    elide: Text.ElideRight
+                    font: Kirigami.Theme.smallFont
+                }
 
-                    QQC2.Label {
-                        Layout.fillWidth: true
-                        text: row.pin?.project ?? ""
-                        visible: text !== ""
-                        elide: Text.ElideRight
-                        font: Kirigami.Theme.smallFont
-                    }
+                HoverHandler {
+                    id: hover
+                }
 
-                    HoverHandler {
-                        id: hover
-                    }
+                QQC2.ToolTip.text: row.pin?.job ?? ""
+                QQC2.ToolTip.visible: hover.hovered
+                QQC2.ToolTip.delay: 500
+            }
 
-                    QQC2.ToolTip.text: row.pin?.job ?? ""
-                    QQC2.ToolTip.visible: hover.hovered
-                    QQC2.ToolTip.delay: 500
+            ColumnLayout {
+                Layout.fillWidth: false
+                spacing: Kirigami.Units.smallSpacing
+
+                NumberEditor {
+                    id: cores
+
+                    host: list.host
+                    setting: row.pin?.cores ?? null
+                    view: row.viewOf(cores.setting)
+                }
+
+                RowNotes {
+                    view: cores.view
                 }
 
                 NumberEditor {
+                    id: ram
+
                     host: list.host
-                    setting: row.pin?.cores ?? null
-                    view: row.view
+                    setting: row.pin?.ram ?? null
+                    view: row.viewOf(ram.setting)
+                    visible: ram.setting !== null
                 }
 
-                QQC2.Button {
-                    text: "Remove"
-                    Accessible.name: row.pin?.removeName ?? ""
-                    onClicked: {
-                        list.pins.remove(row.index);
-                        list.host.changed();
-                    }
+                RowNotes {
+                    view: ram.view
                 }
             }
 
-            RowNotes {
-                view: row.view
+            QQC2.Button {
+                text: "Remove"
+                Accessible.name: row.pin?.removeName ?? ""
+                onClicked: {
+                    list.pins.remove(row.index);
+                    list.host.changed();
+                }
             }
         }
     }

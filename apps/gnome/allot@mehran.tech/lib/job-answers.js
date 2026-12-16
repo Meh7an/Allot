@@ -95,7 +95,7 @@ export class JobAnswers {
    * @param {number} lease
    * @param {AnswerResult} result
    * @returns {string | null} What a screen reader says when the answer went through, for example
-   *   `cargo kept at 6 cores`; otherwise `null`, as a refusal shows on the card.
+   *   `cargo kept at 6 cores and 4 GB of RAM`; otherwise `null`, as a refusal shows on the card.
    */
   finished(lease, result) {
     const answer = this.#answers.get(lease);
@@ -107,7 +107,8 @@ export class JobAnswers {
       return null;
     }
     this.#answers.delete(lease);
-    const size = result.cores === null ? "its size" : format.cores(result.cores);
+    const size =
+      result.cores === null ? "its size" : format.sizeText(result.cores, result.ramMb);
     switch (answer.kind) {
       case "more":
         return `${answer.name} grew to ${size}`;

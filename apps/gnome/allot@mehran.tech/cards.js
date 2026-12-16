@@ -164,8 +164,8 @@ export class JobCardView {
 
   /**
    * @param {CardActions} actions
-   * @param {HoverLabel} hover Shows why the session's measurement may be incomplete, and what an
-   *   answer does.
+   * @param {HoverLabel} hover Shows why the session's measurement may be incomplete, the detail
+   *   line in full, and what an answer does.
    */
   constructor(actions, hover) {
     this.#actions = actions;
@@ -244,7 +244,7 @@ export class JobCardView {
     }
 
     this.#detailIcon = new St.Icon({ style_class: "allot-detail-icon", visible: false });
-    this.#detail = new St.Label({ style_class: "allot-detail", x_expand: true });
+    this.#detail = hover.attach(new St.Label({ style_class: "allot-detail", x_expand: true }));
     this.#time = new St.Label({ style_class: "allot-time" });
     const detailLine = new St.BoxLayout({ style_class: "allot-detail-line" });
     for (const child of [this.#detailIcon, this.#detail, this.#time]) {
@@ -433,7 +433,8 @@ export class JobCardView {
     setClass(this.#detailIcon, "allot-detail-icon-resize", card.icon === "resize");
     const strong = card.strong === "" ? "" : `<b>${escape(card.strong)}</b>`;
     this.#detail.clutter_text.set_markup(strong + escape(card.detail));
-    // A line with an icon is a benchmark status, which wraps instead of truncating.
+    this.#detail.allotHover = card.detailTooltip;
+    // A line with an icon, a benchmark status or a resize, wraps instead of truncating.
     const wraps = card.icon !== "none";
     this.#detail.clutter_text.line_wrap = wraps;
     this.#detail.clutter_text.ellipsize = wraps

@@ -26,6 +26,7 @@ import {
   DurationModel,
   NO_PINS_TEXT,
   NumberModel,
+  PinRamModel,
   StringListModel,
   SwitchModel,
   issueText,
@@ -37,6 +38,7 @@ import {
   draftRules,
   moveRule,
   numberEnabled,
+  pinNumberLines,
   removeSizeRow,
   resettableRow,
   ruleRowItems,
@@ -270,7 +272,8 @@ export function offSwitchView(model, readOnly) {
  *
  * @typedef {RowView & {
  *   shown: number,
- *   integer: boolean,
+ *   decimals: number,
+ *   emptyAtZero: boolean,
  *   grouped: boolean,
  *   units: string[],
  *   unitIndex: number,
@@ -291,7 +294,8 @@ export function numberView(model, number, readOnly, note, withReset = true) {
   return {
     ...rowView(model, number, numberEnabled(model, readOnly), withReset, readOnly, note),
     shown: model.shown ?? 0,
-    integer: model.control.integer,
+    decimals: model.decimals,
+    emptyAtZero: model instanceof PinRamModel,
     // DESIGN.md section 3: a port is never grouped.
     grouped: model.quantity !== "port",
     units,
@@ -301,21 +305,21 @@ export function numberView(model, number, readOnly, note, withReset = true) {
 }
 
 /**
- * One pinned job's cores editor, named for its command.
+ * One pinned job's cores or RAM editor, named for its command.
  *
  * @param {PinRow} pin
+ * @param {NumberModel} model
  * @param {(value: number) => string} number
  * @param {boolean} readOnly
  * @returns {NumberView}
  */
-export function pinRowView(pin, number, readOnly) {
-  const view = numberView(pin.cores, number, readOnly, null, false);
-  const label = `Cores for ${pin.command}`;
+export function pinNumberView(pin, model, number, readOnly) {
+  const { note, description } = pinNumberLines(model, number);
   return {
-    ...view,
-    label,
-    description: view.issue === null ? "" : view.issue,
-    notes: [],
+    ...numberView(model, number, readOnly, null, false),
+    label: pin.nameOf(model),
+    description,
+    notes: note === "" ? [] : [note],
   };
 }
 

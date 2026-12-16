@@ -1,16 +1,17 @@
 // Generated from apps/gnome/allot@mehran.tech/lib/job-card.js by apps/kde/tools/emit.mjs (pnpm build); do not edit.
 import * as benchmarkStatus from "./benchmark-status.js";
 import * as format from "./format.js";
+import { ResizeChange, sizeBefore } from "./resize-change.js";
 /**
  * @import {
  *   ActiveJob,
+ *   JobProfile,
  *   Lease,
  *   LeaseResize,
  *   NoiseReport,
  *   QueuedJob,
  *   RecentRun,
  *   ResizeAnswer,
- *   ResizeCause,
  *   ResizeHold,
  * } from "../contract.g.mjs"
  */
@@ -49,10 +50,11 @@ import * as format from "./format.js";
 /**
  * @typedef {object} AnswerStrip
  * @property {AnswerButton | null} more
- *   Grow to the asked cores; `null` when the job already holds them.
+ *   Grow to the asked cores and RAM; `null` when the job already holds both.
  * @property {AnswerButton} keep
  *   Go back to the size before allotd's resize.
  * @property {AnswerButton} pin
+ *   Pin the asked cores and RAM for every run of the job.
  */
 /**
  * @typedef {object} JobCard
@@ -72,7 +74,7 @@ import * as format from "./format.js";
  * @property {string} detail
  *   The detail line's left part, after `strong`.
  * @property {string} detailTooltip
- *   The detail's full text for its accessible name, or empty.
+ *   The detail's full text for its tooltip and its accessible name, or empty.
  * @property {boolean} detailIsDanger
  *   The detail reads in red: the Kill? confirm, or a refusal.
  * @property {string} time
@@ -225,11 +227,13 @@ function activeCard(job, nowMs, lastKnown, stop, answer) {
     if (lastKnown) {
         return Object.assign(Object.assign({}, card), { detail: `${prefix}was at ${time}`, barFraction: progress, barTone: "frozen" });
     }
-    const detail = prefix + format.leaseReservation(lease);
+    const reservation = format.leaseReservation(lease);
+    const full = prefix + reservation;
     const name = (_d = process === null || process === void 0 ? void 0 : process.name) !== null && _d !== void 0 ? _d : lease.label;
     Object.assign(card, {
-        detail,
-        detailTooltip: detail,
+        // With both sizes short the line is too long for the popup, so the PID stays in the tooltip.
+        detail: process !== null && format.isShortOfBoth(lease) ? `${process.name} · ${reservation}` : full,
+        detailTooltip: full,
         time: over ? `${format.duration(elapsed - estimate)} over` : time,
         timeIsWarning: over,
         barFraction: over ? 1 : progress,
@@ -284,27 +288,28 @@ function resized(card, job, name, nowMs, answer) {
     const { lease } = job;
     const hold = lease.resize_hold;
     const last = (_a = lease.resizes[lease.resizes.length - 1]) !== null && _a !== void 0 ? _a : null;
-    const now = lease.profile.cores;
-    const text = resizeText(hold, last, now);
+    const change = last === null ? null : new ResizeChange(last);
+    const text = resizeText(hold, change, lease.profile);
     if (text === "" && answer === null) {
         return card;
     }
     let tooltip = card.detailTooltip;
-    if (hold === null && last !== null) {
+    if (hold === null && last !== null && change !== null) {
         const ago = format.minutes(seconds(nowMs - last.at_ms));
-        tooltip += `\n${resizeVerb(last.cause)} by allotd ${ago} ago`;
+        tooltip += `\n${change.verb} by allotd ${ago} ago${change.usedInTooltip}`;
     }
     else if (hold === "held") {
         tooltip += "\nallotd no longer resizes this run";
     }
     else if (hold === "pinned") {
-        tooltip += `\nEvery run of this job reserves ${format.cores(now)}`;
+        // A pin may hold cores only, which the lease does not say.
+        tooltip += "\nEvery run of this job reserves its pinned size";
     }
     /** @type {JobCard} */
     const line = Object.assign(Object.assign({}, card), { detail: text, detailTooltip: tooltip, icon: "resize" });
     if (hold === null &&
         last !== null &&
-        (last.cause === "measured_below" || last.cause === "measured_above") &&
+        (change === null || change === void 0 ? void 0 : change.isMeasured) === true &&
         lease.kind === "normal" &&
         lease.min_cores !== null) {
         line.answers = strip(lease, last, name);
@@ -317,49 +322,32 @@ function resized(card, job, name, nowMs, answer) {
 }
 /**
  * @param {ResizeHold | null} hold
- * @param {LeaseResize | null} last
- * @param {number} now The cores the lease holds.
+ * @param {ResizeChange | null} change
+ * @param {JobProfile} now What the lease holds.
  * @returns {string} The resize line, or empty when there is nothing to say.
  */
-function resizeText(hold, last, now) {
+function resizeText(hold, change, now) {
+    var _a, _b;
     switch (hold) {
         case "pinned":
-            return `Pinned at ${format.cores(now)}`;
+            return `Pinned at ${held(now)}`;
         case "held":
-            return `Kept at ${format.cores(now)}`;
+            return `Kept at ${held(now)}`;
+        case null:
+            return (_a = change === null || change === void 0 ? void 0 : change.line) !== null && _a !== void 0 ? _a : "";
         default:
-            break;
-    }
-    if (last === null) {
-        return "";
-    }
-    const change = `${format.upToOneDecimal(last.from_cores)} → ${format.cores(last.to_cores)}`;
-    const used = last.measured_cores === null ? "" : ` · used ~${format.oneDecimal(last.measured_cores)}`;
-    if (hold !== null) {
-        return `Resized ${change}`;
-    }
-    switch (last.cause) {
-        case "measured_below":
-            return `Lowered ${change}${used}`;
-        case "measured_above":
-            return `Raised ${change}${used}`;
-        default:
-            return `Resized ${change}`;
+            return (_b = change === null || change === void 0 ? void 0 : change.plainLine) !== null && _b !== void 0 ? _b : "";
     }
 }
 /**
- * @param {ResizeCause} cause
+ * The size a held run keeps: `8 cores · 4 GB`, without RAM when it reserves none.
+ *
+ * @param {{ cores: number, ram_mb: number }} size
  * @returns {string}
  */
-function resizeVerb(cause) {
-    switch (cause) {
-        case "measured_below":
-            return "Lowered";
-        case "measured_above":
-            return "Raised";
-        default:
-            return "Resized";
-    }
+function held(size) {
+    const cores = format.cores(size.cores);
+    return size.ram_mb > 0 ? `${cores} · ${format.size(size.ram_mb)} GB` : cores;
 }
 /**
  * @param {Lease} lease
@@ -368,19 +356,15 @@ function resizeVerb(cause) {
  * @returns {AnswerStrip}
  */
 function strip(lease, last, name) {
-    var _a;
-    const asked = (_a = lease.asked_cores) !== null && _a !== void 0 ? _a : lease.profile.cores;
-    const back = format.cores(last.from_cores);
-    const wanted = format.cores(asked);
+    var _a, _b;
+    const asked = {
+        cores: (_a = lease.asked_cores) !== null && _a !== void 0 ? _a : lease.profile.cores,
+        ram_mb: (_b = lease.asked_ram_mb) !== null && _b !== void 0 ? _b : lease.profile.ram_mb,
+    };
+    const back = sizeBefore(last);
+    const pinned = format.sizeText(asked.cores, asked.ram_mb);
     return {
-        more: asked > lease.profile.cores
-            ? {
-                answer: "more",
-                label: "More",
-                name: `More cores for ${name}`,
-                tooltip: `Grow to ${wanted} as room allows, and stop resizing this run`,
-            }
-            : null,
+        more: more(lease.profile, asked, name),
         keep: {
             answer: "keep",
             label: "Keep",
@@ -389,10 +373,32 @@ function strip(lease, last, name) {
         },
         pin: {
             answer: "pin",
-            label: `Pin ${wanted}`,
-            name: `Pin ${name} to ${wanted}`,
-            tooltip: `Every run of this job reserves ${wanted} and is never lowered`,
+            label: `Pin ${held(asked)}`,
+            name: `Pin ${name} to ${pinned}`,
+            tooltip: `Every run of this job reserves ${pinned} and is never lowered`,
         },
+    };
+}
+/**
+ * @param {JobProfile} now What the lease holds.
+ * @param {{ cores: number, ram_mb: number }} asked
+ * @param {string} name
+ * @returns {AnswerButton | null} Names only what the job is short of; `null` when it holds all it
+ *   asked for.
+ */
+function more(now, asked, name) {
+    const cores = asked.cores > now.cores ? asked.cores : null;
+    const ramMb = asked.ram_mb > now.ram_mb ? asked.ram_mb : null;
+    if (cores === null && ramMb === null) {
+        return null;
+    }
+    const what = ramMb === null ? "cores" : cores === null ? "RAM" : "cores and RAM";
+    const size = format.sizeText(cores, ramMb);
+    return {
+        answer: "more",
+        label: "More",
+        name: `More ${what} for ${name}`,
+        tooltip: `Grow to ${size} as room allows, and stop resizing this run`,
     };
 }
 /**
