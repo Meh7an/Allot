@@ -7,16 +7,17 @@ using Allot.Tray.Core.ViewModels;
 namespace Allot.Tray.Core.ServiceSettings;
 
 /// <summary>
-/// One pinned job as the Settings window lists it: its command and project, and the editor of its
-/// cores.
+/// One pinned job as the Settings window lists it: its command and project, and the editors of
+/// its cores and RAM.
 /// </summary>
 public sealed class PinRow
 {
-    internal PinRow(int index, ResizePin pin, NumberModel cores)
+    internal PinRow(int index, ResizePin pin, NumberModel cores, PinRamModel? ram)
     {
         Index = index;
         Job = pin.Job;
         Cores = cores;
+        Ram = ram;
         var cut = pin.Job.LastIndexOf('|');
         Command = cut < 0 ? pin.Job : pin.Job[..cut];
         Project = cut < 0 ? string.Empty : Format.Project(pin.Job[(cut + 1)..]);
@@ -48,15 +49,21 @@ public sealed class PinRow
     public NumberModel Cores { get; }
 
     /// <summary>
+    /// The RAM every run of the job reserves, empty while the pin holds cores only; <c>null</c>
+    /// when allotd is too old to describe it.
+    /// </summary>
+    public PinRamModel? Ram { get; }
+
+    /// <summary>
     /// The row's accessible name for its Remove button.
     /// </summary>
     public string RemoveName => $"Unpin {Command}";
 }
 
 /// <summary>
-/// The pinned jobs, <c>resize.pins</c>: one row per pin with its cores to edit and a Remove
-/// button, written whole on every change. Pins are added by answering a resize, so the list has
-/// no Add, no reset and no order to change.
+/// The pinned jobs, <c>resize.pins</c>: one row per pin with its cores and RAM to edit and a
+/// Remove button, written whole on every change. Pins are added by answering a resize, so the
+/// list has no Add, no reset and no order to change.
 /// </summary>
 public sealed partial class PinListModel : ValueModel<IReadOnlyList<ResizePin>>, IValueHost
 {
@@ -66,7 +73,13 @@ public sealed partial class PinListModel : ValueModel<IReadOnlyList<ResizePin>>,
     public const string Empty =
         "No job is pinned. Answer a resize with Pin, or run allot pins set.";
 
+    /// <summary>
+    /// The note under an empty RAM box.
+    /// </summary>
+    public const string CoresOnly = "Empty: pins the cores only";
+
     private readonly SettingSpec _coresSpec;
+    private readonly SettingSpec? _ramSpec;
     private List<PinRow> _rows;
 
     public PinListModel(SettingSpec spec, IValueHost host, IReadOnlyList<ResizePin> value)
@@ -76,6 +89,7 @@ public sealed partial class PinListModel : ValueModel<IReadOnlyList<ResizePin>>,
             ?? throw new ArgumentException($"{spec.Key} is not a pin list", nameof(spec));
         _coresSpec = CoresFieldOf(Control)
             ?? throw new ArgumentException($"{spec.Key} has no cores field", nameof(spec));
+        _ramSpec = NumberFieldOf(Control, "ram_mb");
         _rows = RowsOf(value);
     }
 
@@ -97,8 +111,7 @@ public sealed partial class PinListModel : ValueModel<IReadOnlyList<ResizePin>>,
     /// The cores field of a pin list's spec, or <c>null</c> when it has none that is a number.
     /// </summary>
     public static SettingSpec? CoresFieldOf(SettingControl.PinList control) =>
-        control.Fields.FirstOrDefault(
-            field => field.Key == "cores" && field.Control is SettingControl.Number);
+        NumberFieldOf(control, "cores");
 
     /// <summary>
     /// Names the pin, from 1, and its field for <c>resize.pins[&lt;i&gt;].&lt;field&gt;</c>.
@@ -147,8 +160,7 @@ public sealed partial class PinListModel : ValueModel<IReadOnlyList<ResizePin>>,
     /// <inheritdoc/>
     protected override bool Same(IReadOnlyList<ResizePin> left, IReadOnlyList<ResizePin> right) =>
         left.Count == right.Count
-        && left.Zip(right).All(pair => pair.First.Job == pair.Second.Job
-            && pair.First.Cores == pair.Second.Cores);
+        && left.Zip(right).All(pair => pair.First == pair.Second);
 
     /// <inheritdoc/>
     protected override void Loaded()
@@ -157,7 +169,9 @@ public sealed partial class PinListModel : ValueModel<IReadOnlyList<ResizePin>>,
         var same = _rows.Count == pins.Count
             && _rows.Zip(pins).All(pair => pair.First.Job == pair.Second.Job
                 && pair.First.Cores.Issue is null
-                && pair.First.Cores.Value == Widen(pair.Second.Cores));
+                && pair.First.Cores.Value == Widen(pair.Second.Cores)
+                && (pair.First.Ram is not { } ram
+                    || (ram.Issue is null && ram.Value == pair.Second.RamMb)));
         if (!same)
         {
             _rows = RowsOf(pins);
@@ -167,6 +181,7 @@ public sealed partial class PinListModel : ValueModel<IReadOnlyList<ResizePin>>,
         foreach (var (row, pin) in _rows.Zip(pins))
         {
             row.Cores.Load(Widen(pin.Cores));
+            row.Ram?.Load(pin.RamMb);
         }
     }
 
@@ -176,24 +191,27 @@ public sealed partial class PinListModel : ValueModel<IReadOnlyList<ResizePin>>,
 
     IReadOnlyList<SizeRow>? IValueHost.RowsOf(string key) => null;
 
-    string IValueHost.LabelOf(string key) => _coresSpec.Label;
+    string IValueHost.LabelOf(string key) =>
+        Control.Fields.FirstOrDefault(field => field.Key == key)?.Label ?? key;
 
-    // A row's cores were edited: a valid number writes the whole list, a bad one shows its issue
-    // on the row and sends nothing.
+    // A row's cores or RAM were edited: a valid number writes the whole list, a bad one shows its
+    // issue on the row and sends nothing.
     void IValueHost.Edited(ValueModel model, IReadOnlyList<Change> changes, bool now)
     {
-        var row = _rows.FirstOrDefault(candidate => ReferenceEquals(candidate.Cores, model));
+        var row = _rows.FirstOrDefault(candidate =>
+            ReferenceEquals(candidate.Cores, model) || ReferenceEquals(candidate.Ram, model));
         if (row is null || row.Index >= Value.Count)
         {
             return;
         }
 
-        if (model.Issue is not null || row.Cores.Value is not { } cores)
+        var saved = Value[row.Index];
+        if (model.Issue is not null || Edit(saved, row, model) is not { } edited)
         {
             MarkEdited(model.Issue);
             Host.Edited(this, [], now);
         }
-        else if (Value[row.Index].Cores == (float)cores)
+        else if (edited == saved)
         {
             // Back at the saved number, such as after Escape.
             if (Issue is not null)
@@ -203,10 +221,23 @@ public sealed partial class PinListModel : ValueModel<IReadOnlyList<ResizePin>>,
         }
         else
         {
-            var pins = Value.Select((pin, at) =>
-                at == row.Index ? pin with { Cores = (float)cores } : pin);
-            Write(Pins(pins), now);
+            Write(Pins(Value.Select((pin, at) => at == row.Index ? edited : pin)), now);
         }
+    }
+
+    private static SettingSpec? NumberFieldOf(SettingControl.PinList control, string key) =>
+        control.Fields.FirstOrDefault(
+            field => field.Key == key && field.Control is SettingControl.Number);
+
+    // The pin with the number `model` shows, or null when it must have one and shows none.
+    private static ResizePin? Edit(ResizePin pin, PinRow row, ValueModel model)
+    {
+        if (ReferenceEquals(model, row.Ram))
+        {
+            return pin with { RamMb = (ulong?)row.Ram?.Value };
+        }
+
+        return row.Cores.Value is { } cores ? pin with { Cores = (float)cores } : null;
     }
 
     [GeneratedRegex(@"^\[([0-9]+)\](?:\.([A-Za-z0-9_]+))?$", RegexOptions.CultureInvariant)]
@@ -225,7 +256,8 @@ public sealed partial class PinListModel : ValueModel<IReadOnlyList<ResizePin>>,
         [.. pins.Select((pin, index) => new PinRow(
             index,
             pin,
-            ValueModels.NumberFor(_coresSpec, this, Widen(pin.Cores))))];
+            ValueModels.NumberFor(_coresSpec, this, Widen(pin.Cores)),
+            _ramSpec is null ? null : new PinRamModel(_ramSpec, this, pin.RamMb)))];
 
     private void Write(List<ResizePin> pins, bool now) =>
         Apply(pins, null, new Change.SetPins { Pins = pins }, now);

@@ -7,8 +7,15 @@ import Testing
 // The resize line and the answer strip of a running card, the answers a panel model keeps per
 // job, and `POST /leases/{id}/answer`.
 
-/// A running cargo job (8 cores asked, 3.5 held, at least 2) that allotd resized two minutes
-/// before the shown moment, changed by the arguments.
+/// What a resize did to a job's RAM, in MB, and the peak that decided it.
+private struct RamResize {
+    let from: Int
+    let to: Int
+    var peak: Int?
+}
+
+/// A running cargo job (8 cores asked, 3.5 held, at least 2, and 4 GB) that allotd resized two
+/// minutes before the shown moment, changed by the arguments.
 private func resized(
     from: Double = 8,
     to: Double = 3.5,
@@ -17,6 +24,9 @@ private func resized(
     hold: String? = nil,
     minCores: Double? = 2,
     asked: Double? = 8,
+    ram: RamResize? = nil,
+    heldRam: Int = 4096,
+    askedRam: Int? = 4096,
     benchmark: Bool = false,
     stop: StopView? = nil,
     answer: AnswerView? = nil,
@@ -24,7 +34,7 @@ private func resized(
 ) throws -> JobCard {
     let state = try resizedState(
         from: from, to: to, cause: cause, measured: measured, hold: hold, minCores: minCores,
-        asked: asked, benchmark: benchmark)
+        asked: asked, ram: ram, heldRam: heldRam, askedRam: askedRam, benchmark: benchmark)
     return .forActive(
         state.active[0], nowMs: Handoff.nowMs, lastKnown: lastKnown, stop: stop, answer: answer)
 }
@@ -37,6 +47,9 @@ private func resizedState(
     hold: String? = nil,
     minCores: Double? = 2,
     asked: Double? = 8,
+    ram: RamResize? = nil,
+    heldRam: Int = 4096,
+    askedRam: Int? = 4096,
     benchmark: Bool = false
 ) throws -> UiState {
     let base = benchmark
@@ -45,17 +58,23 @@ private func resizedState(
         Edit.lease(&object, "active", 0) { lease in
             var profile = lease["profile"] as? Edit.Object ?? [:]
             profile["cores"] = to
+            profile["ram_mb"] = ram?.to ?? heldRam
             lease["profile"] = profile
             lease["asked_cores"] = asked.map { $0 as Any } ?? NSNull()
+            lease["asked_ram_mb"] = askedRam.map { $0 as Any } ?? NSNull()
             lease["min_cores"] = minCores.map { $0 as Any } ?? NSNull()
             lease["resize_hold"] = hold.map { $0 as Any } ?? NSNull()
             if let cause {
-                lease["resizes"] = [
-                    [
-                        "at_ms": Handoff.nowMs - 120_000, "from_cores": from, "to_cores": to,
-                        "cause": cause, "measured_cores": measured.map { $0 as Any } ?? NSNull(),
-                    ] as Edit.Object,
+                var resize: Edit.Object = [
+                    "at_ms": Handoff.nowMs - 120_000, "from_cores": from, "to_cores": to,
+                    "cause": cause, "measured_cores": measured.map { $0 as Any } ?? NSNull(),
                 ]
+                if let ram {
+                    resize["from_ram_mb"] = ram.from
+                    resize["to_ram_mb"] = ram.to
+                    resize["measured_ram_mb"] = ram.peak.map { $0 as Any } ?? NSNull()
+                }
+                lease["resizes"] = [resize]
             }
         }
     }
@@ -98,7 +117,7 @@ private func resizedState(
     @Test func aHeldRunSaysKeptAndHasNoStrip() throws {
         let card = try resized(hold: "held")
 
-        #expect(card.detail == "Kept at 3.5 cores")
+        #expect(card.detail == "Kept at 3.5 cores · 4 GB")
         #expect(card.detailTooltip == "\(Self.base)\nallotd no longer resizes this run")
         #expect(card.icon == .resize)
         #expect(card.answers == nil)
@@ -107,15 +126,16 @@ private func resizedState(
     @Test func aPinnedRunSaysPinnedAndHasNoStrip() throws {
         let card = try resized(hold: "pinned")
 
-        #expect(card.detail == "Pinned at 3.5 cores")
-        #expect(card.detailTooltip == "\(Self.base)\nEvery run of this job reserves 3.5 cores")
+        #expect(card.detail == "Pinned at 3.5 cores · 4 GB")
+        #expect(
+            card.detailTooltip == "\(Self.base)\nEvery run of this job reserves its pinned size")
         #expect(card.answers == nil)
     }
 
     @Test func aHoldWithoutAResizeStillShowsTheLine() throws {
         let card = try resized(cause: nil, hold: "pinned")
 
-        #expect(card.detail == "Pinned at 3.5 cores")
+        #expect(card.detail == "Pinned at 3.5 cores · 4 GB")
     }
 
     @Test func anUnknownHoldSaysResizedAndHasNoStrip() throws {
@@ -144,7 +164,7 @@ private func resizedState(
     @Test func theStripHasMoreKeepAndPinWithTheirNamesAndTooltips() throws {
         let strip = try #require(try resized().answers)
 
-        #expect(strip.buttons.map(\.label) == ["More", "Keep", "Pin 8 cores"])
+        #expect(strip.buttons.map(\.label) == ["More", "Keep", "Pin 8 cores · 4 GB"])
         #expect(strip.buttons.map(\.answer) == [.more, .keep, .pin])
         #expect(strip.more?.name == "More cores for cargo")
         #expect(
@@ -153,9 +173,10 @@ private func resizedState(
         #expect(strip.keep.name == "Keep cargo at 8 cores")
         #expect(
             strip.keep.tooltip == "Go back to 8 cores as room allows, and stop resizing this run")
-        #expect(strip.pin.name == "Pin cargo to 8 cores")
+        #expect(strip.pin.name == "Pin cargo to 8 cores and 4 GB of RAM")
         #expect(
-            strip.pin.tooltip == "Every run of this job reserves 8 cores and is never lowered")
+            strip.pin.tooltip
+                == "Every run of this job reserves 8 cores and 4 GB of RAM and is never lowered")
     }
 
     @Test func aRaisedRunKeepsGoingBackToWhatItHadBefore() throws {
@@ -166,11 +187,126 @@ private func resizedState(
         #expect(strip.keep.tooltip.hasPrefix("Go back to 3.5 cores"))
     }
 
+    @Test(arguments: [
+        ("measured_above", 2048, 4096, 3482, "Raised 2 → 4 GB · used up to 3.4", "Raised"),
+        ("measured_below", 4096, 2048, 1229, "Lowered 4 → 2 GB · used up to 1.2", "Lowered"),
+        ("measured_above", 2048, 4096, nil, "Raised 2 → 4 GB", "Raised"),
+        ("asked_more", 2048, 4096, nil, "Resized 2 → 4 GB", "Resized"),
+    ] as [(String, Int, Int, Int?, String, String)])
+    func aResizeOfRamAloneNamesOnlyRam(
+        cause: String,
+        from: Int,
+        to: Int,
+        peak: Int?,
+        expected: String,
+        verb: String
+    ) throws {
+        let card = try resized(
+            from: 8, to: 8, cause: cause, measured: nil,
+            ram: RamResize(from: from, to: to, peak: peak))
+
+        #expect(card.detail == expected)
+        #expect(card.detailTooltip.hasSuffix("\n\(verb) by allotd 2 min ago"))
+    }
+
+    @Test func coresAndRamGoingDifferentWaysEachTakeTheirVerb() throws {
+        let lowered = try resized(
+            cause: "measured_above", ram: RamResize(from: 2048, to: 4096, peak: 3482))
+        let raised = try resized(
+            from: 4, to: 6, cause: "measured_above", measured: 6.4,
+            ram: RamResize(from: 4096, to: 2048, peak: 1229))
+
+        #expect(lowered.detail == "Lowered 8 → 3.5 cores · raised 2 → 4 GB")
+        #expect(
+            lowered.detailTooltip
+                == "\(Self.base)\nResized by allotd 2 min ago"
+                + "\nUsed about 2.6 cores and up to 3.4 GB of RAM")
+        #expect(raised.detail == "Raised 4 → 6 cores · lowered 4 → 2 GB")
+    }
+
+    @Test func coresAndRamGoingTheSameWayShareTheVerb() throws {
+        let card = try resized(
+            measured: nil, ram: RamResize(from: 4096, to: 2048, peak: 1229))
+
+        #expect(card.detail == "Lowered 8 → 3.5 cores · 4 → 2 GB")
+        #expect(
+            card.detailTooltip.hasSuffix(
+                "\nLowered by allotd 2 min ago\nUsed up to 1.2 GB of RAM"))
+    }
+
+    @Test func anAnswerThatChangedBothIsPlainlyResized() throws {
+        let card = try resized(
+            from: 4, to: 8, cause: "asked_more", ram: RamResize(from: 2048, to: 4096))
+
+        #expect(card.detail == "Resized 4 → 8 cores · 2 → 4 GB")
+        #expect(card.detailTooltip.hasSuffix("\nResized by allotd 2 min ago"))
+    }
+
+    @Test func moreShowsWhenOnlyRamIsShort() throws {
+        let strip = try #require(
+            try resized(
+                from: 8, to: 8, cause: "measured_above", measured: nil,
+                ram: RamResize(from: 1024, to: 2048, peak: 2000)
+            ).answers)
+
+        #expect(strip.buttons.map(\.label) == ["More", "Keep", "Pin 8 cores · 4 GB"])
+        #expect(strip.more?.name == "More RAM for cargo")
+        #expect(
+            strip.more?.tooltip
+                == "Grow to 4 GB of RAM as room allows, and stop resizing this run")
+        #expect(strip.keep.name == "Keep cargo at 1 GB of RAM")
+        #expect(
+            strip.keep.tooltip
+                == "Go back to 1 GB of RAM as room allows, and stop resizing this run")
+    }
+
+    @Test func moreAndKeepNameBothWhenBothChangedAndAreShort() throws {
+        let strip = try #require(
+            try resized(ram: RamResize(from: 4096, to: 2048, peak: 1229)).answers)
+
+        #expect(strip.more?.name == "More cores and RAM for cargo")
+        #expect(
+            strip.more?.tooltip
+                == "Grow to 8 cores and 4 GB of RAM as room allows, and stop resizing this run")
+        #expect(strip.keep.name == "Keep cargo at 8 cores and 4 GB of RAM")
+    }
+
+    @Test func withoutAskedRamTheJobHoldsWhatItAsked() throws {
+        let strip = try #require(
+            try resized(
+                from: 8, to: 8, cause: "measured_above", measured: nil,
+                ram: RamResize(from: 1024, to: 2048, peak: 2000), askedRam: nil
+            ).answers)
+
+        #expect(strip.buttons.map(\.label) == ["Keep", "Pin 8 cores · 2 GB"])
+    }
+
+    @Test func aJobWithoutRamNamesCoresOnly() throws {
+        let strip = try #require(try resized(heldRam: 0, askedRam: nil).answers)
+
+        #expect(strip.pin.label == "Pin 8 cores")
+        #expect(
+            try resized(hold: "held", heldRam: 0, askedRam: nil).detail == "Kept at 3.5 cores")
+    }
+
+    @Test func aRunShortOfBothLeavesThePidToTheTooltip() throws {
+        let card = try resized(cause: nil, heldRam: 2048)
+
+        #expect(card.detail == "cargo · 3.5 of 8 cores · 2 of 4 GB")
+        #expect(card.detailTooltip == "cargo 18244 · 3.5 of 8 cores · 2 of 4 GB")
+    }
+
+    @Test func aRunShortOfRamAloneKeepsThePid() throws {
+        let card = try resized(to: 8, cause: nil, heldRam: 2048)
+
+        #expect(card.detail == "cargo 18244 · 8 cores · 2 of 4 GB")
+    }
+
     @Test func moreIsHiddenWhenTheJobHoldsWhatItAsked() throws {
         let strip = try #require(try resized(asked: 3.5).answers)
 
         #expect(strip.more == nil)
-        #expect(strip.buttons.map(\.label) == ["Keep", "Pin 3.5 cores"])
+        #expect(strip.buttons.map(\.label) == ["Keep", "Pin 3.5 cores · 4 GB"])
     }
 
     @Test func withoutAskedCoresTheJobHoldsWhatItAsked() throws {
@@ -249,7 +385,7 @@ private func resizedState(
     @Test func theNextStateReadsTheHoldAnAnswerLeft() throws {
         let card = try resized(hold: "held", answer: nil)
 
-        #expect(card.detail == "Kept at 3.5 cores")
+        #expect(card.detail == "Kept at 3.5 cores · 4 GB")
         #expect(card.announcement.isEmpty)
     }
 
@@ -359,11 +495,14 @@ actor FakeAnswerer: JobAnswerer {
     }
 
     @Test func announcesWhatEachAnswerDid() {
-        let taken = AnswerResult(answered: true, cores: 10)
+        let taken = AnswerResult(answered: true, cores: 10, ramMb: 2048)
 
-        #expect(taken.announcement(.keep, name: "cargo") == "cargo kept at 10 cores")
-        #expect(taken.announcement(.pin, name: "cargo") == "cargo pinned to 10 cores")
-        #expect(taken.announcement(.more, name: "cargo") == "cargo grew to 10 cores")
+        #expect(
+            taken.announcement(.keep, name: "cargo") == "cargo kept at 10 cores and 2 GB of RAM")
+        #expect(
+            taken.announcement(.pin, name: "cargo") == "cargo pinned to 10 cores and 2 GB of RAM")
+        #expect(
+            taken.announcement(.more, name: "cargo") == "cargo grew to 10 cores and 2 GB of RAM")
     }
 
     @Test func aKillInProgressBlocksAnAnswer() throws {
@@ -421,13 +560,13 @@ private func answerClient(
         withExtendedLifetime(home) {}
     }
 
-    @Test func aTakenAnswerCarriesTheLeasesCoresNow() async throws {
+    @Test func aTakenAnswerCarriesTheLeasesSizeNow() async throws {
         let body = try Fixtures.data("answer-response-more.json")
         let (client, _, home) = try answerClient { _ in (200, body) }
 
         let result = try await client.answer(44, .more)
 
-        #expect(result == AnswerResult(answered: true, cores: 10))
+        #expect(result == AnswerResult(answered: true, cores: 10, ramMb: 8192))
         withExtendedLifetime(home) {}
     }
 

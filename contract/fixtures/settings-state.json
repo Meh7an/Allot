@@ -309,6 +309,24 @@
                       "advanced": false,
                       "needs_restart": false,
                       "platforms": []
+                    },
+                    {
+                      "key": "ram_mb",
+                      "label": "RAM",
+                      "help": "The RAM every run of the job reserves. Leave it empty to pin the cores only.",
+                      "control": {
+                        "kind": "number",
+                        "quantity": "megabytes",
+                        "integer": true,
+                        "min": {
+                          "value": 0.0,
+                          "exclusive": true
+                        },
+                        "automatic": "what each run asks for"
+                      },
+                      "advanced": false,
+                      "needs_restart": false,
+                      "platforms": []
                     }
                   ]
                 },

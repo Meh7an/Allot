@@ -89,7 +89,7 @@ public enum Contract {
             SizeRowWire(name: name, profile: profile, minCores: minCores.map { Float($0) }))
     }
 
-    private static func whole(_ value: Double) -> UInt64 {
+    static func whole(_ value: Double) -> UInt64 {
         value.isFinite && value > 0 ? UInt64(min(value.rounded(), 1e18)) : 0
     }
 

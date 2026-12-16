@@ -101,7 +101,7 @@ public class NumberModel : ValueModel<double?>
     /// Commits a number the user entered in the picked unit: on Enter, on leaving the field, or on
     /// a spin step.
     /// </summary>
-    public void Commit(double shown)
+    public virtual void Commit(double shown)
     {
         // The file holds whole megabytes and seconds; a value entered in a larger unit is rounded
         // to them.

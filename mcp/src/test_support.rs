@@ -401,8 +401,9 @@ impl DaemonApi for MockDaemon {
         async move { result }
     }
 
-    /// `more` grows to the cores and RAM asked for at once and `pin` pins the lease's label; both, like
-    /// `keep`, hold the lease. Another session's lease is refused as allotd refuses it.
+    /// `more` grows to the cores and RAM asked for at once and `pin` pins the lease's label;
+    /// both, like `keep`, hold the lease. Another session's lease is refused as allotd refuses
+    /// it.
     fn answer(
         &self,
         id: LeaseId,

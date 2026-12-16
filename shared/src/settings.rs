@@ -522,6 +522,18 @@ fn pin_fields() -> Vec<SettingSpec> {
             "The cores every run of the job reserves.",
             field_number(Quantity::Cores, None, Limits::default().above(0.0)),
         ),
+        setting(
+            "ram_mb",
+            "RAM",
+            "The RAM every run of the job reserves. Leave it empty to pin the cores only.",
+            field_number(
+                Quantity::Megabytes,
+                None,
+                Limits::default()
+                    .above(0.0)
+                    .automatic("what each run asks for"),
+            ),
+        ),
     ]
 }
 
@@ -1245,11 +1257,10 @@ mod tests {
     /// Off by default and on no page until RAM resizing uses the peaks it measures.
     const UNSHOWN_WINDOWS_KEY: &str = "windows.lease_peaks";
 
-    /// [`UNSHOWN_RESIZE_KEY`], [`UNSHOWN_WINDOWS_KEY`] and the RAM values of rows and pins,
-    /// spelled as [`config_keys`] spells them.
+    /// [`UNSHOWN_RESIZE_KEY`], [`UNSHOWN_WINDOWS_KEY`] and the RAM minimum of every row, spelled
+    /// as [`config_keys`] spells them.
     fn unshown_keys(spec: &SettingsSpec) -> BTreeSet<String> {
         let mut keys = BTreeSet::from([UNSHOWN_RESIZE_KEY, UNSHOWN_WINDOWS_KEY].map(str::to_owned));
-        keys.insert("resize.pins[].ram_mb".into());
         for setting in spec.settings() {
             if let SettingControl::SizeTable { rows, .. } = &setting.control {
                 let key = &setting.key;

@@ -27,10 +27,10 @@ public struct AnswerButton: Sendable, Equatable {
     /// What a press sends.
     public let answer: ResizeAnswer
 
-    /// The button's text, for example `Pin 8 cores`.
+    /// The button's text, for example `Pin 8 cores · 4 GB`.
     public let label: String
 
-    /// The accessible name, for example `Pin cargo to 8 cores`.
+    /// The accessible name, for example `Pin cargo to 8 cores and 4 GB of RAM`.
     public let name: String
 
     /// What the answer does.
@@ -39,13 +39,13 @@ public struct AnswerButton: Sendable, Equatable {
 
 /// The buttons under a card's resize line: More, Keep and Pin, left to right.
 public struct AnswerStrip: Sendable, Equatable {
-    /// Grow to the asked cores; `nil` when the job already holds them.
+    /// Grow to the asked cores and RAM; `nil` when the job already holds both.
     public let more: AnswerButton?
 
     /// Go back to the size before allotd's resize.
     public let keep: AnswerButton
 
-    /// Pin the asked cores for every run of the job.
+    /// Pin the asked cores and RAM for every run of the job.
     public let pin: AnswerButton
 
     /// The shown buttons, left to right.

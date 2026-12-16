@@ -1,5 +1,3 @@
-using System.Globalization;
-
 using Allot.Tray.Core.Contract;
 
 namespace Allot.Tray.Core.ViewModels;
@@ -223,7 +221,13 @@ public sealed record JobCard(
                 false);
         }
 
-        var detail = prefix + Format.Reservation(lease);
+        var reservation = Format.Reservation(lease);
+        var full = prefix + reservation;
+        // With both sizes short the line is too long for the flyout, so the PID stays in the
+        // tooltip.
+        var detail = process is not null && Format.IsShortOfBoth(lease)
+            ? $"{process.Name} · {reservation}"
+            : full;
         var name = process?.Name ?? lease.Label;
         var card = new JobCard(
             tile,
@@ -234,7 +238,7 @@ public sealed record JobCard(
             benchmark,
             "",
             detail,
-            detail,
+            full,
             false,
             over ? $"{Format.Duration(elapsed - estimate)} over" : time,
             over,
@@ -330,18 +334,18 @@ public sealed record JobCard(
         var lease = job.Lease;
         var hold = lease.ResizeHold;
         var last = lease.Resizes.Count > 0 ? lease.Resizes[^1] : null;
-        var now = lease.Profile.Cores;
-        var text = ResizeText(hold, last, now);
+        var change = last is null ? null : ResizeChange.Of(last);
+        var text = ResizeText(hold, change, lease.Profile);
         if (text.Length == 0 && answer is null)
         {
             return card;
         }
 
         var tooltip = card.DetailTooltip;
-        if (hold is null && last is not null)
+        if (hold is null && last is not null && change is not null)
         {
             var ago = Format.Minutes((ulong)Seconds(nowMs - last.AtMs));
-            tooltip += $"\n{ResizeVerb(last.Cause)} by allotd {ago} ago";
+            tooltip += $"\n{change.Verb} by allotd {ago} ago{change.UsedInTooltip}";
         }
         else if (hold == ResizeHold.Held)
         {
@@ -349,11 +353,12 @@ public sealed record JobCard(
         }
         else if (hold == ResizeHold.Pinned)
         {
-            tooltip += $"\nEvery run of this job reserves {Format.Cores(now)}";
+            // A pin may hold cores only, which the lease does not say.
+            tooltip += "\nEvery run of this job reserves its pinned size";
         }
 
         card = card with { Detail = text, DetailTooltip = tooltip, Icon = DetailIcon.Resize };
-        if (hold is null && last is { Cause: ResizeCause.MeasuredBelow or ResizeCause.MeasuredAbove }
+        if (hold is null && last is not null && change is { IsMeasured: true }
             && lease is { Kind: LeaseKind.Normal, MinCores: not null })
         {
             card = card with { Answers = Strip(lease, last, name) };
@@ -370,65 +375,66 @@ public sealed record JobCard(
             };
     }
 
-    private static string ResizeText(ResizeHold? hold, LeaseResize? last, float now)
+    private static string ResizeText(ResizeHold? hold, ResizeChange? change, JobProfile now)
     {
-        switch (hold)
+        return hold switch
         {
-            case ResizeHold.Pinned:
-                return $"Pinned at {Format.Cores(now)}";
-            case ResizeHold.Held:
-                return $"Kept at {Format.Cores(now)}";
-            default:
-                break;
-        }
-
-        if (last is null)
-        {
-            return "";
-        }
-
-        var change = $"{Format.CoreCount(last.FromCores)} → {Format.Cores(last.ToCores)}";
-        var used = last.MeasuredCores is { } measured
-            ? $" · used ~{measured.ToString("0.0", CultureInfo.InvariantCulture)}"
-            : "";
-        return hold is null
-            ? last.Cause switch
-            {
-                ResizeCause.MeasuredBelow => $"Lowered {change}{used}",
-                ResizeCause.MeasuredAbove => $"Raised {change}{used}",
-                _ => $"Resized {change}",
-            }
-            : $"Resized {change}";
+            ResizeHold.Pinned => $"Pinned at {Held(now)}",
+            ResizeHold.Held => $"Kept at {Held(now)}",
+            null => change?.Line ?? "",
+            _ => change?.PlainLine ?? "",
+        };
     }
 
-    private static string ResizeVerb(ResizeCause cause) => cause switch
-    {
-        ResizeCause.MeasuredBelow => "Lowered",
-        ResizeCause.MeasuredAbove => "Raised",
-        _ => "Resized",
-    };
+    // The size a held run keeps: `8 cores · 4 GB`, without RAM when it reserves none.
+    private static string Held(JobProfile size) =>
+        size.RamMb > 0
+            ? $"{Format.Cores(size.Cores)} · {Format.Size(size.RamMb)} GB"
+            : Format.Cores(size.Cores);
 
     private static AnswerStrip Strip(Lease lease, LeaseResize last, string name)
     {
-        var asked = lease.AskedCores ?? lease.Profile.Cores;
-        var more = asked > lease.Profile.Cores
-            ? new AnswerButton(
-                ResizeAnswer.More,
-                "More",
-                $"More cores for {name}",
-                $"Grow to {Format.Cores(asked)} as room allows, and stop resizing this run")
-            : null;
+        var held = lease.Profile;
+        var asked = held with
+        {
+            Cores = lease.AskedCores ?? held.Cores,
+            RamMb = lease.AskedRamMb ?? held.RamMb,
+        };
+        var pinned = Format.SizeText(asked.Cores, asked.RamMb);
+        var back = ResizeChange.SizeBefore(last);
         var keep = new AnswerButton(
             ResizeAnswer.Keep,
             "Keep",
-            $"Keep {name} at {Format.Cores(last.FromCores)}",
-            $"Go back to {Format.Cores(last.FromCores)} as room allows, and stop resizing this run");
+            $"Keep {name} at {back}",
+            $"Go back to {back} as room allows, and stop resizing this run");
         var pin = new AnswerButton(
             ResizeAnswer.Pin,
-            $"Pin {Format.Cores(asked)}",
-            $"Pin {name} to {Format.Cores(asked)}",
-            $"Every run of this job reserves {Format.Cores(asked)} and is never lowered");
-        return new AnswerStrip(more, keep, pin);
+            $"Pin {Held(asked)}",
+            $"Pin {name} to {pinned}",
+            $"Every run of this job reserves {pinned} and is never lowered");
+        return new AnswerStrip(More(held, asked, name), keep, pin);
+    }
+
+    // More names only what the job is short of, or is null when it holds all it asked for.
+    private static AnswerButton? More(JobProfile held, JobProfile asked, string name)
+    {
+        float? cores = asked.Cores > held.Cores ? asked.Cores : null;
+        ulong? ramMb = asked.RamMb > held.RamMb ? asked.RamMb : null;
+        var what = (cores, ramMb) switch
+        {
+            (not null, not null) => "cores and RAM",
+            (not null, null) => "cores",
+            (null, not null) => "RAM",
+            _ => null,
+        };
+        var size = Format.SizeText(cores, ramMb);
+        return what is null
+            ? null
+            : new AnswerButton(
+                ResizeAnswer.More,
+                "More",
+                $"More {what} for {name}",
+                $"Grow to {size} as room allows, and stop resizing this run");
     }
 
     /// <param name="job">The waiting request.</param>

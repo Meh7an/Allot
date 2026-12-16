@@ -107,6 +107,27 @@ public sealed class FormatTests
         Assert.AreEqual(expected, Format.Granted(granted, asked));
 
     [TestMethod]
+    [DataRow(2048UL, 4096UL, "2 of 4 GB")]
+    [DataRow(1536UL, 4096UL, "1.5 of 4 GB")]
+    [DataRow(4096UL, 4096UL, "4 GB")]
+    [DataRow(4090UL, 4096UL, "4 GB")]
+    [DataRow(4096UL, 2048UL, "4 GB")]
+    [DataRow(2048UL, null, "2 GB")]
+    public void GrantedRamNamesTheAskedRamOnlyWhenLess(
+        ulong granted,
+        ulong? asked,
+        string expected) =>
+        Assert.AreEqual(expected, Format.GrantedRam(granted, asked));
+
+    [TestMethod]
+    [DataRow(1f, 4096UL, "1 core and 4 GB of RAM")]
+    [DataRow(8f, null, "8 cores")]
+    [DataRow(8f, 0UL, "8 cores")]
+    [DataRow(null, 1536UL, "1.5 GB of RAM")]
+    public void SizeTextNamesWhatIsGiven(float? cores, ulong? ramMb, string expected) =>
+        Assert.AreEqual(expected, Format.SizeText(cores, ramMb));
+
+    [TestMethod]
     public void LeaseReservationShowsAShrunkGrant()
     {
         var lease = Handoff.State(run: ["cargo"]).Active[0].Lease;
@@ -120,6 +141,9 @@ public sealed class FormatTests
         Assert.AreEqual(
             "5.6 cores · 4 GB",
             Format.Reservation(shrunk with { AskedCores = null }));
+        Assert.AreEqual(
+            "5.6 of 8 cores · 4 of 6 GB",
+            Format.Reservation(shrunk with { AskedRamMb = 6144 }));
     }
 
     [TestMethod]

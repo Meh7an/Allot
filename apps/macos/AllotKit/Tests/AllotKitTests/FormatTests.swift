@@ -107,6 +107,32 @@ import Testing
         #expect(Format.granted(granted, asked: asked) == expected)
     }
 
+    @Test(arguments: [
+        (2048, 4096, "2 of 4 GB"),
+        (1536, 4096, "1.5 of 4 GB"),
+        (4096, 4096, "4 GB"),
+        (4090, 4096, "4 GB"),
+        (4096, 2048, "4 GB"),
+        (2048, nil, "2 GB"),
+    ] as [(UInt64, UInt64?, String)])
+    func grantedRamNamesTheAskedRamOnlyWhenLess(
+        granted: UInt64,
+        asked: UInt64?,
+        expected: String
+    ) {
+        #expect(Format.grantedRam(granted, asked: asked) == expected)
+    }
+
+    @Test(arguments: [
+        (1, 4096, "1 core and 4 GB of RAM"),
+        (8, nil, "8 cores"),
+        (8, 0, "8 cores"),
+        (nil, 1536, "1.5 GB of RAM"),
+    ] as [(Float?, UInt64?, String)])
+    func sizeTextNamesWhatIsGiven(cores: Float?, ramMb: UInt64?, expected: String) {
+        #expect(Format.sizeText(cores: cores, ramMb: ramMb) == expected)
+    }
+
     @Test func statsShowMedianAndMaxWithGpuAndVramOnlyWhenUsed() throws {
         func used(cores: Double, ramMb: Int, gpuPct: Int, vramMb: Int, secs: Int) -> String {
             #"{"cores": \#(cores), "ram_mb": \#(ramMb), "gpu_pct": \#(gpuPct), "#

@@ -8,10 +8,12 @@ namespace Allot.Tray.Core.Daemon;
 /// <param name="Answered">allotd took the answer, and its session will be told.</param>
 /// <param name="Text">Not answered: why not, as allotd says it.</param>
 /// <param name="Cores">Answered: the lease's cores after the answer.</param>
-public sealed record AnswerResult(bool Answered, string Text, float Cores = 0)
+/// <param name="RamMb">Answered: the lease's RAM after the answer, in MB; 0 when it reserves
+/// none.</param>
+public sealed record AnswerResult(bool Answered, string Text, float Cores = 0, ulong RamMb = 0)
 {
     public static AnswerResult Taken(AnswerResponse response) =>
-        new(true, "", response.Lease.Profile.Cores);
+        new(true, "", response.Lease.Profile.Cores, response.Lease.Profile.RamMb);
 
     public static AnswerResult Refused(string why) => new(false, why);
 }

@@ -9,8 +9,8 @@ namespace Allot.Tray.Settings;
 
 /// <summary>
 /// The pinned jobs inside the Resize group: the setting's title and help, then one row per pin
-/// with its command, its project, a cores number and Remove. Every change writes the whole list.
-/// A pin is added by answering a resize, so there is no Add.
+/// with its command, its project, its cores above its RAM, and Remove. Every change writes the
+/// whole list. A pin is added by answering a resize, so there is no Add.
 /// </summary>
 internal sealed class PinListCard
 {
@@ -63,7 +63,7 @@ internal sealed class PinListCard
     private bool Editable => !_context.Session.ReadOnly;
 
     // The rows are built again only when the model made new ones or the read-only state changed,
-    // so focus stays in a cores box through refreshes.
+    // so focus stays in a number box through refreshes.
     private void Sync()
     {
         var rows = _model.Rows;
@@ -109,29 +109,22 @@ internal sealed class PinListCard
             text.Children.Add(SettingsUi.Text(pin.Project, "SettingsHelpTextStyle"));
         }
 
-        var editor = new NumberEditor(pin.Cores);
-        AutomationProperties.SetName(editor.Field, $"Cores for {pin.Command}");
+        var editors = new StackPanel { Spacing = 4 };
+        editors.Children.Add(Editor(pin.Cores, pin.Command, editable));
+        if (pin.Ram is { } ram)
+        {
+            editors.Children.Add(Editor(ram, pin.Command, editable));
+        }
+
         var remove = SettingsUi.Button("Remove", () => _model.Remove(pin.Index));
         AutomationProperties.SetName(remove, pin.RemoveName);
         remove.IsEnabled = editable;
-        var note = SettingsUi.Text(string.Empty, "SettingsErrorTextStyle");
-        note.Visibility = Visibility.Collapsed;
-        pin.Cores.PropertyChanged += (_, _) =>
-        {
-            editor.Sync(!_context.Session.ReadOnly);
-            var issue = SettingsUi.NoteFor(pin.Cores.Issue, _context.Number);
-            note.Text = issue?.Text ?? string.Empty;
-            note.Visibility = SettingsUi.Shows(issue is not null);
-        };
-        editor.Sync(editable);
 
         var grid = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 4, 0, 4) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = SettingsUi.Star });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        UIElement[] cells = [text, editor.Root, remove];
+        UIElement[] cells = [text, editors, remove];
         for (var column = 0; column < cells.Length; column++)
         {
             var cell = (FrameworkElement)cells[column];
@@ -140,10 +133,30 @@ internal sealed class PinListCard
             grid.Children.Add(cell);
         }
 
-        Grid.SetRow(note, 1);
-        Grid.SetColumnSpan(note, 3);
-        grid.Children.Add(note);
         ToolTipService.SetToolTip(grid, pin.Job);
         return grid;
+    }
+
+    // A number of the pin with what is wrong with it below, or that an empty RAM box pins the
+    // cores only.
+    private StackPanel Editor(NumberModel model, string command, bool editable)
+    {
+        var editor = new NumberEditor(model);
+        AutomationProperties.SetName(editor.Field, $"{model.Label} for {command}");
+        AutomationProperties.SetHelpText(editor.Field, model.Spec.Help);
+        var error = SettingsUi.Text(string.Empty, "SettingsErrorTextStyle");
+        var empty = SettingsUi.Text(PinListModel.CoresOnly, "SettingsHelpTextStyle");
+        model.PropertyChanged += (_, _) => Show(!_context.Session.ReadOnly);
+        Show(editable);
+        return new StackPanel { Children = { editor.Root, error, empty } };
+
+        void Show(bool enabled)
+        {
+            editor.Sync(enabled);
+            var issue = SettingsUi.NoteFor(model.Issue, _context.Number);
+            error.Text = issue?.Text ?? string.Empty;
+            error.Visibility = SettingsUi.Shows(issue is not null);
+            empty.Visibility = SettingsUi.Shows(model is PinRamModel { Value: null, Issue: null });
+        }
     }
 }

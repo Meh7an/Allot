@@ -32,23 +32,64 @@ public enum Format {
     /// A reservation as `8 cores · 4 GB` or `2 cores · 4 GB · GPU 80% · 4 GB VRAM`. Cores always
     /// show; RAM, GPU and VRAM only when reserved.
     public static func reservation(_ profile: JobProfile) -> String {
-        reservation(profile, cores: cores(profile.cores))
+        reservation(profile, cores: cores(profile.cores), ram: "\(size(profile.ramMb)) GB")
     }
 
     /// A lease's reservation as `reservation(_:)` of its profile, with its cores as
-    /// `5.6 of 8 cores` when the grant shrank them below what it asked for.
+    /// `5.6 of 8 cores` and its RAM as `2 of 4 GB` when it holds less than it asked for.
     public static func reservation(_ lease: Lease) -> String {
-        reservation(lease.profile, cores: granted(lease.profile.cores, asked: lease.askedCores))
+        reservation(
+            lease.profile,
+            cores: granted(lease.profile.cores, asked: lease.askedCores),
+            ram: grantedRam(lease.profile.ramMb, asked: lease.askedRamMb))
     }
 
     /// `5.6 of 8 cores` when fewer cores were granted than asked for, otherwise `cores(_:)` of
     /// the grant. A lease from before minimums has no asked cores.
     public static func granted(_ granted: Float, asked: Float?) -> String {
-        let shown = upToOneDecimal(Double(granted))
-        guard let asked, asked > granted, upToOneDecimal(Double(asked)) != shown else {
+        guard let asked, isShort(granted, of: asked) else {
             return cores(granted)
         }
-        return "\(shown) of \(upToOneDecimal(Double(asked))) cores"
+        return "\(coreCount(granted)) of \(coreCount(asked)) cores"
+    }
+
+    /// `2 of 4 GB` when less RAM was granted than asked for, otherwise `2 GB`. A lease from
+    /// before RAM could shrink has no asked RAM.
+    public static func grantedRam(_ granted: UInt64, asked: UInt64?) -> String {
+        guard let asked, isShort(granted, of: asked) else {
+            return "\(size(granted)) GB"
+        }
+        return "\(size(granted)) of \(size(asked)) GB"
+    }
+
+    /// Whether `reservation(_:)` of the lease names both the asked cores and the asked RAM.
+    public static func isShortOfBoth(_ lease: Lease) -> Bool {
+        guard let cores = lease.askedCores, let ramMb = lease.askedRamMb else {
+            return false
+        }
+        return isShort(lease.profile.cores, of: cores) && isShort(lease.profile.ramMb, of: ramMb)
+    }
+
+    // Sizes that read the same are no shortage worth showing.
+    private static func isShort(_ granted: Float, of asked: Float) -> Bool {
+        asked > granted && coreCount(asked) != coreCount(granted)
+    }
+
+    private static func isShort(_ granted: UInt64, of asked: UInt64) -> Bool {
+        asked > granted && size(asked) != size(granted)
+    }
+
+    /// A size in a sentence: `8 cores and 4 GB of RAM`, or the one of them that is given; no
+    /// RAM reads as none given.
+    public static func sizeText(cores: Float?, ramMb: UInt64?) -> String {
+        var parts: [String] = []
+        if let cores {
+            parts.append(Self.cores(cores))
+        }
+        if let ramMb, ramMb > 0 {
+            parts.append("\(size(ramMb)) GB of RAM")
+        }
+        return parts.joined(separator: " and ")
     }
 
     /// Median and max of a job's runs as
@@ -76,10 +117,10 @@ public enum Format {
         return parts.joined(separator: " · ")
     }
 
-    private static func reservation(_ profile: JobProfile, cores: String) -> String {
+    private static func reservation(_ profile: JobProfile, cores: String, ram: String) -> String {
         var parts = [cores]
         if profile.ramMb > 0 {
-            parts.append("\(size(profile.ramMb)) GB")
+            parts.append(ram)
         }
         if profile.gpuPct > 0 {
             parts.append("GPU \(whole(Double(profile.gpuPct)))%")

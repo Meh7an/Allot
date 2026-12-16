@@ -217,7 +217,14 @@ public struct JobCard: Sendable, Equatable {
                 action: .none)
         }
 
-        let detail = prefix + Format.reservation(lease)
+        let reservation = Format.reservation(lease)
+        let full = prefix + reservation
+        // With both sizes short the line is too long for the panel, so the PID stays in the
+        // tooltip.
+        var detail = full
+        if let process, Format.isShortOfBoth(lease) {
+            detail = "\(process.name) · \(reservation)"
+        }
         let name = process?.name ?? lease.label
         var card = JobCard(
             tile: tile,
@@ -227,7 +234,7 @@ public struct JobCard: Sendable, Equatable {
             chipTooltip: badge.tooltip,
             isBenchmark: badge.isBenchmark,
             detail: detail,
-            detailTooltip: detail,
+            detailTooltip: full,
             time: over ? "\(Format.duration(elapsed - estimate)) over" : time,
             timeIsWarning: over,
             barFraction: over ? 1 : progress,
@@ -308,26 +315,27 @@ public struct JobCard: Sendable, Equatable {
         let lease = job.lease
         let hold = lease.resizeHold
         let last = lease.resizes.last
-        let now = lease.profile.cores
-        let text = resizeText(hold, last, now)
+        let change = last.map { ResizeChange($0) }
+        let text = resizeText(hold, change, lease.profile)
         if text.isEmpty && answer == nil {
             return card
         }
 
         var tooltip = card.detailTooltip
-        if hold == nil, let last {
+        if hold == nil, let last, let change {
             let ago = Format.minutes(UInt64(seconds(nowMs - last.atMs)))
-            tooltip += "\n\(resizeVerb(last.cause)) by allotd \(ago) ago"
+            tooltip += "\n\(change.verb) by allotd \(ago) ago\(change.usedInTooltip)"
         } else if hold == .held {
             tooltip += "\nallotd no longer resizes this run"
         } else if hold == .pinned {
-            tooltip += "\nEvery run of this job reserves \(Format.cores(now))"
+            // A pin may hold cores only, which the lease does not say.
+            tooltip += "\nEvery run of this job reserves its pinned size"
         }
         card.detail = text
         card.detailTooltip = tooltip
         card.icon = .resize
-        if hold == nil, let last, last.cause == .measuredBelow || last.cause == .measuredAbove,
-            lease.kind == .normal, lease.minCores != nil
+        if hold == nil, let last, change?.isMeasured == true, lease.kind == .normal,
+            lease.minCores != nil
         {
             card.answers = strip(lease, last, name)
         }
@@ -341,51 +349,29 @@ public struct JobCard: Sendable, Equatable {
         return card
     }
 
-    private static func resizeText(_ hold: ResizeHold?, _ last: LeaseResize?, _ now: Float)
-        -> String
-    {
+    private static func resizeText(
+        _ hold: ResizeHold?,
+        _ change: ResizeChange?,
+        _ now: JobProfile
+    ) -> String {
         switch hold {
-        case .pinned?:
-            return "Pinned at \(Format.cores(now))"
-        case .held?:
-            return "Kept at \(Format.cores(now))"
-        case .unknown?, nil:
-            break
-        }
-        guard let last else {
-            return ""
-        }
-        let change = "\(Format.coreCount(last.fromCores)) → \(Format.cores(last.toCores))"
-        let used = last.measuredCores.map { " · used ~\(Format.oneDecimal(Double($0)))" } ?? ""
-        guard hold == nil else {
-            return "Resized \(change)"
-        }
-        return switch last.cause {
-        case .measuredBelow: "Lowered \(change)\(used)"
-        case .measuredAbove: "Raised \(change)\(used)"
-        default: "Resized \(change)"
+        case .pinned?: "Pinned at \(held(now.cores, now.ramMb))"
+        case .held?: "Kept at \(held(now.cores, now.ramMb))"
+        case .unknown?: change?.plainLine ?? ""
+        case nil: change?.line ?? ""
         }
     }
 
-    private static func resizeVerb(_ cause: ResizeCause) -> String {
-        switch cause {
-        case .measuredBelow: "Lowered"
-        case .measuredAbove: "Raised"
-        default: "Resized"
-        }
+    // The size a held run keeps: `8 cores · 4 GB`, without RAM when it reserves none.
+    private static func held(_ cores: Float, _ ramMb: UInt64) -> String {
+        ramMb > 0 ? "\(Format.cores(cores)) · \(Format.size(ramMb)) GB" : Format.cores(cores)
     }
 
     private static func strip(_ lease: Lease, _ last: LeaseResize, _ name: String) -> AnswerStrip {
-        let now = lease.profile.cores
-        let asked = lease.askedCores ?? now
-        let more = asked > now
-            ? AnswerButton(
-                answer: .more,
-                label: "More",
-                name: "More cores for \(name)",
-                tooltip: "Grow to \(Format.cores(asked)) as room allows, and stop resizing this run")
-            : nil
-        let back = Format.cores(last.fromCores)
+        let cores = lease.askedCores ?? lease.profile.cores
+        let ramMb = lease.askedRamMb ?? lease.profile.ramMb
+        let pinned = Format.sizeText(cores: cores, ramMb: ramMb)
+        let back = ResizeChange.sizeBefore(last)
         let keep = AnswerButton(
             answer: .keep,
             label: "Keep",
@@ -393,10 +379,35 @@ public struct JobCard: Sendable, Equatable {
             tooltip: "Go back to \(back) as room allows, and stop resizing this run")
         let pin = AnswerButton(
             answer: .pin,
-            label: "Pin \(Format.cores(asked))",
-            name: "Pin \(name) to \(Format.cores(asked))",
-            tooltip: "Every run of this job reserves \(Format.cores(asked)) and is never lowered")
-        return AnswerStrip(more: more, keep: keep, pin: pin)
+            label: "Pin \(held(cores, ramMb))",
+            name: "Pin \(name) to \(pinned)",
+            tooltip: "Every run of this job reserves \(pinned) and is never lowered")
+        return AnswerStrip(
+            more: more(lease.profile, cores: cores, ramMb: ramMb, name: name), keep: keep, pin: pin)
+    }
+
+    // More names only what the job is short of, or is nil when it holds all it asked for.
+    private static func more(
+        _ now: JobProfile,
+        cores: Float,
+        ramMb: UInt64,
+        name: String
+    ) -> AnswerButton? {
+        let shortCores: Float? = cores > now.cores ? cores : nil
+        let shortRam: UInt64? = ramMb > now.ramMb ? ramMb : nil
+        let what: String
+        switch (shortCores != nil, shortRam != nil) {
+        case (false, false): return nil
+        case (true, true): what = "cores and RAM"
+        case (true, false): what = "cores"
+        case (false, true): what = "RAM"
+        }
+        let size = Format.sizeText(cores: shortCores, ramMb: shortRam)
+        return AnswerButton(
+            answer: .more,
+            label: "More",
+            name: "More \(what) for \(name)",
+            tooltip: "Grow to \(size) as room allows, and stop resizing this run")
     }
 
     private static func queuedCard(

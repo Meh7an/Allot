@@ -62,8 +62,8 @@ public sealed class JobAnswers
     /// allotd's reply to an answer <see cref="Press"/> sent.
     /// </summary>
     /// <returns>What Narrator says when the answer went through, for example
-    /// <c>cargo.exe kept at 6 cores</c>; otherwise <c>null</c>, as a refusal shows on the
-    /// card.</returns>
+    /// <c>cargo.exe kept at 6 cores and 4 GB of RAM</c>; otherwise <c>null</c>, as a refusal
+    /// shows on the card.</returns>
     public string? Finished(long lease, AnswerResult result)
     {
         if (!_answers.TryGetValue(lease, out var answer)
@@ -82,12 +82,12 @@ public sealed class JobAnswers
         }
 
         _ = _answers.Remove(lease);
-        var cores = Format.Cores(result.Cores);
+        var size = Format.SizeText(result.Cores, result.RamMb);
         return answer.Kind switch
         {
-            ResizeAnswer.More => $"{answer.Name} grew to {cores}",
-            ResizeAnswer.Keep => $"{answer.Name} kept at {cores}",
-            _ => $"{answer.Name} pinned to {cores}",
+            ResizeAnswer.More => $"{answer.Name} grew to {size}",
+            ResizeAnswer.Keep => $"{answer.Name} kept at {size}",
+            _ => $"{answer.Name} pinned to {size}",
         };
     }
 

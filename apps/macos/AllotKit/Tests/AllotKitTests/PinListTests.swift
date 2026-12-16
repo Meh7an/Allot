@@ -78,6 +78,8 @@ private func withUnknownKinds(_ object: [String: Any]) -> [String: Any] {
         #expect(row.command == "cargo test --workspace")
         #expect(row.project == "app")
         #expect(row.cores == 6)
+        #expect(row.ramMb == nil)
+        #expect(model.hasRam)
         #expect(!model.canReset)
     }
 
@@ -101,6 +103,55 @@ private func withUnknownKinds(_ object: [String: Any]) -> [String: Any] {
         #expect(
             parts.client.patches.last?.changes
                 == [Contract.setPins([Contract.pin(job: job, cores: 4)])])
+    }
+
+    @Test func editingRamKeepsTheCoresAndEditingCoresKeepsTheRam() async throws {
+        let parts = try await loaded()
+        let model = try pins(parts.session)
+
+        model.setRam(job, 4, in: NumberUnit.pinnedRam(nil))
+        #expect(model.rows[0].ramMb == 4096)
+        #expect(model.ramIssue(job) == nil)
+        model.setCores(job, 4)
+        await fire(parts.timers)
+
+        #expect(
+            parts.client.patches.last?.changes
+                == [Contract.setPins([Contract.pin(job: job, cores: 4, ramMb: 4096)])])
+    }
+
+    @Test func anEmptiedRamBoxPinsTheCoresOnly() async throws {
+        let parts = try await loaded()
+        let model = try pins(parts.session)
+        model.setRam(job, 1500, in: NumberUnit.memory[0])
+        #expect(model.row(job)?.ramMb == 1500)
+
+        model.setRam(job, nil, in: NumberUnit.memory[0])
+
+        #expect(model.row(job)?.ramMb == nil)
+        #expect(model.ramIssue(job) == nil)
+    }
+
+    @Test(arguments: [0.0, -2.0, Double.nan, Double.infinity])
+    func aBadRamValueShowsTheIssueAndSendsNothing(ram: Double) async throws {
+        let parts = try await loaded()
+        let model = try pins(parts.session)
+
+        model.setRam(job, ram, in: NumberUnit.memory[1])
+        await fire(parts.timers)
+
+        #expect(model.ramIssue(job) != nil)
+        #expect(model.coresIssue(job) == nil)
+        #expect(model.rows[0].ramMb == nil)
+        #expect(parts.client.patches.isEmpty)
+        model.setRam(job, nil, in: NumberUnit.memory[1])
+        #expect(model.ramIssue(job) == nil)
+    }
+
+    @Test func aPinsRamShowsInItsBestUnitAndAnEmptyBoxInGigabytes() {
+        #expect(NumberUnit.pinnedRam(6144).name == "GB")
+        #expect(NumberUnit.pinnedRam(1500).name == "MB")
+        #expect(NumberUnit.pinnedRam(nil).name == "GB")
     }
 
     @Test func removingAPinSendsTheListWithoutItAtOnce() async throws {
@@ -157,6 +208,9 @@ private func withUnknownKinds(_ object: [String: Any]) -> [String: Any] {
         #expect(
             model.describeProblem("resize.pins[0].cores", "must be above 0")
                 == "Pin 1: Cores must be above 0")
+        #expect(
+            model.describeProblem("resize.pins[0].ram_mb", "must be above 0")
+                == "Pin 1: RAM must be above 0")
         #expect(model.describeProblem("resize.pins", "is wrong") == "Pinned jobs is wrong")
     }
 

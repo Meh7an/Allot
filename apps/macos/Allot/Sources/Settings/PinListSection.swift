@@ -2,8 +2,8 @@ import AllotKit
 import SwiftUI
 
 /// The Pinned jobs card of the Resize group: one row per pinned job with its command, its
-/// project, an editable number of cores and Remove. Every change writes the whole list at once;
-/// there is no Add, since a pin comes from answering a resize.
+/// project, its cores above its RAM to edit, and Remove. Every change writes the whole list at
+/// once; there is no Add, since a pin comes from answering a resize.
 struct PinListSection: View {
     let window: SettingsWindowModel
     let pins: PinListModel
@@ -20,11 +20,12 @@ struct PinListSection: View {
                     .padding(.vertical, 6)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(rows.indices, id: \.self) { index in
-                        if index > 0 {
+                    // By job, so a row keeps its text and unit when one above it goes.
+                    ForEach(rows, id: \.job) { row in
+                        if row.job != rows.first?.job {
                             Divider()
                         }
-                        PinRowView(window: window, pins: pins, row: rows[index])
+                        PinRowView(window: window, pins: pins, row: row)
                     }
                 }
                 .disabled(!editable)
@@ -44,42 +45,52 @@ private struct PinRowView: View {
     let pins: PinListModel
     let row: PinRow
 
+    @State private var ramUnit: NumberUnit
+
+    init(window: SettingsWindowModel, pins: PinListModel, row: PinRow) {
+        self.window = window
+        self.pins = pins
+        self.row = row
+        _ramUnit = State(initialValue: NumberUnit.pinnedRam(row.ramMb))
+    }
+
     var body: some View {
-        let issue = pins.coresIssue(row.job)
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.command)
-                        .font(SettingsFont.mono)
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.command)
+                    .font(SettingsFont.mono)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if !row.project.isEmpty {
+                    Text(row.project)
+                        .font(SettingsFont.callout)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    if !row.project.isEmpty {
-                        Text(row.project)
+                }
+            }
+            .accessibilityHidden(true)
+            Spacer(minLength: 8)
+            VStack(alignment: .leading, spacing: 4) {
+                coresEditor
+                if let issue = pins.coresIssue(row.job) {
+                    IssueLine(text: issueText(issue, number: window.number))
+                }
+                if pins.hasRam {
+                    ramEditor
+                    if let issue = pins.ramIssue(row.job) {
+                        IssueLine(text: issueText(issue, number: window.number))
+                    } else if row.ramMb == nil {
+                        Text(PinsText.coresOnly)
                             .font(SettingsFont.callout)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
                     }
                 }
-                .accessibilityHidden(true)
-                Spacer(minLength: 8)
-                HStack(spacing: 6) {
-                    PinCoresField(pins: pins, row: row)
-                    Stepper(row.command, onIncrement: { step(1) }, onDecrement: { step(-1) })
-                        .labelsHidden()
-                        .accessibilityLabel("Cores stepper for \(row.command)")
-                    Text("cores")
-                        .font(SettingsFont.body)
-                        .accessibilityHidden(true)
-                }
-                Button("Remove") {
-                    pins.remove(row.job)
-                }
-                .accessibilityLabel(PinsText.removeName(row.command))
             }
-            if let issue {
-                IssueLine(text: issueText(issue, number: window.number))
+            Button("Remove") {
+                pins.remove(row.job)
             }
+            .accessibilityLabel(PinsText.removeName(row.command))
         }
         .padding(.vertical, 6)
         // The full job, with its working directory, for a row that shows only the folder.
@@ -87,59 +98,108 @@ private struct PinRowView: View {
         .accessibilityElement(children: .contain)
     }
 
+    private var coresEditor: some View {
+        HStack(spacing: 6) {
+            PinNumberField(
+                label: "Cores for \(row.command)",
+                shown: { pins.row(row.job)?.cores },
+                hasIssue: { pins.coresIssue(row.job) != nil },
+                commit: { pins.setCores(row.job, $0 ?? .nan) })
+            Stepper(row.command, onIncrement: { step(1) }, onDecrement: { step(-1) })
+                .labelsHidden()
+                .accessibilityLabel("Cores stepper for \(row.command)")
+            Text("cores")
+                .font(SettingsFont.body)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var ramEditor: some View {
+        HStack(spacing: 6) {
+            PinNumberField(
+                label: "RAM for \(row.command)",
+                shown: { shownRam },
+                hasIssue: { pins.ramIssue(row.job) != nil },
+                commit: { pins.setRam(row.job, $0, in: ramUnit) })
+            Picker("RAM unit for \(row.command)", selection: $ramUnit) {
+                ForEach(NumberUnit.memory, id: \.name) { unit in
+                    Text(unit.name).tag(unit)
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
+    }
+
+    private var shownRam: Double? {
+        guard let megabytes = pins.row(row.job)?.ramMb else {
+            return nil
+        }
+        return Double(megabytes) / ramUnit.factor
+    }
+
     private func step(_ delta: Double) {
         pins.setCores(row.job, row.cores + delta)
     }
 }
 
-/// A pin's cores: committed on Return and on leaving the box, never per keystroke; Escape brings
-/// back the saved number.
-private struct PinCoresField: View {
-    let pins: PinListModel
-    let row: PinRow
+/// A number of a pin: committed on Return and on leaving the box, never per keystroke; Escape
+/// brings back the saved number.
+private struct PinNumberField: View {
+    let label: String
+
+    /// Reads the saved number in the box's unit; `nil` while there is none. A closure, since a
+    /// commit changes it before this view is made again.
+    let shown: @MainActor () -> Double?
+    let hasIssue: @MainActor () -> Bool
+
+    /// Takes the entered number; `nil` for an emptied box, not a number for text that is none.
+    let commit: @MainActor (Double?) -> Void
 
     @State private var text = ""
     @FocusState private var focused: Bool
 
     var body: some View {
-        TextField("Cores for \(row.command)", text: $text)
+        TextField(label, text: $text)
             .labelsHidden()
             .font(SettingsFont.body)
             .multilineTextAlignment(.trailing)
             .frame(width: 64 * SettingsFont.scale)
             .focused($focused)
-            .onSubmit { commit() }
+            .onSubmit { commitText() }
             .onExitCommand {
+                commit(shown())
                 text = shownText
-                pins.setCores(row.job, row.cores)
             }
             .onChange(of: focused) {
                 if !focused {
-                    commit()
+                    commitText()
                 }
             }
-            .onChange(of: row.cores) {
+            .onChange(of: shown()) {
                 // A number the user typed that cannot be saved stays as typed.
-                if !focused && pins.coresIssue(row.job) == nil {
+                if !focused && !hasIssue() {
                     text = shownText
                 }
             }
             .onAppear {
                 text = shownText
             }
-            .accessibilityLabel("Cores for \(row.command)")
+            .accessibilityLabel(label)
     }
 
     private var shownText: String {
-        NumberText.format(row.cores)
+        shown().map { NumberText.format($0) } ?? ""
     }
 
-    private func commit() {
-        guard text != shownText else {
+    private func commitText() {
+        // Typing the saved number again still has to clear the issue of a bad one.
+        guard text != shownText || hasIssue() else {
             return
         }
-        pins.setCores(row.job, NumberText.parse(text) ?? .nan)
-        if pins.coresIssue(row.job) == nil {
+        let isEmpty = text.trimmingCharacters(in: .whitespaces).isEmpty
+        commit(isEmpty ? nil : NumberText.parse(text) ?? .nan)
+        if !hasIssue() {
             text = shownText
         }
     }

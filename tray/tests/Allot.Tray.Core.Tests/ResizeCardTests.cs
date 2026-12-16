@@ -64,7 +64,7 @@ public sealed class ResizeCardTests
     {
         var card = CardOf(Resized(Lowered(hold: ResizeHold.Held)));
 
-        Assert.AreEqual("Kept at 3.5 cores", card.Detail);
+        Assert.AreEqual("Kept at 3.5 cores · 4 GB", card.Detail);
         Assert.AreEqual($"{Reservation}\nallotd no longer resizes this run", card.DetailTooltip);
         Assert.IsNull(card.Answers);
     }
@@ -74,9 +74,9 @@ public sealed class ResizeCardTests
     {
         var card = CardOf(Resized(Lowered(hold: ResizeHold.Pinned)));
 
-        Assert.AreEqual("Pinned at 3.5 cores", card.Detail);
+        Assert.AreEqual("Pinned at 3.5 cores · 4 GB", card.Detail);
         Assert.AreEqual(
-            $"{Reservation}\nEvery run of this job reserves 3.5 cores",
+            $"{Reservation}\nEvery run of this job reserves its pinned size",
             card.DetailTooltip);
         Assert.IsNull(card.Answers);
     }
@@ -86,7 +86,7 @@ public sealed class ResizeCardTests
     {
         var card = CardOf(Resized(Lowered(hold: ResizeHold.Pinned) with { Resizes = [] }));
 
-        Assert.AreEqual("Pinned at 3.5 cores", card.Detail);
+        Assert.AreEqual("Pinned at 3.5 cores · 4 GB", card.Detail);
     }
 
     [TestMethod]
@@ -133,20 +133,164 @@ public sealed class ResizeCardTests
         Assert.AreEqual(
             new AnswerButton(
                 ResizeAnswer.Pin,
-                "Pin 8 cores",
-                "Pin cargo.exe to 8 cores",
-                "Every run of this job reserves 8 cores and is never lowered"),
+                "Pin 8 cores · 4 GB",
+                "Pin cargo.exe to 8 cores and 4 GB of RAM",
+                "Every run of this job reserves 8 cores and 4 GB of RAM and is never lowered"),
             strip.Pin);
     }
 
     [TestMethod]
-    public void MoreIsHiddenWhenTheJobHoldsTheAskedCores()
+    [DataRow(ResizeCause.MeasuredAbove, 2048UL, 4096UL, 3482UL, "Raised 2 → 4 GB · used up to 3.4")]
+    [DataRow(ResizeCause.MeasuredBelow, 4096UL, 2048UL, 922UL, "Lowered 4 → 2 GB · used up to 0.9")]
+    [DataRow(ResizeCause.MeasuredAbove, 2048UL, 4096UL, null, "Raised 2 → 4 GB")]
+    [DataRow(ResizeCause.AskedMore, 2048UL, 4096UL, null, "Resized 2 → 4 GB")]
+    public void AResizeOfRamAloneNamesOnlyRam(
+        ResizeCause cause,
+        ulong from,
+        ulong to,
+        ulong? peak,
+        string expected)
+    {
+        var card = CardOf(Resized(WithRam(Lowered(cause, 8, 8, null), from, to, peak)));
+
+        Assert.AreEqual(expected, card.Detail);
+        StringAssert.EndsWith(
+            card.DetailTooltip,
+            $"\n{expected[..expected.IndexOf(' ', StringComparison.Ordinal)]} by allotd 2 min ago");
+    }
+
+    [TestMethod]
+    public void CoresAndRamGoingDifferentWaysEachTakeTheirVerb()
+    {
+        var lowered = CardOf(Resized(WithRam(
+            Lowered(ResizeCause.MeasuredAbove), 2048, 4096, 3482)));
+        var raised = CardOf(Resized(WithRam(
+            Lowered(ResizeCause.MeasuredAbove, 4, 6, 6.4f), 4096, 2048, 1229)));
+
+        Assert.AreEqual("Lowered 8 → 3.5 cores · raised 2 → 4 GB", lowered.Detail);
+        Assert.AreEqual(
+            $"{Reservation}\nResized by allotd 2 min ago"
+                + "\nUsed about 2.6 cores and up to 3.4 GB of RAM",
+            lowered.DetailTooltip);
+        Assert.AreEqual("Raised 4 → 6 cores · lowered 4 → 2 GB", raised.Detail);
+    }
+
+    [TestMethod]
+    public void CoresAndRamGoingTheSameWayShareTheVerb()
+    {
+        var card = CardOf(Resized(WithRam(Lowered(measured: null), 4096, 2048, 1229)));
+
+        Assert.AreEqual("Lowered 8 → 3.5 cores · 4 → 2 GB", card.Detail);
+        StringAssert.EndsWith(
+            card.DetailTooltip,
+            "\nLowered by allotd 2 min ago\nUsed up to 1.2 GB of RAM");
+    }
+
+    [TestMethod]
+    public void AnAnswerThatChangedBothIsPlainlyResized()
+    {
+        var card = CardOf(Resized(WithRam(Lowered(ResizeCause.AskedMore, 4, 8), 2048, 4096, null)));
+
+        Assert.AreEqual("Resized 4 → 8 cores · 2 → 4 GB", card.Detail);
+        StringAssert.EndsWith(card.DetailTooltip, "\nResized by allotd 2 min ago");
+    }
+
+    [TestMethod]
+    public void MoreShowsWhenOnlyRamIsShort()
+    {
+        var lease = WithRam(Lowered(ResizeCause.MeasuredAbove, 8, 8, null), 1024, 2048, 2000);
+
+        var strip = CardOf(Resized(lease with { AskedRamMb = 4096 })).Answers;
+
+        Assert.IsNotNull(strip);
+        Assert.AreEqual(
+            new AnswerButton(
+                ResizeAnswer.More,
+                "More",
+                "More RAM for cargo.exe",
+                "Grow to 4 GB of RAM as room allows, and stop resizing this run"),
+            strip.More);
+        Assert.AreEqual("Keep cargo.exe at 1 GB of RAM", strip.Keep.Name);
+        Assert.AreEqual(
+            "Go back to 1 GB of RAM as room allows, and stop resizing this run",
+            strip.Keep.Tooltip);
+        Assert.AreEqual("Pin 8 cores · 4 GB", strip.Pin.Label);
+    }
+
+    [TestMethod]
+    public void MoreAndKeepNameBothWhenBothChangedAndAreShort()
+    {
+        var lease = WithRam(Lowered(), 4096, 2048, 1229) with { AskedRamMb = 4096 };
+
+        var strip = CardOf(Resized(lease)).Answers;
+
+        Assert.IsNotNull(strip?.More);
+        Assert.AreEqual("More cores and RAM for cargo.exe", strip.More.Name);
+        Assert.AreEqual(
+            "Grow to 8 cores and 4 GB of RAM as room allows, and stop resizing this run",
+            strip.More.Tooltip);
+        Assert.AreEqual("Keep cargo.exe at 8 cores and 4 GB of RAM", strip.Keep.Name);
+    }
+
+    [TestMethod]
+    public void ALeaseWithoutAskedRamAsksForWhatItHolds()
+    {
+        var lease = WithRam(Lowered(ResizeCause.MeasuredAbove, 8, 8, null), 1024, 2048, 2000);
+
+        var strip = CardOf(Resized(lease with { AskedRamMb = null })).Answers;
+
+        Assert.IsNotNull(strip);
+        Assert.IsNull(strip.More);
+        Assert.AreEqual("Pin 8 cores · 2 GB", strip.Pin.Label);
+    }
+
+    [TestMethod]
+    public void ALeaseWithoutRamNamesCoresOnly()
+    {
+        var lease = Lowered();
+        lease = lease with
+        {
+            Profile = lease.Profile with { RamMb = 0 },
+            AskedRamMb = null,
+        };
+
+        Assert.AreEqual("Pin 8 cores", CardOf(Resized(lease)).Answers?.Pin.Label);
+        Assert.AreEqual(
+            "Kept at 3.5 cores",
+            CardOf(Resized(lease with { ResizeHold = ResizeHold.Held })).Detail);
+    }
+
+    [TestMethod]
+    public void ARunShortOfBothLeavesThePidToTheTooltip()
+    {
+        var lease = Lowered() with { Resizes = [], AskedRamMb = 4096 };
+        lease = lease with { Profile = lease.Profile with { RamMb = 2048 } };
+
+        var card = CardOf(Resized(lease));
+
+        Assert.AreEqual("cargo.exe · 3.5 of 8 cores · 2 of 4 GB", card.Detail);
+        Assert.AreEqual("cargo.exe 18244 · 3.5 of 8 cores · 2 of 4 GB", card.DetailTooltip);
+    }
+
+    [TestMethod]
+    public void ARunShortOfRamAloneKeepsThePid()
+    {
+        var lease = Lowered(to: 8) with { Resizes = [], AskedRamMb = 4096 };
+        lease = lease with { Profile = lease.Profile with { RamMb = 2048 } };
+
+        Assert.AreEqual(
+            "cargo.exe 18244 · 8 cores · 2 of 4 GB",
+            CardOf(Resized(lease)).Detail);
+    }
+
+    [TestMethod]
+    public void MoreIsHiddenWhenTheJobHoldsWhatItAsked()
     {
         var strip = CardOf(Resized(Lowered() with { AskedCores = 3.5f })).Answers;
 
         Assert.IsNotNull(strip);
         Assert.IsNull(strip.More);
-        Assert.AreEqual("Pin 3.5 cores", strip.Pin.Label);
+        Assert.AreEqual("Pin 3.5 cores · 4 GB", strip.Pin.Label);
         Assert.AreEqual("Keep cargo.exe at 8 cores", strip.Keep.Name);
     }
 
@@ -157,7 +301,7 @@ public sealed class ResizeCardTests
 
         Assert.IsNotNull(strip);
         Assert.IsNull(strip.More);
-        Assert.AreEqual("Pin 3.5 cores", strip.Pin.Label);
+        Assert.AreEqual("Pin 3.5 cores · 4 GB", strip.Pin.Label);
     }
 
     [TestMethod]
@@ -291,7 +435,7 @@ public sealed class ResizeCardTests
 
         Assert.IsTrue(row.HasAnswers);
         Assert.IsTrue(row.HasMore);
-        Assert.AreEqual("Pin 8 cores", row.PinLabel);
+        Assert.AreEqual("Pin 8 cores · 4 GB", row.PinLabel);
         Assert.AreEqual("Keep cargo.exe at 8 cores", row.KeepName);
         CollectionAssert.Contains(raised, nameof(JobCardRow.HasAnswers));
         CollectionAssert.Contains(raised, nameof(JobCardRow.PinLabel));
@@ -325,9 +469,9 @@ public sealed class ResizeCardTests
     }
 
     [TestMethod]
-    [DataRow(ResizeAnswer.Keep, "cargo.exe kept at 6 cores")]
-    [DataRow(ResizeAnswer.Pin, "cargo.exe pinned to 6 cores")]
-    [DataRow(ResizeAnswer.More, "cargo.exe grew to 6 cores")]
+    [DataRow(ResizeAnswer.Keep, "cargo.exe kept at 6 cores and 2 GB of RAM")]
+    [DataRow(ResizeAnswer.Pin, "cargo.exe pinned to 6 cores and 2 GB of RAM")]
+    [DataRow(ResizeAnswer.More, "cargo.exe grew to 6 cores and 2 GB of RAM")]
     public void AnAnswerThatGoesThroughLeavesNoStateAndIsAnnounced(
         ResizeAnswer answer,
         string announcement)
@@ -335,7 +479,7 @@ public sealed class ResizeCardTests
         var answers = Observed();
         _ = answers.Press(Cargo, answer);
 
-        var spoken = answers.Finished(Cargo, new AnswerResult(true, "", 6));
+        var spoken = answers.Finished(Cargo, new AnswerResult(true, "", 6, 2048));
 
         Assert.AreEqual(announcement, spoken);
         Assert.IsEmpty(answers.Views);
@@ -400,6 +544,17 @@ public sealed class ResizeCardTests
             ],
         };
     }
+
+    // `lease` holding `to` MB of RAM, which its last resize also changed from `from`.
+    private static Lease WithRam(Lease lease, ulong from, ulong to, ulong? peak) =>
+        lease with
+        {
+            Profile = lease.Profile with { RamMb = to },
+            Resizes =
+            [
+                lease.Resizes[^1] with { FromRamMb = from, ToRamMb = to, MeasuredRamMb = peak },
+            ],
+        };
 
     private static Dictionary<long, AnswerView> Answers(AnswerView view) =>
         new() { [Cargo] = view };

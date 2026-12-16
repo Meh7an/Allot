@@ -60,12 +60,12 @@ public sealed class DaemonAnswerTests
     }
 
     [TestMethod]
-    public async Task AnAnswerThatWentThroughCarriesTheLeasesCores()
+    public async Task AnAnswerThatWentThroughCarriesTheLeasesSize()
     {
         var result = await Answering(
             FakeHttpHandler.Json(Fixtures.Read("answer-response-more.json")));
 
-        Assert.AreEqual(new AnswerResult(true, "", 10), result);
+        Assert.AreEqual(new AnswerResult(true, "", 10, 8192), result);
     }
 
     [TestMethod]

@@ -394,7 +394,8 @@ pub struct ResizeConfig {
     /// The least RAM, in MB, a resize lowers a lease to.
     pub ram_floor_mb: u64,
     /// Jobs whose size is pinned, each at most once: a lease of one reserves the pinned cores,
-    /// and the pinned RAM if there is any, and is never lowered. Written by the "don't ask again" answer to a resize.
+    /// and the pinned RAM if there is any, and is never lowered. Written by the "don't ask
+    /// again" answer to a resize.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<ResizePin>,
 }

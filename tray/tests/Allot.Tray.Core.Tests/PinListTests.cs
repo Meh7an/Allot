@@ -84,6 +84,111 @@ public sealed class PinListTests
     }
 
     [TestMethod]
+    public void APinsRamShowsInItsBestUnit()
+    {
+        var rows = Model(
+            Pin("a", 2) with { RamMb = 6144 },
+            Pin("b", 2) with { RamMb = 1500 },
+            Pin("c", 2)).Rows;
+
+        Assert.AreEqual((6.0, "GB"), (rows[0].Ram!.Shown, rows[0].Ram!.Unit.Name));
+        Assert.AreEqual((1500.0, "MB"), (rows[1].Ram!.Shown, rows[1].Ram!.Unit.Name));
+        Assert.AreEqual((null, "GB"), (rows[2].Ram!.Shown, rows[2].Ram!.Unit.Name));
+    }
+
+    [TestMethod]
+    public void EditingRamSavesTheWholeListAndKeepsTheCores()
+    {
+        var host = new RecordingHost();
+        var pins = Model(host, Pin("a", 2) with { RamMb = 1024 }, Pin("b", 4));
+
+        pins.Rows[1].Ram!.Commit(4);
+
+        var change = (Change.SetPins)host.Changes.Single();
+        CollectionAssert.AreEqual(
+            new[] { Pin("a", 2) with { RamMb = 1024 }, Pin("b", 4) with { RamMb = 4096 } },
+            change.Pins.ToArray());
+    }
+
+    [TestMethod]
+    public void AnEmptiedRamBoxPinsTheCoresOnly()
+    {
+        var host = new RecordingHost();
+        var pins = Model(host, Pin("a", 2) with { RamMb = 4096 });
+
+        pins.Rows[0].Ram!.Commit(double.NaN);
+
+        Assert.IsNull(pins.Rows[0].Ram!.Issue);
+        Assert.AreEqual(Pin("a", 2), ((Change.SetPins)host.Changes.Single()).Pins.Single());
+    }
+
+    [TestMethod]
+    [DataRow(0.0)]
+    [DataRow(-1.0)]
+    public void ABadRamValueShowsTheIssueAndSendsNothing(double ram)
+    {
+        var host = new RecordingHost();
+        var pins = Model(host, Pin("a", 2) with { RamMb = 4096 });
+
+        pins.Rows[0].Ram!.Commit(ram);
+
+        Assert.AreEqual(IssueKind.Range, pins.Rows[0].Ram!.Issue?.Kind);
+        Assert.IsNull(pins.Rows[0].Cores.Issue);
+        Assert.IsNotNull(pins.Issue);
+        Assert.IsEmpty(host.Changes);
+        Assert.AreEqual(4096UL, pins.Value[0].RamMb);
+    }
+
+    [TestMethod]
+    public void EmptyingABadRamValueOfACoresOnlyPinSendsNothing()
+    {
+        var host = new RecordingHost();
+        var pins = Model(host, Pin("a", 2));
+        pins.Rows[0].Ram!.Commit(0);
+
+        pins.Rows[0].Ram!.Commit(double.NaN);
+
+        Assert.IsNull(pins.Issue);
+        Assert.IsEmpty(host.Changes);
+    }
+
+    [TestMethod]
+    public void RamChangedElsewhereBuildsTheRowsAgain()
+    {
+        var pins = Model(Pin("a", 2) with { RamMb = 4096 });
+        var rows = pins.Rows;
+
+        _ = pins.Take(new SettingValue.PinsValue
+        {
+            Key = "resize.pins",
+            Value = [Pin("a", 2) with { RamMb = 2048 }],
+        });
+
+        Assert.AreNotSame(rows, pins.Rows);
+        Assert.AreEqual(2.0, pins.Rows[0].Ram!.Shown);
+    }
+
+    [TestMethod]
+    public void AnOlderAllotdWithoutARamFieldShowsNoRamAndKeepsIt()
+    {
+        var spec = PinSpec();
+        var control = (SettingControl.PinList)spec.Control;
+        spec = spec with
+        {
+            Control = control with
+            {
+                Fields = [.. control.Fields.Where(field => field.Key != "ram_mb")],
+            },
+        };
+        var pins = new PinListModel(
+            spec, new RecordingHost(), [Pin("a", 2) with { RamMb = 4096 }]);
+
+        Assert.IsNull(pins.Rows[0].Ram);
+        pins.Rows[0].Cores.Commit(4);
+        Assert.AreEqual(Pin("a", 4) with { RamMb = 4096 }, pins.Value.Single());
+    }
+
+    [TestMethod]
     public async Task RemovingSavesTheListWithoutThePin()
     {
         var harness = await LoadAsync();
@@ -207,6 +312,9 @@ public sealed class PinListTests
         Assert.AreEqual(
             "Pin 2: Cores must be above 0",
             pins.DescribeProblem("resize.pins[1].cores", "must be above 0"));
+        Assert.AreEqual(
+            "Pin 1: RAM must be above 0",
+            pins.DescribeProblem("resize.pins[0].ram_mb", "must be above 0"));
         Assert.AreEqual(
             "Pinned jobs must be valid",
             pins.DescribeProblem("resize.pins", "must be valid"));

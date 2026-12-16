@@ -89,7 +89,7 @@ public enum ValueIssue: Sendable, Equatable {
 }
 
 /// A unit a number can be shown in. `factor` is how many of the file's unit make one.
-public struct NumberUnit: Sendable, Equatable {
+public struct NumberUnit: Sendable, Hashable {
     public let name: String
     public let factor: Double
 
@@ -119,6 +119,15 @@ public struct NumberUnit: Sendable, Equatable {
             best = unit
         }
         return best
+    }
+
+    /// The unit a pin's RAM is shown in: the best one, or GB while the pin holds none, since
+    /// a 4 typed into an empty box means 4 GB.
+    public static func pinnedRam(_ megabytes: UInt64?) -> NumberUnit {
+        guard let megabytes else {
+            return NumberUnit(name: "GB", factor: 1024)
+        }
+        return best(memory, Double(megabytes))
     }
 }
 

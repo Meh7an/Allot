@@ -110,14 +110,18 @@ public static class Format
     /// Cores always show; RAM, GPU and VRAM only when reserved.
     /// </summary>
     public static string Reservation(JobProfile profile) =>
-        Reservation(profile, Cores(profile.Cores));
+        Reservation(profile, Cores(profile.Cores), $"{Size(profile.RamMb)} GB");
 
     /// <summary>
     /// A lease's reservation as <see cref="Reservation(JobProfile)"/>, with its cores as
-    /// <c>5.6 of 8 cores</c> when the grant shrank them below what it asked for.
+    /// <c>5.6 of 8 cores</c> and its RAM as <c>2 of 4 GB</c> when it holds less than it asked
+    /// for.
     /// </summary>
     public static string Reservation(Lease lease) =>
-        Reservation(lease.Profile, Granted(lease.Profile.Cores, lease.AskedCores));
+        Reservation(
+            lease.Profile,
+            Granted(lease.Profile.Cores, lease.AskedCores),
+            GrantedRam(lease.Profile.RamMb, lease.AskedRamMb));
 
     /// <summary>
     /// <c>5.6 of 8 cores</c> when fewer cores were granted than asked for, otherwise
@@ -125,13 +129,53 @@ public static class Format
     /// </summary>
     public static string Granted(float granted, float? asked)
     {
-        var shown = CoreCount(granted);
-        if (asked is not { } wanted || wanted <= granted || CoreCount(wanted) == shown)
+        return asked is { } wanted && IsShort(granted, wanted)
+            ? $"{CoreCount(granted)} of {CoreCount(wanted)} cores"
+            : Cores(granted);
+    }
+
+    /// <summary>
+    /// <c>2 of 4 GB</c> when less RAM was granted than asked for, otherwise <c>2 GB</c>. A lease
+    /// from before RAM could shrink has no asked RAM.
+    /// </summary>
+    public static string GrantedRam(ulong grantedMb, ulong? askedMb) =>
+        askedMb is { } wanted && IsShort(grantedMb, wanted)
+            ? $"{Size(grantedMb)} of {Size(wanted)} GB"
+            : $"{Size(grantedMb)} GB";
+
+    /// <summary>
+    /// Whether <see cref="Reservation(Lease)"/> names both the asked cores and the asked RAM.
+    /// </summary>
+    public static bool IsShortOfBoth(Lease lease) =>
+        lease is { AskedCores: { } cores, AskedRamMb: { } ramMb }
+        && IsShort(lease.Profile.Cores, cores)
+        && IsShort(lease.Profile.RamMb, ramMb);
+
+    // Sizes that read the same are no shortage worth showing.
+    private static bool IsShort(float granted, float asked) =>
+        asked > granted && CoreCount(asked) != CoreCount(granted);
+
+    private static bool IsShort(ulong grantedMb, ulong askedMb) =>
+        askedMb > grantedMb && Size(askedMb) != Size(grantedMb);
+
+    /// <summary>
+    /// A size in a sentence: <c>8 cores and 4 GB of RAM</c>, or the one of them that is given;
+    /// no RAM reads as none given.
+    /// </summary>
+    public static string SizeText(float? cores, ulong? ramMb)
+    {
+        var parts = new List<string>(2);
+        if (cores is { } count)
         {
-            return Cores(granted);
+            parts.Add(Cores(count));
         }
 
-        return $"{shown} of {CoreCount(wanted)} cores";
+        if (ramMb is { } megabytes and > 0)
+        {
+            parts.Add($"{Size(megabytes)} GB of RAM");
+        }
+
+        return string.Join(" and ", parts);
     }
 
     /// <summary>
@@ -166,12 +210,12 @@ public static class Format
         return string.Join(" · ", parts);
     }
 
-    private static string Reservation(JobProfile profile, string cores)
+    private static string Reservation(JobProfile profile, string cores, string ram)
     {
         var parts = new List<string>(4) { cores };
         if (profile.RamMb > 0)
         {
-            parts.Add($"{Size(profile.RamMb)} GB");
+            parts.Add(ram);
         }
 
         if (profile.GpuPct > 0)
