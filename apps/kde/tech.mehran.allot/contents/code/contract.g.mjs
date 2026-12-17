@@ -246,6 +246,17 @@
  */
 
 /**
+ * The tool call an automatic lease is for.
+ *
+ * @typedef {object} AutomaticCall
+ * @property {string | null} background_task_id
+ *   Claude Code's ID for the background task the call left running (`backgroundTaskId`),
+ *   once the call's end reported one; `null` until then and for a call that ran to its end.
+ * @property {string} tool_use_id
+ *   Claude Code's ID for the tool call whose command the lease reserves resources for.
+ */
+
+/**
  * Where a waiting benchmark lease stands, so its holder can report progress.
  *
  * @typedef {(
@@ -759,6 +770,9 @@
  * @property {number | null} asked_ram_mb
  *   RAM the request asked for, in MB, after history raised or lowered it; `null` for leases
  *   from before it was recorded, which asked for `profile.ram_mb`.
+ * @property {AutomaticCall | null} automatic
+ *   The tool call the hook took the lease for, which ends with that call; `null` for a lease
+ *   a session asked for itself.
  * @property {LeaseBinding[]} bindings
  *   The commands the lease's holder reported running under it, oldest report first: every
  *   one that runs or may still start, and the newest even after it ended. Empty until the
@@ -1823,6 +1837,12 @@ const TYPES = {
       quiet_at_start: { type: "boolean", nullable: true, absent: null },
     },
   },
+  AutomaticCall: {
+    fields: {
+      background_task_id: { type: "string", nullable: true, absent: null },
+      tool_use_id: { type: "string" },
+    },
+  },
   BenchmarkProgress: {
     tag: "phase",
     variants: {
@@ -2062,6 +2082,7 @@ const TYPES = {
     fields: {
       asked_cores: { type: "float", nullable: true, absent: null },
       asked_ram_mb: { type: "uint64", nullable: true, absent: null },
+      automatic: { type: "AutomaticCall", nullable: true, absent: null },
       bindings: { array: { type: "LeaseBinding" }, absent: [] },
       class: { type: "JobClass", nullable: true, absent: null },
       cwd: { type: "string", absent: "" },

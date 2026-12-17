@@ -16,11 +16,11 @@ use std::{
 use allot_shared::{
     api::{
         AcquireRequest, AcquireResponse, AnswerRequest, AnswerResponse, BindRequest,
-        CallEndedRequest, CanFitRequest, DeliveredResponse, GuardRequest, HealthResponse,
-        HeartbeatResponse, HistoryResponse, HistoryRunsResponse, JobSummary, KillResponse,
-        LeaseQuery, LeasesResponse, NoticesResponse, RegisterSessionRequest, ReleaseResponse,
-        RemoveResponse, SessionNoticesResponse, SessionsResponse, SettingsPatch, SettingsState,
-        Verdict, WaitRequest,
+        CallEndedRequest, CallNotStartedRequest, CanFitRequest, DeliveredResponse, GuardRequest,
+        HealthResponse, HeartbeatResponse, HistoryResponse, HistoryRunsResponse, JobSummary,
+        KillResponse, LeaseQuery, LeasesResponse, NoticesResponse, RegisterSessionRequest,
+        ReleaseResponse, RemoveResponse, SessionNoticesResponse, SessionsResponse, SettingsPatch,
+        SettingsState, StopRequest, Verdict, WaitRequest,
     },
     config::Config,
     paths::Paths,
@@ -364,6 +364,34 @@ impl Client {
     /// Any [`ClientError`]; `Http` with 404 from a daemon that predates the route.
     pub async fn end_call(&self, request: &CallEndedRequest) -> Result<()> {
         let url = self.url("/calls/ended");
+        self.execute(|http, token| http.post(&url).bearer_auth(token).json(request))
+            .await?;
+        Ok(())
+    }
+
+    /// `POST /calls/not-started`: the command of the tool call `request.tool_use_id`, or of any
+    /// call of the session without one, will never start. The daemon has no such route yet, so
+    /// a caller must expect 404.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; `Http` with 404 from a daemon that predates the route.
+    pub async fn call_not_started(&self, request: &CallNotStartedRequest) -> Result<()> {
+        let url = self.url("/calls/not-started");
+        self.execute(|http, token| http.post(&url).bearer_auth(token).json(request))
+            .await?;
+        Ok(())
+    }
+
+    /// `POST /calls/stopped`: a turn of the session or of one subagent ended, with the
+    /// background tasks still running. The daemon has no such route yet, so a caller must
+    /// expect 404.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; `Http` with 404 from a daemon that predates the route.
+    pub async fn calls_stopped(&self, request: &StopRequest) -> Result<()> {
+        let url = self.url("/calls/stopped");
         self.execute(|http, token| http.post(&url).bearer_auth(token).json(request))
             .await?;
         Ok(())

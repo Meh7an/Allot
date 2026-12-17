@@ -101,6 +101,8 @@ diesel::table! {
         resize_hold -> Nullable<Text>,
         min_ram_mb -> Nullable<BigInt>,
         asked_ram_mb -> Nullable<BigInt>,
+        auto_tool_use_id -> Nullable<Text>,
+        auto_task_id -> Nullable<Text>,
     }
 }
 

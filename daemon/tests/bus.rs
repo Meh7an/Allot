@@ -138,6 +138,7 @@ async fn acquire_build(daemon: &Daemon, holder: Holder) -> AcquireResponse {
         label: "cargo build".into(),
         cwd: None,
         wait_timeout_secs: 0,
+        automatic: None,
     };
     let response = send(daemon.post("/leases").json(&request)).await;
     assert_eq!(response.status(), StatusCode::OK);

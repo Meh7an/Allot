@@ -447,6 +447,7 @@ async fn acquire(
     State(state): State<AppState>,
     Json(mut request): Json<AcquireRequest>,
 ) -> Result<Json<AcquireResponse>, AppError> {
+    check_automatic(&request)?;
     let resolved = resolve_profile(
         &state.settings().config,
         &request.profile,
@@ -501,6 +502,7 @@ async fn acquire(
         requested_at_ms: now,
         expires_at_ms: now.saturating_add(ttl_ms),
         resize_hold,
+        automatic: request.automatic,
     };
 
     let changes = state.changes.subscribe();
@@ -524,6 +526,31 @@ async fn acquire(
         wait_for_grant(&state, id, &session, request.wait_timeout_secs, changes).await?;
     response.verdict.reasons.splice(0..0, estimate.reasons);
     Ok(Json(response))
+}
+
+/// Refuses a request that marks itself automatic with a call that cannot be matched later.
+/// An automatic lease is for one command of a recognised class, so a benchmark is no case for
+/// it, and a call that has only just been asked for has no background task.
+fn check_automatic(request: &AcquireRequest) -> Result<(), AppError> {
+    let Some(call) = &request.automatic else {
+        return Ok(());
+    };
+    if call.tool_use_id.trim().is_empty() {
+        return Err(AppError::Validation(
+            "an automatic lease names the tool call it is for".to_owned(),
+        ));
+    }
+    if call.background_task_id.is_some() {
+        return Err(AppError::Validation(
+            "a request for an automatic lease has no background task yet".to_owned(),
+        ));
+    }
+    if request.kind == LeaseKind::BenchmarkExclusive {
+        return Err(AppError::Validation(
+            "a benchmark lease is never automatic".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// Keeps waiting for a queued lease, which keeps its place. Answers at once for a lease
@@ -1309,6 +1336,14 @@ async fn stored_lease(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_acquire_holds_a_request_as_long_as_the_hook_may_wait() {
+        assert_eq!(
+            MAX_ACQUIRE_WAIT.as_secs(),
+            allot_shared::config::MAX_HOOK_WAIT_SECS
+        );
+    }
 
     #[test]
     fn test_resolve_profile_takes_a_named_ram_minimum_over_the_config_and_has_no_default() {

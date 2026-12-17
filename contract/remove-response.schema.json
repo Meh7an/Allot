@@ -17,6 +17,26 @@
     "lease"
   ],
   "definitions": {
+    "AutomaticCall": {
+      "description": "The tool call an automatic lease is for.",
+      "type": "object",
+      "properties": {
+        "background_task_id": {
+          "description": "Claude Code's ID for the background task the call left running (`backgroundTaskId`),\nonce the call's end reported one; `None` until then and for a call that ran to its end.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tool_use_id": {
+          "description": "Claude Code's ID for the tool call whose command the lease reserves resources for.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool_use_id"
+      ]
+    },
     "BoundProcess": {
       "description": "One process, identified across PID reuse.",
       "type": "object",
@@ -228,6 +248,17 @@
           ],
           "format": "uint64",
           "minimum": 0
+        },
+        "automatic": {
+          "description": "The tool call the hook took the lease for, which ends with that call; `None` for a lease\na session asked for itself.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AutomaticCall"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "bindings": {
           "description": "The commands the lease's holder reported running under it, oldest report first: every\none that runs or may still start, and the newest even after it ended. Empty until the\nhook reports one.",

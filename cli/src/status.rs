@@ -571,6 +571,7 @@ mod tests {
             resizes: Vec::new(),
             resize_hold: None,
             isolation: None,
+            automatic: None,
         }
     }
 

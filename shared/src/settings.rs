@@ -1290,6 +1290,10 @@ mod tests {
     /// Off by default and on no page until RAM resizing uses the peaks it measures.
     const UNSHOWN_WINDOWS_KEY: &str = "windows.lease_peaks";
 
+    /// Keys of automatic leases, which nothing reads until the hook takes them, and which get
+    /// their Settings rows with the switch in M3.1.
+    const UNSHOWN_HOOK_KEYS: [&str; 2] = ["hook.automatic_leases", "hook.wait_secs"];
+
     /// Every field of a size table's rows.
     fn row_fields<'a>(
         fields: &'a [SettingSpec],
@@ -1357,11 +1361,20 @@ mod tests {
         keys
     }
 
+    /// The keys `config.toml` takes that no page shows.
+    fn unshown_keys() -> BTreeSet<String> {
+        [UNSHOWN_RESIZE_KEY, UNSHOWN_WINDOWS_KEY]
+            .into_iter()
+            .chain(UNSHOWN_HOOK_KEYS)
+            .map(str::to_owned)
+            .collect()
+    }
+
     #[test]
     fn test_settings_spec_covers_every_config_key_and_no_other() {
         let spec = spec();
         let shown = spec_keys(&spec);
-        let unshown = BTreeSet::from([UNSHOWN_RESIZE_KEY, UNSHOWN_WINDOWS_KEY].map(str::to_owned));
+        let unshown = unshown_keys();
         assert!(
             shown.is_disjoint(&unshown),
             "a key is shown and listed as unshown"
@@ -1700,13 +1713,30 @@ mod tests {
     }
 
     #[test]
+    fn test_runbook_hook_rows_state_the_config_defaults() {
+        let section = runbook_section();
+        let defaults = Config::default().hook;
+        let row = |key: &str| {
+            let line = section
+                .lines()
+                .find(|line| line.starts_with(&format!("| `{key}` |")))
+                .unwrap_or_else(|| panic!("docs/runbook.md has no row for {key}"));
+            line.split('|').nth(2).unwrap().trim().to_owned()
+        };
+        assert_eq!(
+            row("hook.automatic_leases"),
+            defaults.automatic_leases.to_string()
+        );
+        assert_eq!(row("hook.wait_secs"), defaults.wait_secs.to_string());
+    }
+
+    #[test]
     fn test_runbook_configuration_table_lists_every_key_and_no_other() {
         let spec = spec();
         let section = runbook_section();
         let documented = runbook_keys(&section);
         let mut described: BTreeSet<String> = spec.settings().map(|s| s.key.clone()).collect();
-        described.insert(UNSHOWN_RESIZE_KEY.into());
-        described.insert(UNSHOWN_WINDOWS_KEY.into());
+        described.extend(unshown_keys());
         let missing: Vec<_> = described.difference(&documented).collect();
         let unknown: Vec<_> = documented.difference(&described).collect();
         assert!(

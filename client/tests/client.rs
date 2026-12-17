@@ -17,15 +17,15 @@ use allot_client::{
 use allot_core::sampler::{RawProcess, RawSample, Sampler};
 use allot_shared::{
     api::{
-        AcquireRequest, AnswerRequest, BindRequest, CanFitRequest, LeaseQuery, ProfileSpec,
-        ResizeAnswer,
+        AcquireRequest, AnswerRequest, BindRequest, CallEndedRequest, CallNotStartedRequest,
+        CanFitRequest, LeaseQuery, ProfileSpec, ResizeAnswer, StopRequest,
     },
     config::Config,
     paths::Paths,
     stop::{StopRecord, StoppedBy},
     types::{
-        EndCause, Holder, JobClass, LeaseKind, LeaseState, MemStats, ResizeCause, ResizeHold,
-        ResourceUsage, SessionKey,
+        AutomaticCall, EndCause, Holder, JobClass, LeaseKind, LeaseState, MemStats, ResizeCause,
+        ResizeHold, ResourceUsage, SessionKey,
     },
     ui::NoticeKind,
 };
@@ -95,6 +95,7 @@ fn build_request(wait_timeout_secs: u64) -> AcquireRequest {
         label: "cargo build".into(),
         cwd: Some(r"E:\work\app".into()),
         wait_timeout_secs,
+        automatic: None,
     }
 }
 
@@ -416,6 +417,52 @@ async fn test_client_maps_error_statuses() {
 
     let wrong = Client::new(options(daemon.addr, TokenSource::Fixed("wrong".into()))).unwrap();
     assert_eq!(wrong.snapshot().await.unwrap_err().status(), Some(401));
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn test_client_sends_an_automatic_call_and_reads_it_back() {
+    let daemon = Daemon::start().await;
+    let client = daemon.client();
+    let request = AcquireRequest {
+        automatic: Some(AutomaticCall::new("toolu_01Auto")),
+        ..build_request(0)
+    };
+    let lease = client.acquire(&request).await.unwrap().lease;
+    assert_eq!(lease.automatic, Some(AutomaticCall::new("toolu_01Auto")));
+
+    let leases = client.leases(&LeaseQuery::default()).await.unwrap();
+    assert_eq!(leases[0].automatic, lease.automatic);
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn test_client_end_signals_meet_the_routes_this_daemon_has() {
+    let daemon = Daemon::start().await;
+    let client = daemon.client();
+    let session = holder().session;
+    // The route that exists takes the new field and answers as before.
+    let ended = CallEndedRequest {
+        session: session.clone(),
+        tool_use_id: "toolu_01Client".into(),
+        background_task_id: Some("bash_7".into()),
+    };
+    client.end_call(&ended).await.unwrap();
+    // The daemon gains these routes in M1.2; until then a caller gets the 404 an older daemon
+    // gives, which every hook ignores.
+    let not_started = CallNotStartedRequest {
+        session: session.clone(),
+        tool_use_id: None,
+    };
+    let error = client.call_not_started(&not_started).await.unwrap_err();
+    assert_eq!(error.status(), Some(404));
+    let stop = StopRequest {
+        session,
+        agent_id: None,
+        background_task_ids: vec!["bash_7".into()],
+    };
+    let error = client.calls_stopped(&stop).await.unwrap_err();
+    assert_eq!(error.status(), Some(404));
     daemon.stop().await;
 }
 

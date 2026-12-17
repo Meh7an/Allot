@@ -3,9 +3,9 @@
 use allot_shared::{
     api::{
         AcquireRequest, AcquireResponse, AnswerRequest, AnswerResponse, BindRequest,
-        CallEndedRequest, CanFitRequest, GuardRequest, HealthResponse, HeartbeatResponse,
-        HistoryRunsResponse, JobSummary, KillResponse, LeaseQuery, ReleaseResponse, RemoveResponse,
-        SettingsPatch, SettingsState, Verdict,
+        CallEndedRequest, CallNotStartedRequest, CanFitRequest, GuardRequest, HealthResponse,
+        HeartbeatResponse, HistoryRunsResponse, JobSummary, KillResponse, LeaseQuery,
+        ReleaseResponse, RemoveResponse, SettingsPatch, SettingsState, StopRequest, Verdict,
     },
     stop::{StopRecord, StoppedBy},
     types::{Holder, JobRun, Lease, LeaseId, NoticeId, SessionKey, SessionUsage, Snapshot},
@@ -157,6 +157,24 @@ impl BlockingClient {
     /// As [`Client::end_call`].
     pub fn end_call(&self, request: &CallEndedRequest) -> Result<()> {
         self.runtime.block_on(self.client.end_call(request))
+    }
+
+    /// See [`Client::call_not_started`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::call_not_started`].
+    pub fn call_not_started(&self, request: &CallNotStartedRequest) -> Result<()> {
+        self.runtime.block_on(self.client.call_not_started(request))
+    }
+
+    /// See [`Client::calls_stopped`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::calls_stopped`].
+    pub fn calls_stopped(&self, request: &StopRequest) -> Result<()> {
+        self.runtime.block_on(self.client.calls_stopped(request))
     }
 
     /// See [`Client::guard`].

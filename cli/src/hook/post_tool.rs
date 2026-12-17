@@ -103,6 +103,7 @@ fn respond<D: HookDaemon>(
         let _ = daemon.end_call(&CallEndedRequest {
             session: session.clone(),
             tool_use_id: tool_use_id.to_owned(),
+            background_task_id: None,
         });
     }
     let window = Duration::from_secs(config.resize.window_secs);

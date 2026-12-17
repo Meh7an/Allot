@@ -35,10 +35,10 @@ use crate::{
     settings::{SettingValue, SettingsSpec},
     stop::{StopRecord, StoppedBy},
     types::{
-        Accuracy, BoundProcess, DriveUsage, EndCause, EnforcedLimits, GapCause, Holder,
-        IsolationKind, JobClass, JobProfile, JobRun, Lease, LeaseBinding, LeaseId, LeaseIsolation,
-        LeaseKind, LeaseMemory, LeaseResize, LeaseState, MeasurementGap, NoiseReport, NoticeId,
-        ResizeCause, ResizeHold, ResourceUsage, SessionKey,
+        Accuracy, AutomaticCall, BoundProcess, DriveUsage, EndCause, EnforcedLimits, GapCause,
+        Holder, IsolationKind, JobClass, JobProfile, JobRun, Lease, LeaseBinding, LeaseId,
+        LeaseIsolation, LeaseKind, LeaseMemory, LeaseResize, LeaseState, MeasurementGap,
+        NoiseReport, NoticeId, ResizeCause, ResizeHold, ResourceUsage, SessionKey,
     },
     ui::{
         ActiveJob, CpuMeter, EndedLease, GpuMeter, JobProcess, Meters, Notice, NoticeKind,
@@ -168,6 +168,7 @@ fn active_lease(id: i64, holder: Holder, label: &str, cwd: &str, granted_ago_ms:
         resizes: Vec::new(),
         resize_hold: None,
         isolation: None,
+        automatic: None,
     }
 }
 
@@ -1128,11 +1129,18 @@ fn killed(pid: u32, name: &str) -> KilledProcess {
     }
 }
 
-/// The bound tree terminated with a nested session spared and one process that refused, and a
-/// lease that had no bound tree.
+/// The bound tree of an automatic lease terminated with a nested session spared and one
+/// process that refused, and an explicit lease that had no bound tree.
 fn kill_scenarios() -> [(&'static str, KillResponse); 2] {
+    // An automatic lease whose command was left running in the background.
     let tree = KillResponse {
-        lease: killed_lease(),
+        lease: Lease {
+            automatic: Some(AutomaticCall {
+                tool_use_id: "toolu_01Kq7ZpX3mV9".into(),
+                background_task_id: Some("bgq7k2m1x".into()),
+            }),
+            ..killed_lease()
+        },
         terminated: vec![
             killed(31_020, "bash.exe"),
             killed(31_024, "bash.exe"),

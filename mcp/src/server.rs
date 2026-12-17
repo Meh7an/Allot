@@ -281,6 +281,7 @@ impl<C: DaemonApi> AllotServer<C> {
                     label: params.label,
                     cwd: Some(self.cwd_or_default(params.cwd)),
                     wait_timeout_secs,
+                    automatic: None,
                 };
                 self.client.acquire(&request).await.map_err(|error| {
                     let mut message = error.to_string();

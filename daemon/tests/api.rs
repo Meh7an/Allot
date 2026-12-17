@@ -26,9 +26,9 @@ use allot_shared::{
     config::Config,
     platform::CLI_EXE,
     types::{
-        BoundProcess, EndCause, GapCause, Holder, JobClass, JobProfile, Lease, LeaseBinding,
-        LeaseId, LeaseKind, LeaseResize, LeaseState, NoticeId, ResizeCause, ResizeHold,
-        ResourceUsage, SessionKey, Snapshot,
+        AutomaticCall, BoundProcess, EndCause, GapCause, Holder, JobClass, JobProfile, Lease,
+        LeaseBinding, LeaseId, LeaseKind, LeaseResize, LeaseState, NoticeId, ResizeCause,
+        ResizeHold, ResourceUsage, SessionKey, Snapshot,
     },
     ui::{Notice, NoticeKind, SessionNotice, UiState},
 };
@@ -65,6 +65,7 @@ impl Daemon {
             label: "cargo build".into(),
             cwd: None,
             wait_timeout_secs: wait_secs,
+            automatic: None,
         };
         self.post("/leases").json(&request)
     }
@@ -87,6 +88,7 @@ impl Daemon {
             label: "cargo build".into(),
             cwd: None,
             wait_timeout_secs: wait_secs,
+            automatic: None,
         };
         self.post("/leases").json(&request)
     }
@@ -108,6 +110,7 @@ impl Daemon {
             label: "cargo bench".into(),
             cwd: None,
             wait_timeout_secs: wait_secs,
+            automatic: None,
         };
         let response = send(self.post("/leases").json(&request)).await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -494,6 +497,7 @@ async fn test_settled_long_run_is_lowered_and_the_queued_build_starts() {
             requested_at_ms: now_ms,
             expires_at_ms: now_ms + 1,
             resize_hold: None,
+            automatic: None,
         };
         let lease = repo::insert_lease(conn, &draft).unwrap();
         repo::transition_lease(conn, lease.id, LeaseState::Active, now_ms, "granted").unwrap();
@@ -616,6 +620,7 @@ async fn test_shrunk_lease_that_runs_over_grows_back_into_free_room() {
             requested_at_ms: now_ms,
             expires_at_ms: now_ms + 1,
             resize_hold: None,
+            automatic: None,
         };
         let lease = repo::insert_lease(conn, &draft).unwrap();
         repo::transition_lease(conn, lease.id, LeaseState::Active, now_ms, "granted").unwrap();
@@ -912,6 +917,7 @@ async fn test_lease_records_asked_cores_and_resolves_its_minimum() {
             label: "cargo build".into(),
             cwd: None,
             wait_timeout_secs: 0,
+            automatic: None,
         };
         let response = send(daemon.post("/leases").json(&request)).await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -971,6 +977,7 @@ async fn test_min_cores_out_of_range_is_rejected_by_acquire_and_can_fit() {
             label: "cargo build".into(),
             cwd: None,
             wait_timeout_secs: 0,
+            automatic: None,
         };
         let response = send(daemon.post("/leases").json(&request)).await;
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
@@ -1003,6 +1010,7 @@ async fn test_min_ram_is_recorded_stored_and_refused_out_of_range() {
         label: "cargo build".into(),
         cwd: None,
         wait_timeout_secs: 0,
+        automatic: None,
     };
     let response = send(daemon.post("/leases").json(&acquire(Some(1_024)))).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -1072,6 +1080,7 @@ async fn test_ram_shrunk_grant_is_stored_explained_and_kept_out_of_history() {
         label: "cargo test".into(),
         cwd: None,
         wait_timeout_secs: 0,
+        automatic: None,
     };
     let response = send(daemon.post("/leases").json(&request)).await;
     let shrunk: AcquireResponse = response.json().await.unwrap();
@@ -1166,6 +1175,7 @@ fn stored_active_lease(conn: &mut SqliteConnection, holder: Holder, at_ms: i64) 
         requested_at_ms: at_ms,
         expires_at_ms: at_ms + 1,
         resize_hold: None,
+        automatic: None,
     };
     let lease = repo::insert_lease(conn, &draft).unwrap();
     repo::transition_lease(conn, lease.id, LeaseState::Active, at_ms, "granted").unwrap();
@@ -1842,6 +1852,7 @@ async fn test_calls_ended_is_accepted_for_any_tool_call() {
     let request = CallEndedRequest {
         session: SessionKey("alice".into()),
         tool_use_id: "toolu_01Done".into(),
+        background_task_id: None,
     };
     let response = send(daemon.post("/calls/ended").json(&request)).await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
@@ -2467,6 +2478,7 @@ async fn test_ui_state_has_the_shape_of_the_busy_fixture() {
         label: "cargo build --release".into(),
         cwd: Some(r"E:\work\app".into()),
         wait_timeout_secs: 0,
+        automatic: None,
     };
     let response = send(daemon.post("/leases").json(&request)).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -2593,6 +2605,7 @@ fn lowered_long_run(conn: &mut SqliteConnection) -> LeaseId {
         requested_at_ms: now_ms,
         expires_at_ms: now_ms + 1,
         resize_hold: None,
+        automatic: None,
     };
     let lease = repo::insert_lease(conn, &draft).unwrap();
     repo::transition_lease(conn, lease.id, LeaseState::Active, now_ms, "granted").unwrap();
@@ -2716,6 +2729,7 @@ fn resized_ram_run(conn: &mut SqliteConnection) -> LeaseId {
         requested_at_ms: now_ms,
         expires_at_ms: now_ms + 1,
         resize_hold: None,
+        automatic: None,
     };
     let lease = repo::insert_lease(conn, &draft).unwrap();
     repo::transition_lease(conn, lease.id, LeaseState::Active, now_ms, "granted").unwrap();
@@ -2930,6 +2944,7 @@ fn long_run(holder: Holder, label: &str) -> AcquireRequest {
         label: label.into(),
         cwd: None,
         wait_timeout_secs: 0,
+        automatic: None,
     }
 }
 
@@ -3026,5 +3041,126 @@ async fn test_pinned_job_is_not_lowered_on_its_next_run() {
     let pinned_run = lease_of(next.lease.id).await;
     assert!(pinned_run.resizes.is_empty(), "{:?}", pinned_run.resizes);
     assert_eq!(pinned_run.profile.cores, 8.0);
+    daemon.stop().await;
+}
+
+/// A small custom request that fits beside any background load, as a typed body.
+fn small_request(holder: Holder, automatic: Option<AutomaticCall>) -> AcquireRequest {
+    AcquireRequest {
+        holder,
+        profile: ProfileSpec::Custom(JobProfile {
+            cores: 0.5,
+            ram_mb: 100,
+            gpu_pct: 0.0,
+            vram_mb: 0,
+            est_secs: 30,
+        }),
+        kind: LeaseKind::Normal,
+        min_cores: None,
+        min_ram_mb: None,
+        label: "cargo build".into(),
+        cwd: Some(r"E:\work\app".into()),
+        wait_timeout_secs: 0,
+        automatic,
+    }
+}
+
+#[tokio::test]
+async fn test_acquire_with_an_automatic_call_stores_and_reports_it_and_acts_as_any_lease() {
+    let daemon = Daemon::start().await;
+    let call = AutomaticCall::new("toolu_a");
+    let request = small_request(alice(), Some(call.clone()));
+    let response = send(daemon.post("/leases").json(&request)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let lease = response.json::<AcquireResponse>().await.unwrap().lease;
+    assert_eq!(lease.state, LeaseState::Active);
+    assert_eq!(lease.automatic, Some(call.clone()));
+
+    let stored = daemon.leases("?state=active").await;
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].automatic, Some(call));
+    let raw = daemon.get("/leases?state=active").await;
+    let raw: Value = raw.json().await.unwrap();
+    assert_eq!(raw["leases"][0]["automatic"]["tool_use_id"], "toolu_a");
+
+    // M1.1 changes nothing about how the lease lives: it keeps its heartbeat and its release.
+    assert_eq!(
+        daemon.heartbeat(lease.id, "alice").await.status(),
+        StatusCode::OK
+    );
+    let released = daemon.release_response(lease.id, "alice").await;
+    assert_eq!(released.lease.state, LeaseState::Released);
+    assert_eq!(released.lease.end_cause, Some(EndCause::Released));
+    assert_eq!(
+        released.lease.automatic,
+        Some(AutomaticCall::new("toolu_a"))
+    );
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn test_acquire_from_an_old_client_gives_the_lease_it_always_did() {
+    let daemon = Daemon::start().await;
+    // The body of a client that has never heard of `automatic`, as text and as a typed request
+    // with the field left out.
+    let mut old_body = serde_json::to_value(small_request(alice(), None)).unwrap();
+    assert!(old_body.get("automatic").is_none(), "{old_body}");
+    old_body.as_object_mut().unwrap().remove("automatic");
+    let answer = send(daemon.post("/leases").json(&old_body)).await;
+    assert_eq!(answer.status(), StatusCode::OK);
+    let old: Value = answer.json().await.unwrap();
+    assert!(old["lease"].get("automatic").is_none(), "{old}");
+
+    let new_body = serde_json::to_value(small_request(bob(), None)).unwrap();
+    let new: Value = send(daemon.post("/leases").json(&new_body))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(new["lease"].get("automatic").is_none(), "{new}");
+
+    // Everything but what differs by session, ID and time is the same.
+    let shape = |response: &Value| {
+        let mut lease = response["lease"].clone();
+        let object = lease.as_object_mut().unwrap();
+        for key in [
+            "id",
+            "holder",
+            "requested_at_ms",
+            "granted_at_ms",
+            "expires_at_ms",
+        ] {
+            object.remove(key);
+        }
+        (lease, response["verdict"].clone())
+    };
+    assert_eq!(shape(&old), shape(&new));
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn test_acquire_refuses_an_automatic_request_that_cannot_be_matched_to_its_call() {
+    let daemon = Daemon::start().await;
+    let blank = AutomaticCall::new("  ");
+    let with_task = AutomaticCall {
+        tool_use_id: "toolu_a".into(),
+        background_task_id: Some("bash_7".into()),
+    };
+    let mut benchmark = small_request(alice(), Some(AutomaticCall::new("toolu_b")));
+    benchmark.kind = LeaseKind::BenchmarkExclusive;
+    let cases = [
+        small_request(alice(), Some(blank)),
+        small_request(alice(), Some(with_task)),
+        benchmark,
+    ];
+    for request in cases {
+        let response = send(daemon.post("/leases").json(&request)).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{request:?}"
+        );
+    }
+    assert!(daemon.leases("").await.is_empty());
     daemon.stop().await;
 }

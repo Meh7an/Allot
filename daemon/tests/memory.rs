@@ -35,6 +35,7 @@ async fn acquire(daemon: &Daemon, holder: Holder) -> AcquireResponse {
         label: "cargo build".into(),
         cwd: None,
         wait_timeout_secs: 5,
+        automatic: None,
     };
     let response = send(daemon.post("/leases").json(&request)).await;
     response.json().await.unwrap()

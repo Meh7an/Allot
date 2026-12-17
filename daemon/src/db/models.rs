@@ -5,8 +5,8 @@
 
 use allot_shared::{
     types::{
-        BoundProcess, BusyUsage, EndCause, Holder, JobClass, JobProfile, JobRun, Lease,
-        LeaseBinding, LeaseId, LeaseKind, LeaseResize, LeaseState, NoiseReport, NoticeId,
+        AutomaticCall, BoundProcess, BusyUsage, EndCause, Holder, JobClass, JobProfile, JobRun,
+        Lease, LeaseBinding, LeaseId, LeaseKind, LeaseResize, LeaseState, NoiseReport, NoticeId,
         ResizeCause, ResizeHold, ResourceUsage, SessionKey,
     },
     ui::{JobProcess, NoticeKind, NoticeLease, SessionNotice, UnleasedLoad},
@@ -47,6 +47,8 @@ pub(super) struct LeaseRow {
     resize_hold: Option<String>,
     min_ram_mb: Option<i64>,
     asked_ram_mb: Option<i64>,
+    auto_tool_use_id: Option<String>,
+    auto_task_id: Option<String>,
 }
 
 impl TryFrom<LeaseRow> for Lease {
@@ -115,6 +117,7 @@ impl TryFrom<LeaseRow> for Lease {
                 })
                 .transpose()?,
             isolation: None,
+            automatic: automatic_call(row.auto_tool_use_id, row.auto_task_id)?,
         })
     }
 }
@@ -144,6 +147,7 @@ pub(super) struct NewLeaseRow<'a> {
     resize_hold: Option<&'static str>,
     min_ram_mb: Option<i64>,
     asked_ram_mb: i64,
+    auto_tool_use_id: Option<&'a str>,
 }
 
 impl<'a> NewLeaseRow<'a> {
@@ -171,6 +175,11 @@ impl<'a> NewLeaseRow<'a> {
             resize_hold: draft.resize_hold.map(ResizeHold::as_str),
             min_ram_mb: optional_to_column(draft.min_ram_mb, "min_ram_mb")?,
             asked_ram_mb: ram_mb,
+            // A new lease has no background task yet.
+            auto_tool_use_id: draft
+                .automatic
+                .as_ref()
+                .map(|call| call.tool_use_id.as_str()),
         })
     }
 }
@@ -690,6 +699,21 @@ fn to_column(value: u64, field: &str) -> anyhow::Result<i64> {
 
 fn optional_column<T: TryFrom<i64>>(value: Option<i64>, column: &str) -> anyhow::Result<Option<T>> {
     value.map(|value| from_column(value, column)).transpose()
+}
+
+/// The call of an automatic lease from its two columns; a task with no call is corrupt.
+fn automatic_call(
+    tool_use_id: Option<String>,
+    task_id: Option<String>,
+) -> anyhow::Result<Option<AutomaticCall>> {
+    match (tool_use_id, task_id) {
+        (Some(tool_use_id), background_task_id) => Ok(Some(AutomaticCall {
+            tool_use_id,
+            background_task_id,
+        })),
+        (None, None) => Ok(None),
+        (None, Some(_)) => bail!("leases.auto_task_id is set but leases.auto_tool_use_id is not"),
+    }
 }
 
 fn optional_to_column(value: Option<u64>, field: &str) -> anyhow::Result<Option<i64>> {

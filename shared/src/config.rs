@@ -196,6 +196,11 @@ impl Config {
             "must be at least quiet_secs",
         );
         check(
+            self.hook.wait_secs <= MAX_HOOK_WAIT_SECS,
+            "hook.wait_secs",
+            "must be 0 to 120",
+        );
+        check(
             self.leases.heartbeat_ttl_secs >= MIN_HEARTBEAT_TTL_SECS,
             "leases.heartbeat_ttl_secs",
             "must be at least 10",
@@ -534,11 +539,24 @@ pub struct HookConfig {
     /// Allow heavy commands when the daemon is unreachable. Off means every heavy command is
     /// denied until the daemon is back.
     pub fail_open: bool,
+    /// Let the hook take a lease for a heavy command itself, ending with the command, instead
+    /// of denying it until Claude has asked for one. Nothing reads it yet.
+    pub automatic_leases: bool,
+    /// Seconds the hook waits for room before it blocks the command and leaves the queued
+    /// request to Claude; 0 blocks at once. Nothing reads it yet.
+    pub wait_secs: u64,
 }
+
+/// The most the hook may wait, which is also the longest one request to allotd is held open.
+pub const MAX_HOOK_WAIT_SECS: u64 = 120;
 
 impl Default for HookConfig {
     fn default() -> Self {
-        Self { fail_open: true }
+        Self {
+            fail_open: true,
+            automatic_leases: false,
+            wait_secs: 60,
+        }
     }
 }
 
@@ -1137,6 +1155,64 @@ mod tests {
         let config = Config::from_toml("[update]\nbeta = true\n").unwrap();
         assert!(config.update.beta);
         assert!(config.update.check);
+    }
+
+    #[test]
+    fn test_config_hook_automatic_leases_are_off_and_wait_a_minute_by_default() {
+        for config in [Config::from_toml("").unwrap(), Config::default()] {
+            assert!(!config.hook.automatic_leases);
+            assert_eq!(config.hook.wait_secs, 60);
+            assert!(config.hook.fail_open);
+        }
+        // A file written before the keys existed keeps them at their defaults.
+        let older = Config::from_toml("[hook]\nfail_open = false\n").unwrap();
+        assert_eq!(
+            older.hook,
+            HookConfig {
+                fail_open: false,
+                ..HookConfig::default()
+            }
+        );
+    }
+
+    #[test]
+    fn test_config_hook_keys_override_field_by_field_and_survive_a_toml_round_trip() {
+        let config =
+            Config::from_toml("[hook]\nautomatic_leases = true\nwait_secs = 90\n").unwrap();
+        assert_eq!(
+            config.hook,
+            HookConfig {
+                fail_open: true,
+                automatic_leases: true,
+                wait_secs: 90,
+            }
+        );
+        let written = toml::to_string(&config).unwrap();
+        assert_eq!(Config::from_toml(&written).unwrap(), config);
+        let default_written = toml::to_string(&Config::default()).unwrap();
+        assert_eq!(
+            Config::from_toml(&default_written).unwrap(),
+            Config::default()
+        );
+    }
+
+    #[test]
+    fn test_config_hook_wait_accepts_zero_to_the_longest_request_and_nothing_else() {
+        for wait in [0, 1, 60, MAX_HOOK_WAIT_SECS] {
+            let text = format!("[hook]\nwait_secs = {wait}\n");
+            assert_eq!(Config::from_toml(&text).unwrap().hook.wait_secs, wait);
+        }
+        let too_long = Config::from_toml("[hook]\nwait_secs = 121\n");
+        let Err(Error::Config(message)) = too_long else {
+            panic!("a wait past 120 s was accepted: {too_long:?}");
+        };
+        assert!(message.contains("hook.wait_secs"), "{message}");
+        let negative = Config::from_toml("[hook]\nwait_secs = -1\n");
+        assert!(matches!(negative, Err(Error::ConfigParse(_))));
+        let typo = Config::from_toml("[hook]\nautomatic_lease = true\n");
+        assert!(matches!(typo, Err(Error::ConfigParse(_))));
+        let wrong_type = Config::from_toml("[hook]\nautomatic_leases = \"yes\"\n");
+        assert!(matches!(wrong_type, Err(Error::ConfigParse(_))));
     }
 
     #[test]

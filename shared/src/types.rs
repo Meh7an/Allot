@@ -660,6 +660,32 @@ pub struct Lease {
     /// does not report it, as on Windows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isolation: Option<LeaseIsolation>,
+    /// The tool call the hook took the lease for, which ends with that call; `None` for a lease
+    /// a session asked for itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic: Option<AutomaticCall>,
+}
+
+/// The tool call an automatic lease is for.
+#[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutomaticCall {
+    /// Claude Code's ID for the tool call whose command the lease reserves resources for.
+    pub tool_use_id: String,
+    /// Claude Code's ID for the background task the call left running (`backgroundTaskId`),
+    /// once the call's end reported one; `None` until then and for a call that ran to its end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_task_id: Option<String>,
+}
+
+impl AutomaticCall {
+    /// A call that has not reported a background task.
+    pub fn new(tool_use_id: impl Into<String>) -> Self {
+        Self {
+            tool_use_id: tool_use_id.into(),
+            background_task_id: None,
+        }
+    }
 }
 
 impl Lease {
@@ -1115,6 +1141,44 @@ mod tests {
         let lease: Lease = serde_json::from_value(value).unwrap();
         assert_eq!((lease.asked_ram_mb, lease.min_ram_mb), (None, None));
         assert_eq!(lease.resizes, [without]);
+    }
+
+    #[test]
+    fn test_automatic_call_round_trips_and_stays_out_for_an_explicit_lease() {
+        let call = AutomaticCall {
+            tool_use_id: "toolu_01".into(),
+            background_task_id: Some("bash_7".into()),
+        };
+        let lease = Lease {
+            automatic: Some(call),
+            ..sample_lease()
+        };
+        assert_json_round_trip(&lease);
+        let value = serde_json::to_value(&lease).unwrap();
+        assert_eq!(value["automatic"]["tool_use_id"], "toolu_01");
+        assert_eq!(value["automatic"]["background_task_id"], "bash_7");
+
+        let before_the_task = serde_json::to_value(Lease {
+            automatic: Some(AutomaticCall::new("toolu_01")),
+            ..sample_lease()
+        })
+        .unwrap();
+        assert!(
+            before_the_task["automatic"]
+                .get("background_task_id")
+                .is_none()
+        );
+        let explicit = serde_json::to_value(sample_lease()).unwrap();
+        assert!(explicit.get("automatic").is_none());
+    }
+
+    #[test]
+    fn test_lease_from_an_older_daemon_reads_as_explicit() {
+        let mut value = serde_json::to_value(sample_lease()).unwrap();
+        value.as_object_mut().unwrap().remove("automatic");
+        let lease: Lease = serde_json::from_value(value).unwrap();
+        assert_eq!(lease, sample_lease());
+        assert_eq!(lease.automatic, None);
     }
 
     #[test]

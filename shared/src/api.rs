@@ -7,8 +7,8 @@ use crate::{
     settings::{SettingValue, SettingsSpec},
     stop::StoppedBy,
     types::{
-        BoundProcess, EndCause, Holder, JobClass, JobProfile, JobRun, Lease, LeaseKind,
-        LeaseResize, LeaseState, NoiseReport, SessionKey, SessionUsage,
+        AutomaticCall, BoundProcess, EndCause, Holder, JobClass, JobProfile, JobRun, Lease,
+        LeaseKind, LeaseResize, LeaseState, NoiseReport, SessionKey, SessionUsage,
     },
     ui::{Notice, SessionNotice},
 };
@@ -147,6 +147,11 @@ pub struct AcquireRequest {
     pub cwd: Option<String>,
     /// How long the daemon may hold the request open waiting for the lease to become active.
     pub wait_timeout_secs: u64,
+    /// The tool call the PreToolUse hook asks the lease for, which marks the lease automatic;
+    /// `None` for a session's own request. A call has no background task yet, so the daemon
+    /// refuses one that names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic: Option<AutomaticCall>,
 }
 
 /// Response of `POST /leases`.
@@ -351,6 +356,38 @@ pub struct CallEndedRequest {
     pub session: SessionKey,
     /// Claude Code's ID for the tool call.
     pub tool_use_id: String,
+    /// The `backgroundTaskId` the PostToolUse hook saw when the call left its command running
+    /// in the background; `None` for a call that ran to its end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_task_id: Option<String>,
+}
+
+/// Body of `POST /calls/not-started`: a hook saw that a command will never start, as for a
+/// permission the user denied or a turn the user interrupted (PostToolBatch, PermissionDenied or
+/// Interrupt).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallNotStartedRequest {
+    /// The Claude session that made the call.
+    pub session: SessionKey,
+    /// Claude Code's ID for the tool call; `None` when the hook has none (Interrupt), which
+    /// means every call of the session that has not started its command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_use_id: Option<String>,
+}
+
+/// Body of `POST /calls/stopped`: a Stop or SubagentStop hook saw a turn end, and lists the
+/// background tasks still running.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopRequest {
+    /// The Claude session that stopped.
+    pub session: SessionKey,
+    /// The subagent that stopped; `None` for the session's own turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// The IDs of the tasks in the hook's `background_tasks`, equal to the `backgroundTaskId`
+    /// of the call that started each; empty when none runs.
+    #[serde(default)]
+    pub background_task_ids: Vec<String>,
 }
 
 /// Body of `POST /leases/{id}/guard`: `allot guard` is about to run a command under the lease
@@ -703,7 +740,79 @@ mod tests {
             label: "cargo build --release".into(),
             cwd: Some(r"E:\work\app".into()),
             wait_timeout_secs: 30,
+            automatic: Some(AutomaticCall::new("toolu_01")),
         });
+    }
+
+    #[test]
+    fn test_acquire_request_from_an_old_client_has_no_automatic_call() {
+        let mut value = serde_json::to_value(AcquireRequest {
+            holder: sample_holder(),
+            profile: custom_profile(),
+            min_cores: None,
+            min_ram_mb: None,
+            kind: LeaseKind::Normal,
+            label: "cargo build".into(),
+            cwd: None,
+            wait_timeout_secs: 30,
+            automatic: None,
+        })
+        .unwrap();
+        assert!(value.get("automatic").is_none());
+        // Written by an old client, which has never heard of the field.
+        value.as_object_mut().unwrap().remove("automatic");
+        let request: AcquireRequest = serde_json::from_value(value).unwrap();
+        assert_eq!(request.automatic, None);
+    }
+
+    #[test]
+    fn test_call_ended_request_round_trips_with_and_without_a_background_task() {
+        let ended = CallEndedRequest {
+            session: SessionKey("s1".into()),
+            tool_use_id: "toolu_01".into(),
+            background_task_id: Some("bash_7".into()),
+        };
+        assert_json_round_trip(&ended);
+        let ran_to_its_end = CallEndedRequest {
+            background_task_id: None,
+            ..ended
+        };
+        assert_json_round_trip(&ran_to_its_end);
+        let value = serde_json::to_value(&ran_to_its_end).unwrap();
+        assert!(value.get("background_task_id").is_none());
+        // The body an older hook sends.
+        let old: CallEndedRequest =
+            serde_json::from_str(r#"{"session":"s1","tool_use_id":"toolu_01"}"#).unwrap();
+        assert_eq!(old, ran_to_its_end);
+    }
+
+    #[test]
+    fn test_call_not_started_request_without_a_call_means_the_whole_session() {
+        let one = CallNotStartedRequest {
+            session: SessionKey("s1".into()),
+            tool_use_id: Some("toolu_01".into()),
+        };
+        assert_json_round_trip(&one);
+        let all: CallNotStartedRequest = serde_json::from_str(r#"{"session":"s1"}"#).unwrap();
+        assert_eq!(all.tool_use_id, None);
+        assert!(
+            serde_json::to_value(&all)
+                .unwrap()
+                .get("tool_use_id")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn test_stop_request_round_trips_and_defaults_to_no_tasks() {
+        let stop = StopRequest {
+            session: SessionKey("s1".into()),
+            agent_id: Some("agent_1".into()),
+            background_task_ids: vec!["bash_7".into(), "bash_8".into()],
+        };
+        assert_json_round_trip(&stop);
+        let bare: StopRequest = serde_json::from_str(r#"{"session":"s1"}"#).unwrap();
+        assert_eq!((bare.agent_id, bare.background_task_ids), (None, vec![]));
     }
 
     #[test]

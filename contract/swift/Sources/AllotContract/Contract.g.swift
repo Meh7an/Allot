@@ -378,6 +378,21 @@ public struct ActiveJob: Codable, Sendable, Equatable {
     }
 }
 
+/// The tool call an automatic lease is for.
+public struct AutomaticCall: Codable, Sendable, Equatable {
+    /// Claude Code's ID for the background task the call left running (`backgroundTaskId`),
+    /// once the call's end reported one; `nil` until then and for a call that ran to its end.
+    public let backgroundTaskId: String?
+
+    /// Claude Code's ID for the tool call whose command the lease reserves resources for.
+    public let toolUseId: String
+
+    private enum CodingKeys: String, CodingKey {
+        case backgroundTaskId = "background_task_id"
+        case toolUseId = "tool_use_id"
+    }
+}
+
 /// Where a waiting benchmark lease stands, so its holder can report progress.
 public enum BenchmarkProgress: Codable, Sendable, Equatable {
     /// Other leases are still active; nothing new starts until they end.
@@ -1213,6 +1228,10 @@ public struct Lease: Codable, Sendable, Equatable {
     /// from before it was recorded, which asked for `profile.ram_mb`.
     public let askedRamMb: UInt64?
 
+    /// The tool call the hook took the lease for, which ends with that call; `nil` for a lease
+    /// a session asked for itself.
+    public let automatic: AutomaticCall?
+
     /// The commands the lease's holder reported running under it, oldest report first: every
     /// one that runs or may still start, and the newest even after it ended. Empty until the
     /// hook reports one.
@@ -1286,6 +1305,7 @@ public struct Lease: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case askedCores = "asked_cores"
         case askedRamMb = "asked_ram_mb"
+        case automatic
         case bindings
         case `class`
         case cwd
@@ -1312,6 +1332,7 @@ public struct Lease: Codable, Sendable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.askedCores = try container.decodeIfPresent(Float.self, forKey: .askedCores)
         self.askedRamMb = try container.decodeIfPresent(UInt64.self, forKey: .askedRamMb)
+        self.automatic = try container.decodeIfPresent(AutomaticCall.self, forKey: .automatic)
         self.bindings = try container.decodeIfPresent([LeaseBinding].self, forKey: .bindings) ?? []
         self.`class` = try container.decodeIfPresent(JobClass.self, forKey: .`class`)
         self.cwd = try container.decodeIfPresent(String.self, forKey: .cwd) ?? ""

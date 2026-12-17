@@ -250,6 +250,7 @@ pub(crate) fn lease(id: i64, holder: Holder, state: LeaseState) -> Lease {
         resizes: Vec::new(),
         resize_hold: None,
         isolation: None,
+        automatic: None,
     }
 }
 

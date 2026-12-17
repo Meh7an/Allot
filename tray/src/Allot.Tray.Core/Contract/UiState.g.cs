@@ -428,6 +428,23 @@ public sealed record ActiveJob
 }
 
 /// <summary>
+/// The tool call an automatic lease is for.
+/// </summary>
+public sealed record AutomaticCall
+{
+    /// <summary>
+    /// Claude Code's ID for the background task the call left running (<c>backgroundTaskId</c>),
+    /// once the call's end reported one; <c>null</c> until then and for a call that ran to its end.
+    /// </summary>
+    public string? BackgroundTaskId { get; init; }
+
+    /// <summary>
+    /// Claude Code's ID for the tool call whose command the lease reserves resources for.
+    /// </summary>
+    public required string ToolUseId { get; init; }
+}
+
+/// <summary>
 /// Where a waiting benchmark lease stands, so its holder can report progress.
 /// </summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "phase")]
@@ -1359,6 +1376,12 @@ public sealed record Lease
     /// from before it was recorded, which asked for <c>profile.ram_mb</c>.
     /// </summary>
     public ulong? AskedRamMb { get; init; }
+
+    /// <summary>
+    /// The tool call the hook took the lease for, which ends with that call; <c>null</c> for a lease
+    /// a session asked for itself.
+    /// </summary>
+    public AutomaticCall? Automatic { get; init; }
 
     /// <summary>
     /// The commands the lease's holder reported running under it, oldest report first: every

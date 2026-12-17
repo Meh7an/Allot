@@ -11,8 +11,8 @@ use allot_shared::{
     api::{LeaseQuery, RunStats},
     config::RetentionConfig,
     types::{
-        EndCause, Holder, JobClass, JobProfile, JobRun, Lease, LeaseBinding, LeaseId, LeaseKind,
-        LeaseResize, LeaseState, NoticeId, ResizeHold, SessionKey,
+        AutomaticCall, EndCause, Holder, JobClass, JobProfile, JobRun, Lease, LeaseBinding,
+        LeaseId, LeaseKind, LeaseResize, LeaseState, NoticeId, ResizeHold, SessionKey,
     },
     ui::{EndedLease, Notice, NoticeKind, NoticeLease, RecentRun, SessionNotice, UnleasedLoad},
 };
@@ -57,6 +57,8 @@ pub struct LeaseDraft {
     pub expires_at_ms: i64,
     /// [`ResizeHold::Pinned`] when the lease's job is pinned; `None` otherwise.
     pub resize_hold: Option<ResizeHold>,
+    /// The tool call the lease is for when the hook took it; `None` for a session's own.
+    pub automatic: Option<AutomaticCall>,
 }
 
 /// One entry of a lease's audit trail.

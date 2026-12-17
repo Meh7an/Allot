@@ -222,6 +222,7 @@ mod tests {
             resizes: Vec::new(),
             resize_hold,
             isolation: None,
+            automatic: None,
         }
     }
 
