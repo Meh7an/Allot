@@ -540,7 +540,8 @@ pub struct HookConfig {
     /// denied until the daemon is back.
     pub fail_open: bool,
     /// Let the hook take a lease for a heavy command itself, ending with the command, instead
-    /// of denying it until Claude has asked for one. Nothing reads it yet.
+    /// of denying it until Claude has asked for one; with no room, or for a background or
+    /// subagent command, it denies as before.
     pub automatic_leases: bool,
     /// Seconds the hook waits for room before it blocks the command and leaves the queued
     /// request to Claude; 0 blocks at once. Nothing reads it yet.

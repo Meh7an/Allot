@@ -5,8 +5,9 @@
 //!
 //! A killed command fails (exit code 255), so PostToolUseFailure carries most notices, and the
 //! daemon ends the lease before it terminates the tree, so the notice is already there. The
-//! hook also tells allotd that the call ended, unless it left its command running, so allotd
-//! stops looking for its process. It says nothing when allotd is unavailable: it runs after
+//! hook also tells allotd that the call ended, so allotd stops looking for its process and ends
+//! the call's automatic lease; for a call that left its command running it names the background
+//! task, and allotd keeps the lease until that ends. It says nothing when allotd is unavailable: it runs after
 //! every call, and the PreToolUse hook already warns for the heavy ones.
 
 use std::{fmt::Write as _, process::ExitCode, time::Duration};
@@ -44,15 +45,19 @@ impl PostInput {
             .filter(|id| !id.trim().is_empty())
     }
 
-    /// Whether the call returned while its command goes on: asked to run in the background,
-    /// or moved there, which names a background task in the response.
+    /// The background task the call left running, which the response names when the command was
+    /// asked to run in the background or moved there.
+    fn background_task(&self) -> Option<&str> {
+        self.tool_response
+            .as_ref()?
+            .get("backgroundTaskId")?
+            .as_str()
+            .filter(|task| !task.trim().is_empty())
+    }
+
+    /// Whether the call returned while its command goes on.
     fn left_running(&self) -> bool {
-        self.tool_input.run_in_background == Some(true)
-            || self
-                .tool_response
-                .as_ref()
-                .and_then(|response| response.get("backgroundTaskId"))
-                .is_some_and(|task| !task.is_null())
+        self.tool_input.run_in_background == Some(true) || self.background_task().is_some()
     }
 }
 
@@ -96,14 +101,21 @@ fn respond<D: HookDaemon>(
         return Outcome::Pass;
     };
     let session = SessionKey(input.session_id.clone());
+    // A call that left its command running is reported only with its task, and only with
+    // automatic leases on, which means every allotd knows the task: an older one would take it
+    // for the end of the command. A call asked to run in the background that names no task is
+    // reported as nothing, since an end now would take the command's lease from under it.
+    let task = input
+        .background_task()
+        .filter(|_| config.hook.automatic_leases);
     if let Some(tool_use_id) = input.call()
-        && !input.left_running()
+        && (task.is_some() || !input.left_running())
     {
         // A failed report only leaves allotd to stop looking by itself.
         let _ = daemon.end_call(&CallEndedRequest {
             session: session.clone(),
             tool_use_id: tool_use_id.to_owned(),
-            background_task_id: None,
+            background_task_id: task.map(str::to_owned),
         });
     }
     let window = Duration::from_secs(config.resize.window_secs);
@@ -125,7 +137,7 @@ fn respond<D: HookDaemon>(
 
 /// A note that the active lease this call ran under is still held, after a heavy command that
 /// the PreToolUse hook bound to it. A call running in the background has only started, so it
-/// gets none.
+/// gets none, and an automatic lease ends with its call, so it is never held.
 fn still_held<D: HookDaemon>(
     daemon: &D,
     session: &SessionKey,
@@ -147,6 +159,7 @@ fn still_held<D: HookDaemon>(
     let leases = daemon.leases(session).ok()?;
     let lease = leases.iter().find(|lease| {
         lease.state == LeaseState::Active
+            && lease.automatic.is_none()
             && lease
                 .bindings
                 .iter()
@@ -419,6 +432,44 @@ mod tests {
         let mut moved: Value = serde_json::from_str(POWERSHELL_SUCCESS).unwrap();
         moved["tool_response"]["backgroundTaskId"] = "b1".into();
         assert!(ended(&moved.to_string()).is_empty());
+    }
+
+    #[test]
+    fn test_respond_with_automatic_leases_reports_the_background_task() {
+        let mut config = Config::default();
+        config.hook.automatic_leases = true;
+        let ended = |payload: &str| {
+            let daemon = FakeDaemon::default();
+            let _ = super::respond(payload, &config, || Ok(&daemon));
+            daemon.ends.borrow().clone()
+        };
+        let mut moved: Value = serde_json::from_str(POWERSHELL_SUCCESS).unwrap();
+        moved["tool_response"]["backgroundTaskId"] = "b1".into();
+        let calls = ended(&moved.to_string());
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].tool_use_id, PASSED_CALL);
+        assert_eq!(calls[0].background_task_id.as_deref(), Some("b1"));
+        // Asked to run in the background and given no task: nothing to wait for yet.
+        let background = with_input(POWERSHELL_SUCCESS, "run_in_background", true.into());
+        assert!(ended(&background).is_empty());
+        // A call that ran to its end names no task.
+        let calls = ended(POWERSHELL_SUCCESS);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].background_task_id, None);
+    }
+
+    #[test]
+    fn test_respond_says_nothing_of_an_automatic_lease() {
+        // The call's own lease ends with it, so there is nothing to release.
+        let automatic = Lease {
+            automatic: Some(allot_shared::types::AutomaticCall::new(PASSED_CALL)),
+            ..bound(7, PASSED_CALL)
+        };
+        let daemon = FakeDaemon {
+            leases: vec![automatic],
+            ..FakeDaemon::default()
+        };
+        assert_eq!(respond(POWERSHELL_SUCCESS, || Ok(&daemon)), Outcome::Pass);
     }
 
     #[test]

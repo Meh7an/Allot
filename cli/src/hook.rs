@@ -5,10 +5,13 @@
 //! command's processes. Every other command is bound to the session's newest active lease, if
 //! it holds one, so the lease is kept while a script it did not recognise runs. What a call runs
 //! through `allot guard --lease N` is never denied, since the guard checks lease N itself, and
-//! the call is bound to lease N. `post-tool`
-//! (PostToolUse and PostToolUseFailure) tells Claude once when the user stopped one of its jobs
-//! or removed a queued request, or when the session ran heavy work with no lease, and after a
-//! heavy command that its lease is still held. `prompt` (UserPromptSubmit) tells the same
+//! the call is bound to lease N. With `hook.automatic_leases` on, a heavy command that no
+//! explicit lease covers gets an automatic lease from allotd in the same step, tied to its tool
+//! call and ended with it, as long as there is room right now; with no room, or for a background
+//! command or a subagent's, the command is denied as with the setting off. `post-tool`
+//! (PostToolUse and PostToolUseFailure) tells allotd the call ended, tells Claude once when the
+//! user stopped one of its jobs or removed a queued request, or when the session ran heavy work
+//! with no lease, and after a heavy command that its explicit lease is still held. `prompt` (UserPromptSubmit) tells the same
 //! notices with the next turn, for a session that runs no Bash or PowerShell call meanwhile.
 //!
 //! Exit code 2 from a hook blocks the tool call, and clap uses 2 for argument errors, so the
@@ -16,6 +19,7 @@
 //! denied, and wait on allotd for at most [`LIGHT_CONNECT_TIMEOUT`] to connect and
 //! [`LIGHT_REQUEST_TIMEOUT`] for each of their two requests.
 
+mod automatic;
 mod notice;
 mod post_tool;
 mod prompt;
@@ -34,10 +38,10 @@ use std::{
 use allot_client::{BlockingClient, ClientError, ClientOptions};
 use allot_core::classifier::{Classification, Classifier, Shell, SimpleCommand, describe_rule};
 use allot_shared::{
-    api::{BindRequest, CallEndedRequest, LeaseQuery},
+    api::{AcquireRequest, AcquireResponse, BindRequest, CallEndedRequest, LeaseQuery},
     config::Config,
     paths::Paths,
-    types::{JobClass, Lease, LeaseId, LeaseKind, LeaseState, NoticeId, SessionKey},
+    types::{Holder, JobClass, Lease, LeaseId, LeaseKind, LeaseState, NoticeId, SessionKey},
     ui::SessionNotice,
 };
 use serde::{Deserialize, Serialize};
@@ -51,6 +55,11 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
 /// A light command looks up the session's leases, then binds one: at most 150 ms in all.
 const LIGHT_CONNECT_TIMEOUT: Duration = Duration::from_millis(50);
 const LIGHT_REQUEST_TIMEOUT: Duration = Duration::from_millis(75);
+/// A heavy command that may get an automatic lease: allotd sizes it from the history first, and
+/// the request makes no wait of its own.
+const AUTOMATIC_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
+/// The PID of the Claude Code process, which Claude Code sets for its hooks and tools.
+const CLAUDE_PID_VAR: &str = "CLAUDE_PID";
 const MCP_SERVER: &str = "allot";
 
 /// The fields of the PreToolUse payload the hook reads; the rest are ignored.
@@ -62,6 +71,12 @@ struct HookInput {
     tool_input: ToolInput,
     #[serde(default)]
     tool_use_id: Option<String>,
+    /// The session's working directory when the command runs.
+    #[serde(default)]
+    cwd: Option<String>,
+    /// Set for a subagent's call, whose lease M2.3 takes care of.
+    #[serde(default)]
+    agent_id: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -77,6 +92,8 @@ struct ToolInput {
 enum Budget {
     /// A heavy command, which may be denied, so it waits for the lease check.
     Heavy,
+    /// A heavy command that may be given an automatic lease, so it also waits for the grant.
+    Automatic,
     /// Any other command, which allotd must never slow down noticeably.
     Light,
 }
@@ -209,6 +226,10 @@ struct SpecificOutput<'a> {
 trait HookDaemon {
     /// See [`BlockingClient::leases`], for one session.
     fn leases(&self, session: &SessionKey) -> allot_client::Result<Vec<Lease>>;
+    /// See [`BlockingClient::acquire`].
+    fn acquire(&self, request: &AcquireRequest) -> allot_client::Result<AcquireResponse>;
+    /// See [`BlockingClient::release`], for the lease alone.
+    fn release(&self, id: LeaseId, session: &SessionKey) -> allot_client::Result<()>;
     /// See [`BlockingClient::bind`].
     fn bind(
         &self,
@@ -233,6 +254,14 @@ impl HookDaemon for BlockingClient {
                 state: None,
             },
         )
+    }
+
+    fn acquire(&self, request: &AcquireRequest) -> allot_client::Result<AcquireResponse> {
+        BlockingClient::acquire(self, request)
+    }
+
+    fn release(&self, id: LeaseId, session: &SessionKey) -> allot_client::Result<()> {
+        BlockingClient::release(self, id, session).map(drop)
     }
 
     fn bind(
@@ -282,12 +311,23 @@ pub fn pre_tool() -> ExitCode {
         }
     };
     let outcome = match setup() {
-        Ok((paths, config)) => evaluate(&stdin, &config, |budget| {
-            connect_within(&paths, &config, budget)
-        }),
+        Ok((paths, config)) => evaluate(
+            &stdin,
+            &config,
+            |budget| connect_within(&paths, &config, budget),
+            hook_holder,
+        ),
         Err(error) => skipped(format_args!("cannot load the configuration: {error}")),
     };
     emit(&outcome)
+}
+
+/// The holder of `session`'s leases, found from this hook's ancestors; `None` when Claude Code
+/// is not among them or they cannot be read.
+fn hook_holder(session: &SessionKey) -> Option<Holder> {
+    let chain = allot_sampler::current_ancestry().ok()?;
+    let claude_pid = std::env::var(CLAUDE_PID_VAR).ok();
+    automatic::holder(&chain, session, claude_pid.as_deref())
 }
 
 fn read_stdin() -> io::Result<String> {
@@ -315,6 +355,7 @@ fn connect_within(
 ) -> allot_client::Result<BlockingClient> {
     let (connect_timeout, request_timeout) = match budget {
         Budget::Heavy => (CONNECT_TIMEOUT, REQUEST_TIMEOUT),
+        Budget::Automatic => (CONNECT_TIMEOUT, AUTOMATIC_REQUEST_TIMEOUT),
         Budget::Light => (LIGHT_CONNECT_TIMEOUT, LIGHT_REQUEST_TIMEOUT),
     };
     BlockingClient::new(ClientOptions {
@@ -334,11 +375,13 @@ fn shell(tool_name: &str) -> Option<Shell> {
 }
 
 /// Decides on one payload. `connect` is called with the budget of the command, and never for
-/// other tools or for commands the user is asked about.
+/// other tools or for commands the user is asked about. `holder` finds the holder of the
+/// session's leases, and is only called to take an automatic lease.
 fn evaluate<D: HookDaemon>(
     stdin: &str,
     config: &Config,
     connect: impl FnOnce(Budget) -> allot_client::Result<D>,
+    holder: impl FnOnce(&SessionKey) -> Option<Holder>,
 ) -> Outcome {
     let input: HookInput = match serde_json::from_str(stdin) {
         Ok(input) => input,
@@ -379,57 +422,92 @@ fn evaluate<D: HookDaemon>(
         }
     };
     let session = SessionKey(input.session_id);
-    let found = connect(Budget::Heavy).and_then(|daemon| {
+    let budget = if config.hook.automatic_leases {
+        Budget::Automatic
+    } else {
+        Budget::Heavy
+    };
+    let found = connect(budget).and_then(|daemon| {
         let leases = daemon.leases(&session)?;
         Ok((daemon, leases))
     });
     let (daemon, leases) = match found {
         Ok(found) => found,
-        // A stop by the user is a choice, so it lets commands through whatever fail_open says,
-        // and only Claude is told, so it does not try to lease or restart allotd.
-        Err(ClientError::Stopped(_)) => {
-            return Outcome::Context {
-                event: "PreToolUse",
-                context: format!(
-                    "{MCP_SERVER}: the user stopped allotd, so `{command}` runs without a lease. \
-                     Run heavy commands without leases, and do not start allotd, until the user \
-                     starts it again."
-                ),
-            };
-        }
-        Err(error) if config.hook.fail_open => {
-            return skipped(format_args!(
-                "allotd is unavailable, `{command}` runs unchecked: {error}"
-            ));
-        }
-        Err(error) => {
-            return Outcome::Deny(format!(
-                "Blocked by {MCP_SERVER}: `{command}` is {} work, allotd is unavailable ({error}), \
-                 and hook.fail_open is off. Ask the user to start it with `allot daemon start`, \
-                 then retry.",
-                class.as_str()
-            ));
-        }
+        Err(error) => return unavailable(config, &command, class, error),
     };
-    let decision = judge(class, &rule, &command, &leases);
-    if let (Ok(&id), Some(tool_use_id)) = (decision.as_ref(), reported_call(input.tool_use_id)) {
+    let tool_use_id = reported_call(input.tool_use_id);
+    let mut judgement = judge(class, &rule, &command, &leases);
+    // Only a command that nothing covers gets an automatic lease; a covering queued lease of the
+    // session's own is waited for, as without the setting.
+    if let Judgement::Uncovered(_) = judgement
+        && config.hook.automatic_leases
+        && let Some(tool_use_id) = tool_use_id.clone().filter(|_| {
+            input.tool_input.run_in_background != Some(true)
+                && input
+                    .agent_id
+                    .as_deref()
+                    .is_none_or(|id| id.trim().is_empty())
+        })
+        && let Some(holder) = holder(&session)
+    {
+        let call = automatic::Call {
+            holder,
+            tool_use_id,
+            cwd: input.cwd,
+            class,
+            command: command.clone(),
+        };
+        match automatic::take(&daemon, call) {
+            Ok(automatic::Taken::Active) => judgement = Judgement::Automatic,
+            Ok(automatic::Taken::Declined) => {}
+            Err(error) => return unavailable(config, &command, class, error),
+        }
+    }
+    if let (Judgement::Covered(id), Some(tool_use_id)) = (&judgement, tool_use_id) {
         let request = BindRequest {
             tool_use_id,
             command: Some(command),
         };
         // A failed bind only means a kill finds no processes; the command still runs.
-        let _ = daemon.bind(id, &session, &request);
+        let _ = daemon.bind(*id, &session, &request);
     }
     let window = Duration::from_secs(config.resize.window_secs);
     let told = notice::deliver(&daemon, &session, None, false, window);
-    match (decision, told) {
-        (Ok(_), None) => Outcome::Pass,
-        (Ok(_), Some(context)) => Outcome::Context {
+    match (judgement, told) {
+        (Judgement::Covered(_) | Judgement::Automatic, None) => Outcome::Pass,
+        (Judgement::Covered(_) | Judgement::Automatic, Some(context)) => Outcome::Context {
             event: "PreToolUse",
             context,
         },
-        (Err(reason), None) => Outcome::Deny(reason),
-        (Err(reason), Some(context)) => Outcome::Deny(format!("{context}\n\n{reason}")),
+        (Judgement::Queued(reason) | Judgement::Uncovered(reason), None) => Outcome::Deny(reason),
+        (Judgement::Queued(reason) | Judgement::Uncovered(reason), Some(context)) => {
+            Outcome::Deny(format!("{context}\n\n{reason}"))
+        }
+    }
+}
+
+/// What the hook does when allotd cannot answer about a heavy `command` of `class`.
+fn unavailable(config: &Config, command: &str, class: JobClass, error: ClientError) -> Outcome {
+    match error {
+        // A stop by the user is a choice, so it lets commands through whatever fail_open says,
+        // and only Claude is told, so it does not try to lease or restart allotd.
+        ClientError::Stopped(_) => Outcome::Context {
+            event: "PreToolUse",
+            context: format!(
+                "{MCP_SERVER}: the user stopped allotd, so `{command}` runs without a lease. \
+                 Run heavy commands without leases, and do not start allotd, until the user \
+                 starts it again."
+            ),
+        },
+        error if config.hook.fail_open => skipped(format_args!(
+            "allotd is unavailable, `{command}` runs unchecked: {error}"
+        )),
+        error => Outcome::Deny(format!(
+            "Blocked by {MCP_SERVER}: `{command}` is {} work, allotd is unavailable ({error}), \
+             and hook.fail_open is off. Ask the user to start it with `allot daemon start`, \
+             then retry.",
+            class.as_str()
+        )),
     }
 }
 
@@ -476,23 +554,39 @@ fn reported_call(tool_use_id: Option<String>) -> Option<String> {
     tool_use_id.filter(|id| !id.trim().is_empty())
 }
 
-/// The newest granted of the active `leases`.
+/// The newest granted of the active `leases` the session asked for itself. An automatic lease
+/// belongs to its own call, and allotd refuses to bind another call to it.
 fn newest_active<'a>(leases: impl Iterator<Item = &'a Lease>) -> Option<&'a Lease> {
     leases
-        .filter(|lease| lease.state == LeaseState::Active)
+        .filter(|lease| lease.state == LeaseState::Active && lease.automatic.is_none())
         .max_by_key(|lease| (lease.granted_at_ms, lease.id.0))
 }
 
-/// The decision for a heavy `command` of `class`, given every lease of its session: the
-/// covering active lease to bind the call to (the newest granted one), or the deny reason.
-fn judge(class: JobClass, rule: &str, command: &str, leases: &[Lease]) -> Result<LeaseId, String> {
-    let in_state = |state| leases.iter().filter(move |lease| lease.state == state);
-    if let Some(lease) = newest_active(leases.iter().filter(|lease| covers(lease, class))) {
-        return Ok(lease.id);
+/// How the leases of a session stand to one heavy command.
+#[derive(Debug, PartialEq, Eq)]
+enum Judgement {
+    /// An active lease of the session's own covers it: the newest granted one.
+    Covered(LeaseId),
+    /// The hook took an automatic lease for it, which allotd tied to the call.
+    Automatic,
+    /// A lease of the session's own that covers it is still queued; the reason says to wait.
+    Queued(String),
+    /// No lease covers it; the reason says to acquire one.
+    Uncovered(String),
+}
+
+/// The judgement of a heavy `command` of `class`, given every lease of its session. Automatic
+/// leases belong to their own calls, so they neither cover the command nor are named in the
+/// reason.
+fn judge(class: JobClass, rule: &str, command: &str, leases: &[Lease]) -> Judgement {
+    let own = || leases.iter().filter(|lease| lease.automatic.is_none());
+    let in_state = |state| own().filter(move |lease| lease.state == state);
+    if let Some(lease) = newest_active(own().filter(|lease| covers(lease, class))) {
+        return Judgement::Covered(lease.id);
     }
     let name = class.as_str();
     if let Some(queued) = in_state(LeaseState::Queued).find(|lease| covers(lease, class)) {
-        return Err(format!(
+        return Judgement::Queued(format!(
             "Blocked by {MCP_SERVER}: `{command}` is {name} work and lease {} (\"{}\") that \
              covers it is still queued. Keep waiting on it (acquire_lease with only lease_id \
              {}) until it is active, then retry. Do not acquire another lease for it.",
@@ -514,12 +608,17 @@ fn judge(class: JobClass, rule: &str, command: &str, leases: &[Lease]) -> Result
             lease.id.0, lease.label
         );
     }
-    Err(reason)
+    Judgement::Uncovered(reason)
 }
 
-/// Whether `lease` reserves what a command of `class` uses: cores for CPU work, GPU time or
-/// VRAM for GPU work. A benchmark lease has the machine to itself and covers everything.
+/// Whether `lease`, one the session asked for itself, reserves what a command of `class` uses:
+/// cores for CPU work, GPU time or VRAM for GPU work. A benchmark lease has the machine to
+/// itself and covers everything.
 fn covers(lease: &Lease, class: JobClass) -> bool {
+    // An automatic lease reserves for its own call, and allotd binds no other call to it.
+    if lease.automatic.is_some() {
+        return false;
+    }
     if lease.kind == LeaseKind::BenchmarkExclusive {
         return true;
     }
@@ -587,7 +686,10 @@ fn emit(outcome: &Outcome) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use allot_shared::types::{EndCause, JobProfile};
+    use allot_shared::{
+        api::ProfileSpec,
+        types::{AutomaticCall, EndCause, JobProfile},
+    };
     use serde_json::Value;
 
     use super::{test_support::*, *};
@@ -606,7 +708,23 @@ mod tests {
         config: &Config,
         connect: impl FnOnce() -> allot_client::Result<D>,
     ) -> Outcome {
-        super::evaluate(stdin, config, |_| connect())
+        super::evaluate(stdin, config, |_| connect(), |_| Some(fixture_holder()))
+    }
+
+    /// The Claude Code process of the fixture session.
+    fn fixture_holder() -> Holder {
+        Holder {
+            session: SessionKey(FIXTURE_SESSION.into()),
+            pid: 4_242,
+            pid_start_time: 1,
+        }
+    }
+
+    /// The default configuration with automatic leases on.
+    fn automatic_on() -> Config {
+        let mut config = Config::default();
+        config.hook.automatic_leases = true;
+        config
     }
 
     fn with(leases: Vec<Lease>) -> impl FnOnce() -> allot_client::Result<FakeDaemon> {
@@ -741,12 +859,44 @@ mod tests {
             (BASH_CARGO_BUILD, Budget::Heavy),
         ] {
             let mut asked = None;
-            super::evaluate(payload, &Config::default(), |budget| {
-                asked = Some(budget);
-                unreachable()
-            });
+            super::evaluate(
+                payload,
+                &Config::default(),
+                |budget| {
+                    asked = Some(budget);
+                    unreachable()
+                },
+                |_| None,
+            );
             assert_eq!(asked, Some(expected), "{payload}");
         }
+    }
+
+    #[test]
+    fn test_evaluate_gives_a_heavy_command_the_budget_for_a_grant_only_with_the_setting_on() {
+        let mut asked = None;
+        super::evaluate(
+            BASH_CARGO_BUILD,
+            &automatic_on(),
+            |budget| {
+                asked = Some(budget);
+                unreachable()
+            },
+            |_| None,
+        );
+        assert_eq!(asked, Some(Budget::Automatic));
+        // Light commands never wait for a grant, whatever the setting says.
+        asked = None;
+        super::evaluate(
+            BASH_LIGHT,
+            &automatic_on(),
+            |budget| {
+                asked = Some(budget);
+                unreachable()
+            },
+            |_| None,
+        );
+        assert_eq!(asked, Some(Budget::Light));
     }
 
     #[test]
@@ -1052,6 +1202,308 @@ mod tests {
         );
     }
 
+    /// `payload` after `change`.
+    fn edited(payload: &str, change: impl FnOnce(&mut Value)) -> String {
+        let mut value: Value = serde_json::from_str(payload).unwrap();
+        change(&mut value);
+        value.to_string()
+    }
+
+    /// An active automatic lease for another call, as a parallel command's.
+    fn automatic_lease(id: i64) -> Lease {
+        Lease {
+            automatic: Some(allot_shared::types::AutomaticCall::new("toolu_other")),
+            ..granted(id, LeaseState::Active, cpu(), 1_000)
+        }
+    }
+
+    #[test]
+    fn test_evaluate_automatic_off_asks_for_no_lease() {
+        let daemon = FakeDaemon::default();
+        let outcome = evaluate(BASH_CARGO_BUILD, &Config::default(), || Ok(&daemon));
+        assert!(denial(outcome).contains("Call acquire_lease"));
+        assert!(daemon.acquires().is_empty() && daemon.releases().is_empty());
+    }
+
+    #[test]
+    fn test_evaluate_automatic_takes_a_lease_for_the_call_when_there_is_room() {
+        let daemon = FakeDaemon::default();
+        let outcome = evaluate(BASH_CARGO_BUILD, &automatic_on(), || Ok(&daemon));
+        assert_eq!(outcome, Outcome::Pass);
+        let acquires = daemon.acquires();
+        assert_eq!(acquires.len(), 1);
+        let request = &acquires[0];
+        assert_eq!(request.holder, fixture_holder());
+        assert_eq!(request.profile, ProfileSpec::Class(JobClass::CpuHeavy));
+        assert_eq!(request.kind, LeaseKind::Normal);
+        assert_eq!(request.label, "cargo build --release");
+        assert_eq!(request.cwd.as_deref(), Some("E:\\project"));
+        assert_eq!((request.min_cores, request.min_ram_mb), (None, None));
+        assert_eq!(request.wait_timeout_secs, 0);
+        assert_eq!(
+            request.automatic,
+            Some(AutomaticCall::new(FIXTURE_TOOL_USE))
+        );
+        // allotd ties the lease to the call itself.
+        assert!(daemon.binds().is_empty() && daemon.releases().is_empty());
+    }
+
+    #[test]
+    fn test_evaluate_automatic_works_in_powershell_too() {
+        let daemon = FakeDaemon::default();
+        let outcome = evaluate(POWERSHELL_CARGO_TEST, &automatic_on(), || Ok(&daemon));
+        assert_eq!(outcome, Outcome::Pass);
+        assert_eq!(daemon.acquires()[0].label, "cargo test --workspace");
+    }
+
+    #[test]
+    fn test_evaluate_automatic_uses_a_covering_explicit_lease_first() {
+        let daemon = FakeDaemon {
+            leases: vec![lease(1, LeaseState::Active, cpu())],
+            ..FakeDaemon::default()
+        };
+        let outcome = evaluate(BASH_CARGO_BUILD, &automatic_on(), || Ok(&daemon));
+        assert_eq!(outcome, Outcome::Pass);
+        assert!(daemon.acquires().is_empty());
+        let binds = daemon.binds();
+        assert_eq!(binds.len(), 1);
+        assert_eq!(binds[0].0, LeaseId(1));
+    }
+
+    #[test]
+    fn test_evaluate_automatic_lease_of_another_call_covers_nothing() {
+        // Binding a second command to it would be refused, and ends its own early.
+        let daemon = FakeDaemon {
+            leases: vec![automatic_lease(5)],
+            next_id: 6,
+            ..FakeDaemon::default()
+        };
+        let outcome = evaluate(BASH_CARGO_BUILD, &automatic_on(), || Ok(&daemon));
+        assert_eq!(outcome, Outcome::Pass);
+        assert_eq!(daemon.acquires().len(), 1);
+        assert!(daemon.binds().is_empty());
+        let granted = [automatic_lease(5)];
+        assert!(!covers(&granted[0], JobClass::CpuHeavy));
+        assert_eq!(newest_active(granted.iter()), None);
+    }
+
+    #[test]
+    fn test_evaluate_automatic_lease_of_another_call_is_not_named_in_the_deny() {
+        let leases = vec![automatic_lease(5), lease(2, LeaseState::Active, gpu())];
+        let reason = denial(evaluate(BASH_CARGO_BUILD, &Config::default(), with(leases)));
+        assert!(reason.contains("Active lease 2"), "{reason}");
+        assert!(!reason.contains("Active lease 5"), "{reason}");
+    }
+
+    #[test]
+    fn test_evaluate_automatic_waits_for_a_covering_queued_lease_of_its_own() {
+        let daemon = FakeDaemon {
+            leases: vec![lease(6, LeaseState::Queued, cpu())],
+            ..FakeDaemon::default()
+        };
+        let reason = denial(evaluate(BASH_CARGO_BUILD, &automatic_on(), || Ok(&daemon)));
+        assert!(reason.contains("still queued"), "{reason}");
+        assert!(daemon.acquires().is_empty());
+    }
+
+    #[test]
+    fn test_evaluate_automatic_no_room_releases_the_request_and_denies_as_before() {
+        let before = denial(evaluate(BASH_CARGO_BUILD, &Config::default(), with(vec![])));
+        let daemon = FakeDaemon {
+            acquire: Acquire::Queues,
+            next_id: 9,
+            ..FakeDaemon::default()
+        };
+        let outcome = evaluate(BASH_CARGO_BUILD, &automatic_on(), || Ok(&daemon));
+        assert_eq!(denial(outcome), before);
+        assert_eq!(daemon.acquires().len(), 1);
+        // Claude asks for its own lease, so the queued request must not hold a place.
+        assert_eq!(daemon.releases(), [LeaseId(9)]);
+        assert!(daemon.binds().is_empty());
+    }
+
+    #[test]
+    fn test_evaluate_automatic_from_an_older_allotd_releases_the_lease_and_denies_as_before() {
+        let before = denial(evaluate(BASH_CARGO_BUILD, &Config::default(), with(vec![])));
+        let daemon = FakeDaemon {
+            acquire: Acquire::DropsTheMark,
+            next_id: 4,
+            ..FakeDaemon::default()
+        };
+        let outcome = evaluate(BASH_CARGO_BUILD, &automatic_on(), || Ok(&daemon));
+        assert_eq!(denial(outcome), before);
+        // It kept an explicit lease that nothing would end with the command.
+        assert_eq!(daemon.releases(), [LeaseId(4)]);
+        assert!(daemon.binds().is_empty());
+    }
+
+    #[test]
+    fn test_evaluate_automatic_refused_request_denies_as_before() {
+        let before = denial(evaluate(BASH_CARGO_BUILD, &Config::default(), with(vec![])));
+        for status in [409, 422] {
+            let daemon = FakeDaemon {
+                acquire: Acquire::Refuses(status),
+                ..FakeDaemon::default()
+            };
+            let outcome = evaluate(BASH_CARGO_BUILD, &automatic_on(), || Ok(&daemon));
+            assert_eq!(denial(outcome), before);
+            assert!(daemon.releases().is_empty());
+        }
+    }
+
+    #[test]
+    fn test_evaluate_automatic_no_answer_is_allotd_unavailable() {
+        let daemon = FakeDaemon {
+            acquire: Acquire::TimesOut,
+            ..FakeDaemon::default()
+        };
+        let outcome = evaluate(BASH_CARGO_BUILD, &automatic_on(), || Ok(&daemon));
+        let Outcome::Warn(message) = outcome else {
+            panic!("expected a warning, got {outcome:?}");
+        };
+        assert!(message.contains("allotd is unavailable"), "{message}");
+        let mut closed = automatic_on();
+        closed.hook.fail_open = false;
+        let reason = denial(evaluate(BASH_CARGO_BUILD, &closed, || Ok(&daemon)));
+        assert!(reason.contains("allot daemon start"), "{reason}");
+    }
+
+    #[test]
+    fn test_evaluate_automatic_allotd_down_or_stopped_is_as_before() {
+        let outcome = evaluate(BASH_CARGO_BUILD, &automatic_on(), unreachable);
+        assert!(matches!(outcome, Outcome::Warn(_)), "{outcome:?}");
+        let mut closed = automatic_on();
+        closed.hook.fail_open = false;
+        let reason = denial(evaluate(BASH_CARGO_BUILD, &closed, unreachable));
+        assert!(reason.contains("allot daemon start"), "{reason}");
+        let stopped = || -> allot_client::Result<FakeDaemon> {
+            Err(ClientError::Stopped(allot_shared::stop::StopRecord::now(
+                allot_shared::stop::StoppedBy::Cli,
+            )))
+        };
+        let outcome = evaluate(BASH_CARGO_BUILD, &closed, stopped);
+        assert!(matches!(outcome, Outcome::Context { .. }), "{outcome:?}");
+        let down = FakeDaemon {
+            down: true,
+            ..FakeDaemon::default()
+        };
+        let outcome = evaluate(BASH_CARGO_BUILD, &automatic_on(), || Ok(&down));
+        assert!(matches!(outcome, Outcome::Warn(_)), "{outcome:?}");
+    }
+
+    #[test]
+    fn test_evaluate_automatic_leaves_background_and_subagent_calls_to_the_deny() {
+        let background = edited(BASH_CARGO_BUILD, |payload| {
+            payload["tool_input"]["run_in_background"] = true.into();
+        });
+        let subagent = edited(BASH_CARGO_BUILD, |payload| {
+            payload["agent_id"] = "agent_1".into();
+        });
+        let no_call = edited(BASH_CARGO_BUILD, |payload| {
+            payload["tool_use_id"] = " ".into();
+        });
+        for payload in [background, subagent, no_call] {
+            let daemon = FakeDaemon::default();
+            let outcome = evaluate(&payload, &automatic_on(), || Ok(&daemon));
+            assert!(denial(outcome).contains("Call acquire_lease"), "{payload}");
+            assert!(daemon.acquires().is_empty(), "{payload}");
+        }
+        // A foreground call that says so is not a background one.
+        let foreground = edited(BASH_CARGO_BUILD, |payload| {
+            payload["tool_input"]["run_in_background"] = false.into();
+        });
+        let daemon = FakeDaemon::default();
+        assert_eq!(
+            evaluate(&foreground, &automatic_on(), || Ok(&daemon)),
+            Outcome::Pass
+        );
+    }
+
+    #[test]
+    fn test_evaluate_automatic_without_a_holder_asks_for_no_lease() {
+        let daemon = FakeDaemon::default();
+        let outcome = super::evaluate(BASH_CARGO_BUILD, &automatic_on(), |_| Ok(&daemon), |_| None);
+        assert!(denial(outcome).contains("Call acquire_lease"));
+        assert!(daemon.acquires().is_empty());
+    }
+
+    #[test]
+    fn test_evaluate_automatic_only_looks_for_the_holder_when_it_asks_for_a_lease() {
+        let covered = FakeDaemon {
+            leases: vec![lease(1, LeaseState::Active, cpu())],
+            ..FakeDaemon::default()
+        };
+        let outcome = super::evaluate(
+            BASH_CARGO_BUILD,
+            &automatic_on(),
+            |_| Ok(&covered),
+            |_| panic!("a covered command needs no holder"),
+        );
+        assert_eq!(outcome, Outcome::Pass);
+        let light = super::evaluate(
+            BASH_LIGHT,
+            &automatic_on(),
+            |_| Ok(&covered),
+            |_| panic!("a light command needs no holder"),
+        );
+        assert_eq!(light, Outcome::Pass);
+    }
+
+    #[test]
+    fn test_evaluate_automatic_grant_delivers_a_pending_notice() {
+        let daemon = FakeDaemon {
+            notices: vec![notice(42, EndCause::Killed, None)],
+            ..FakeDaemon::default()
+        };
+        let outcome = evaluate(BASH_CARGO_BUILD, &automatic_on(), || Ok(&daemon));
+        assert!(matches!(outcome, Outcome::Context { .. }), "{outcome:?}");
+        assert_eq!(daemon.delivered(), [NoticeId(42)]);
+    }
+
+    #[test]
+    fn test_evaluate_automatic_light_call_binds_only_leases_of_its_own() {
+        // The automatic lease is the newest granted, and still not the one to bind.
+        let mut newer = automatic_lease(2);
+        newer.granted_at_ms = Some(9_000);
+        let daemon = FakeDaemon {
+            leases: vec![granted(1, LeaseState::Active, cpu(), 1_000), newer],
+            ..FakeDaemon::default()
+        };
+        evaluate(BASH_LIGHT, &automatic_on(), || Ok(&daemon));
+        let binds = daemon.binds();
+        assert_eq!(binds.len(), 1);
+        assert_eq!(binds[0].0, LeaseId(1));
+        assert!(daemon.acquires().is_empty());
+    }
+
+    #[test]
+    fn test_light_path_keeps_its_budget_with_automatic_leases_on() {
+        // The light path is the lease lookup and the bind, each within the request timeout after
+        // the connect one: what the setting adds applies to heavy commands only.
+        assert_eq!(LIGHT_CONNECT_TIMEOUT, Duration::from_millis(50));
+        assert_eq!(LIGHT_REQUEST_TIMEOUT, Duration::from_millis(75));
+        let daemon = FakeDaemon {
+            leases: vec![granted(1, LeaseState::Active, cpu(), 1_000)],
+            ..FakeDaemon::default()
+        };
+        let mut connects = 0;
+        super::evaluate(
+            BASH_LIGHT,
+            &automatic_on(),
+            |budget| {
+                connects += 1;
+                assert_eq!(budget, Budget::Light);
+                Ok(&daemon)
+            },
+            |_| panic!("a light command needs no holder"),
+        );
+        assert_eq!(connects, 1);
+        // One lookup and one bind, as with the setting off.
+        assert_eq!(daemon.asked().len(), 1);
+        assert_eq!(daemon.binds().len(), 1);
+        assert!(daemon.acquires().is_empty() && daemon.releases().is_empty());
+    }
+
     #[test]
     fn test_evaluate_malformed_input_warns() {
         let outcome = evaluate("not json", &Config::default(), never);
@@ -1147,11 +1599,15 @@ mod tests {
             "cd app && nice allot guard --lease=12 -- bash -c 'cargo test'",
         ] {
             let mut asked = None;
-            let outcome =
-                super::evaluate(&calling("Bash", command), &Config::default(), |budget| {
+            let outcome = super::evaluate(
+                &calling("Bash", command),
+                &Config::default(),
+                |budget| {
                     asked = Some(budget);
                     Ok(&daemon)
-                });
+                },
+                |_| None,
+            );
             assert_eq!(outcome, Outcome::Pass, "{command}");
             assert_eq!(asked, Some(Budget::Light), "{command}");
         }

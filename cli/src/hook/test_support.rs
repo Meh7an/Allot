@@ -4,7 +4,7 @@ use std::cell::RefCell;
 
 use allot_client::ClientError;
 use allot_shared::{
-    api::{BindRequest, CallEndedRequest},
+    api::{AcquireRequest, AcquireResponse, BindRequest, CallEndedRequest, Verdict},
     types::{
         EndCause, Holder, JobProfile, Lease, LeaseId, LeaseKind, LeaseResize, LeaseState, NoticeId,
         ResizeCause, SessionKey,
@@ -16,6 +16,22 @@ use super::HookDaemon;
 
 pub const FIXTURE_SESSION: &str = "00000000-0000-4000-8000-000000000001";
 
+/// How the fake allotd answers a request for an automatic lease.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Acquire {
+    /// Grants the lease at once, tied to the call.
+    #[default]
+    Grants,
+    /// Queues it: there is no room.
+    Queues,
+    /// An allotd from before automatic leases: grants an explicit lease without the mark.
+    DropsTheMark,
+    /// Refuses it with this status.
+    Refuses(u16),
+    /// Takes too long to answer.
+    TimesOut,
+}
+
 /// Answers from fixed leases and notices and records what the hooks sent.
 #[derive(Debug, Default)]
 pub struct FakeDaemon {
@@ -26,6 +42,11 @@ pub struct FakeDaemon {
     /// Every call fails as if allotd were not running.
     pub down: bool,
     pub fail_bind: bool,
+    pub acquire: Acquire,
+    /// The lease ID the fake allotd gives a requested lease.
+    pub next_id: i64,
+    pub(in crate::hook) acquires: RefCell<Vec<AcquireRequest>>,
+    pub(in crate::hook) releases: RefCell<Vec<LeaseId>>,
     pub(in crate::hook) asked: RefCell<Vec<String>>,
     pub(in crate::hook) binds: RefCell<Vec<(LeaseId, BindRequest)>>,
     pub(in crate::hook) ends: RefCell<Vec<CallEndedRequest>>,
@@ -40,6 +61,16 @@ impl FakeDaemon {
 
     pub fn binds(&self) -> Vec<(LeaseId, BindRequest)> {
         self.binds.borrow().clone()
+    }
+
+    /// The requests for a lease, in order.
+    pub fn acquires(&self) -> Vec<AcquireRequest> {
+        self.acquires.borrow().clone()
+    }
+
+    /// The leases released, in order.
+    pub fn releases(&self) -> Vec<LeaseId> {
+        self.releases.borrow().clone()
     }
 
     /// The notices marked delivered, in order.
@@ -57,6 +88,53 @@ impl HookDaemon for FakeDaemon {
         self.up()?;
         self.asked.borrow_mut().push(session.0.clone());
         Ok(self.leases.clone())
+    }
+
+    fn acquire(&self, request: &AcquireRequest) -> allot_client::Result<AcquireResponse> {
+        self.up()?;
+        self.acquires.borrow_mut().push(request.clone());
+        let state = match self.acquire {
+            Acquire::Grants | Acquire::DropsTheMark => LeaseState::Active,
+            Acquire::Queues => LeaseState::Queued,
+            Acquire::Refuses(status) => {
+                return Err(ClientError::Http {
+                    status,
+                    message: "refused".into(),
+                });
+            }
+            Acquire::TimesOut => {
+                return Err(ClientError::Interrupted {
+                    url: "http://127.0.0.1:47823".into(),
+                    reason: "operation timed out".into(),
+                });
+            }
+        };
+        let granted = Lease {
+            holder: request.holder.clone(),
+            label: request.label.clone(),
+            cwd: request.cwd.clone().unwrap_or_default(),
+            granted_at_ms: Some(1_000),
+            automatic: request
+                .automatic
+                .clone()
+                .filter(|_| self.acquire != Acquire::DropsTheMark),
+            ..lease(self.next_id.max(1), state, cpu())
+        };
+        Ok(AcquireResponse {
+            lease: granted,
+            verdict: Verdict {
+                fits: state == LeaseState::Active,
+                reasons: Vec::new(),
+                wait_estimate_secs: None,
+                benchmark: None,
+            },
+        })
+    }
+
+    fn release(&self, id: LeaseId, _session: &SessionKey) -> allot_client::Result<()> {
+        self.up()?;
+        self.releases.borrow_mut().push(id);
+        Ok(())
     }
 
     fn bind(
@@ -106,6 +184,14 @@ impl HookDaemon for FakeDaemon {
 impl HookDaemon for &FakeDaemon {
     fn leases(&self, session: &SessionKey) -> allot_client::Result<Vec<Lease>> {
         (*self).leases(session)
+    }
+
+    fn acquire(&self, request: &AcquireRequest) -> allot_client::Result<AcquireResponse> {
+        (*self).acquire(request)
+    }
+
+    fn release(&self, id: LeaseId, session: &SessionKey) -> allot_client::Result<()> {
+        (*self).release(id, session)
     }
 
     fn bind(
