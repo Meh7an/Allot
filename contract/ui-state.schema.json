@@ -180,6 +180,13 @@
       "description": "The tool call an automatic lease is for.",
       "type": "object",
       "properties": {
+        "agent_id": {
+          "description": "Claude Code's ID for the subagent that made the call; `None` for the session's own turn.\nSubagents share their parent's session, so only this tells whose turn a lease belongs to.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "background_task_id": {
           "description": "Claude Code's ID for the background task the call left running (`backgroundTaskId`),\nonce the call's end reported one; `None` until then and for a call that ran to its end.",
           "type": [

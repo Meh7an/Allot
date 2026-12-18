@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use allot_core::sampler::RawProcess;
+use allot_core::{sampler::RawProcess, shell::CommandShell};
 use allot_shared::{
     api::{
         AcquireRequest, AcquireResponse, AnswerResponse, BenchmarkProgress, BindRequest,
@@ -1914,6 +1914,66 @@ async fn test_kill_terminates_only_the_bound_tree_and_leaves_a_notice() {
 }
 
 #[tokio::test]
+async fn test_kill_of_an_automatic_lease_ends_its_command_unless_that_is_a_guess() {
+    let daemon = Daemon::start().await;
+    let acquire = |tool_use_id: &'static str| {
+        let request = small_request(alice(), Some(AutomaticCall::new(tool_use_id)));
+        let request = daemon.post("/leases").json(&request);
+        async move {
+            let response = send(request).await.json::<AcquireResponse>().await;
+            response.unwrap().lease.id
+        }
+    };
+    let root_of = |id: LeaseId| {
+        let daemon = &daemon;
+        async move {
+            let leases = daemon.leases("?state=active").await;
+            let lease = leases.into_iter().find(|lease| lease.id == id).unwrap();
+            lease.bindings[0].root.map(|root| root.pid)
+        }
+    };
+    let command_shell = |helper: &Helper| RawProcess {
+        shell: Some(CommandShell::Fresh),
+        ..helper.as_child_of(ALICE_PID)
+    };
+    let first = acquire("toolu_a").await;
+    let mut command = Helper::spawn();
+    daemon.add_process(command_shell(&command));
+    eventually("the command's process", || async {
+        root_of(first).await == Some(command.pid())
+    })
+    .await;
+
+    // A second call let through now could have started the same process.
+    let second = acquire("toolu_b").await;
+    eventually("the process to belong to neither", || async {
+        root_of(first).await.is_none()
+    })
+    .await;
+    let response = daemon.kill(second).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let killed: KillResponse = response.json().await.unwrap();
+    assert!(killed.terminated.is_empty(), "{killed:?}");
+    assert!(killed.untouched_reason.is_some());
+    assert_eq!(killed.lease.end_cause, Some(EndCause::Killed));
+    assert!(command.child.try_wait().unwrap().is_none());
+
+    eventually("the process to be the first call's again", || async {
+        root_of(first).await == Some(command.pid())
+    })
+    .await;
+    let killed: KillResponse = daemon.kill(first).await.json().await.unwrap();
+    let terminated: Vec<u32> = killed
+        .terminated
+        .iter()
+        .map(|process| process.pid)
+        .collect();
+    assert_eq!(terminated, [command.pid()]);
+    command.exit_status();
+    daemon.stop().await;
+}
+
+#[tokio::test]
 async fn test_kill_terminates_the_tree_of_every_call_bound_to_the_lease() {
     let daemon = Daemon::start().await;
     let lease = daemon.acquire_build(alice(), 0).await.lease;
@@ -3083,7 +3143,7 @@ async fn test_acquire_with_an_automatic_call_stores_and_reports_it_and_acts_as_a
     let raw: Value = raw.json().await.unwrap();
     assert_eq!(raw["leases"][0]["automatic"]["tool_use_id"], "toolu_a");
 
-    // M1.1 changes nothing about how the lease lives: it keeps its heartbeat and its release.
+    // A heartbeat and a release do what they do for any lease.
     assert_eq!(
         daemon.heartbeat(lease.id, "alice").await.status(),
         StatusCode::OK
@@ -3145,6 +3205,7 @@ async fn test_acquire_refuses_an_automatic_request_that_cannot_be_matched_to_its
     let with_task = AutomaticCall {
         tool_use_id: "toolu_a".into(),
         background_task_id: Some("bash_7".into()),
+        agent_id: None,
     };
     let mut benchmark = small_request(alice(), Some(AutomaticCall::new("toolu_b")));
     benchmark.kind = LeaseKind::BenchmarkExclusive;

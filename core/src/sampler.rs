@@ -13,6 +13,8 @@ use allot_shared::{
     },
 };
 
+use crate::shell::CommandShell;
+
 /// Samples kept per rolling window; at one sample per second this covers the 60 s average.
 const WINDOW_CAPACITY: usize = 60;
 
@@ -78,6 +80,9 @@ pub struct RawProcess {
     /// Unix: the ID of the session the process belongs to (`getsid`), which it keeps when its
     /// parent exits and it is re-parented.
     pub session_id: Option<u32>,
+    /// The shell Claude Code started for a command, read from the command line; `None` for any
+    /// other process. Only known for the direct children of the tracked holders.
+    pub shell: Option<CommandShell>,
 }
 
 /// What ties a process to a session when its parent chain no longer reaches the session's
@@ -491,6 +496,7 @@ mod tests {
             usage: usage(cores, 100),
             job: None,
             session_id: None,
+            shell: None,
         }
     }
 

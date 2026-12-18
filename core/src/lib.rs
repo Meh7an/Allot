@@ -3,6 +3,7 @@
 
 pub mod admission;
 pub mod ancestry;
+pub mod automatic;
 pub mod benchmark;
 pub mod binding;
 pub mod classifier;
@@ -17,6 +18,7 @@ pub mod meter;
 pub mod process;
 pub mod resize;
 pub mod sampler;
+pub mod shell;
 #[cfg(test)]
 mod test_support;
 pub mod unleased;

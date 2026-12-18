@@ -139,7 +139,7 @@ mod tests {
     // End causes, lease bindings, and the meta table.
     const V0_2_MIGRATIONS: usize = 3;
     // Migrations after v0.2's, reverted first to reach the schema before it.
-    const LATER_MIGRATIONS: usize = 11;
+    const LATER_MIGRATIONS: usize = 12;
 
     #[derive(QueryableByName)]
     struct TableName {
@@ -302,9 +302,9 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let pool = open_pool(&dir.path().join("allot.db")).unwrap();
         let mut conn = pool.get().unwrap();
-        // The automatic call columns, the asked RAM columns, the lease peak column, then the RAM
-        // columns.
-        for _ in 0..4 {
+        // The automatic agent and call columns, the asked RAM columns, the lease peak column, then
+        // the RAM columns.
+        for _ in 0..5 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         sql_query(
@@ -340,7 +340,9 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let pool = open_pool(&dir.path().join("allot.db")).unwrap();
         let mut conn = pool.get().unwrap();
-        conn.revert_last_migration(MIGRATIONS).unwrap();
+        for _ in 0..2 {
+            conn.revert_last_migration(MIGRATIONS).unwrap();
+        }
         sql_query(
             "INSERT INTO leases (id, session_id, holder_pid, holder_pid_start_time, kind, state, \
              cores, ram_mb, gpu_pct, vram_mb, est_secs, label, requested_at_ms, granted_at_ms, \
@@ -373,7 +375,9 @@ mod tests {
         let plain = repo::get_lease(&mut conn, explicit).unwrap().unwrap();
         assert_eq!(plain.automatic, None);
 
-        conn.revert_last_migration(MIGRATIONS).unwrap();
+        for _ in 0..2 {
+            conn.revert_last_migration(MIGRATIONS).unwrap();
+        }
         run_migrations(&mut conn).unwrap();
         let after = repo::get_lease(&mut conn, id).unwrap().unwrap();
         assert_eq!(after.automatic, None);
@@ -403,8 +407,47 @@ mod tests {
             Some(AutomaticCall {
                 tool_use_id: "toolu_a".into(),
                 background_task_id: Some("task_1".into()),
+                agent_id: None,
             })
         );
+    }
+
+    #[test]
+    fn test_automatic_agent_is_stored_and_a_revert_keeps_the_call() {
+        let dir = TempDir::new().unwrap();
+        let pool = open_pool(&dir.path().join("allot.db")).unwrap();
+        let mut conn = pool.get().unwrap();
+        let call = AutomaticCall {
+            agent_id: Some("agent_1".into()),
+            ..AutomaticCall::new("toolu_a")
+        };
+        let draft = LeaseDraft {
+            automatic: Some(call.clone()),
+            ..sample_draft("s1", 1_000)
+        };
+        let id = repo::insert_lease(&mut conn, &draft).unwrap().id;
+        let stored = repo::get_lease(&mut conn, id).unwrap().unwrap().automatic;
+        assert_eq!(stored, Some(call));
+
+        conn.revert_last_migration(MIGRATIONS).unwrap();
+        run_migrations(&mut conn).unwrap();
+        let after = repo::get_lease(&mut conn, id).unwrap().unwrap().automatic;
+        assert_eq!(after, Some(AutomaticCall::new("toolu_a")));
+    }
+
+    #[test]
+    fn test_automatic_agent_without_a_call_is_refused_on_read() {
+        let dir = TempDir::new().unwrap();
+        let pool = open_pool(&dir.path().join("allot.db")).unwrap();
+        let mut conn = pool.get().unwrap();
+        let id = repo::insert_lease(&mut conn, &sample_draft("s1", 1_000))
+            .unwrap()
+            .id;
+        sql_query("UPDATE leases SET auto_agent_id = 'agent_1'")
+            .execute(&mut conn)
+            .unwrap();
+        let error = repo::get_lease(&mut conn, id).unwrap_err();
+        assert!(format!("{error:#}").contains("auto_agent_id"), "{error:#}");
     }
 
     #[test]
@@ -412,9 +455,9 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let pool = open_pool(&dir.path().join("allot.db")).unwrap();
         let mut conn = pool.get().unwrap();
-        // The automatic call, asked RAM, lease peak and RAM columns, the hold column, the resize
-        // table, the notices table, the guard column, then the binding table.
-        for _ in 0..9 {
+        // The automatic agent and call, asked RAM, lease peak and RAM columns, the hold column, the
+        // resize table, the notices table, the guard column, then the binding table.
+        for _ in 0..10 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         sql_query(
@@ -479,9 +522,9 @@ mod tests {
             4_300,
         );
         repo::set_bindings(&mut conn, id, &[call.clone(), guard]).unwrap();
-        // The automatic call, asked RAM, lease peak and RAM columns, the hold column, the resize
-        // table, the notices table, then the guard column.
-        for _ in 0..8 {
+        // The automatic agent and call, asked RAM, lease peak and RAM columns, the hold column, the
+        // resize table, the notices table, then the guard column.
+        for _ in 0..9 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         run_migrations(&mut conn).unwrap();
@@ -502,9 +545,9 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let pool = open_pool(&dir.path().join("allot.db")).unwrap();
         let mut conn = pool.get().unwrap();
-        // The automatic call, asked RAM, lease peak and RAM columns, the hold column, the resize
-        // table, then the notices table.
-        for _ in 0..7 {
+        // The automatic agent and call, asked RAM, lease peak and RAM columns, the hold column, the
+        // resize table, then the notices table.
+        for _ in 0..8 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         sql_query(
@@ -538,7 +581,7 @@ mod tests {
         assert_eq!(recent[1].delivered_at_ms, Some(4_300));
         repo::mark_notice_delivered(&mut conn, LeaseId(2), 7_000).unwrap();
 
-        for _ in 0..7 {
+        for _ in 0..8 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         let notified = sql_query("SELECT id, notified_at_ms FROM leases ORDER BY id")
@@ -578,9 +621,9 @@ mod tests {
         repo::resize_lease(&mut conn, id, &resize).unwrap();
         repo::end_lease(&mut conn, id, EndCause::Killed, 400_000, "killed").unwrap();
 
-        // The automatic call, asked RAM, lease peak and RAM columns, the hold column, then the
-        // resize table.
-        for _ in 0..6 {
+        // The automatic agent and call, asked RAM, lease peak and RAM columns, the hold column,
+        // then the resize table.
+        for _ in 0..7 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         let kinds: Vec<String> = sql_query("SELECT kind FROM notices ORDER BY id")
@@ -613,8 +656,9 @@ mod tests {
         repo::transition_lease(&mut conn, id, LeaseState::Active, 2_000, "granted").unwrap();
         repo::answer_resize(&mut conn, id, None, ResizeHold::Held, 3_000, false).unwrap();
 
-        // The automatic call, asked RAM, lease peak and RAM columns, then the hold column.
-        for _ in 0..5 {
+        // The automatic agent and call, asked RAM, lease peak and RAM columns, then the hold
+        // column.
+        for _ in 0..6 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         run_migrations(&mut conn).unwrap();

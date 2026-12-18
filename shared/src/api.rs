@@ -8,7 +8,7 @@ use crate::{
     stop::StoppedBy,
     types::{
         AutomaticCall, BoundProcess, EndCause, Holder, JobClass, JobProfile, JobRun, Lease,
-        LeaseKind, LeaseResize, LeaseState, NoiseReport, SessionKey, SessionUsage,
+        LeaseKind, LeaseResize, LeaseState, NoiseReport, SessionKey, SessionUsage, is_default,
     },
     ui::{Notice, SessionNotice},
 };
@@ -213,6 +213,10 @@ pub struct ReleaseResponse {
     /// across a daemon restart it does not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<NextReservation>,
+    /// Whether the lease is an automatic one that had ended before this release, as it does with
+    /// its command; `lease` then says how.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub already_ended: bool,
 }
 
 /// What one finished run used.
@@ -349,7 +353,8 @@ pub struct BindRequest {
 }
 
 /// Body of `POST /calls/ended`: the PostToolUse hook saw a tool call end, so its command
-/// starts nothing more. A call that left its command running is not reported.
+/// starts nothing more, and its automatic lease ends. A call that left its command running
+/// names its background task, and its automatic lease stays until that command is over.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallEndedRequest {
     /// The Claude session that made the call.
@@ -370,7 +375,8 @@ pub struct CallNotStartedRequest {
     /// The Claude session that made the call.
     pub session: SessionKey,
     /// Claude Code's ID for the tool call; `None` when the hook has none (Interrupt), which
-    /// means every call of the session that has not started its command.
+    /// means the session's own turn is over. Its automatic leases then end once none of their
+    /// commands runs. Those of a subagent, which may go on, do so only if a command ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_use_id: Option<String>,
 }
@@ -858,6 +864,7 @@ mod tests {
             noise: None,
             run: None,
             next: None,
+            already_ended: false,
         });
         let profile = sample_lease().profile;
         assert_json_round_trip(&ReleaseResponse {
@@ -877,6 +884,7 @@ mod tests {
                 profile,
                 reasons: vec!["cores 2.2 from p90 of 3 past run(s) plus 10% (declared 8.0)".into()],
             }),
+            already_ended: true,
         });
     }
 
@@ -887,10 +895,13 @@ mod tests {
             noise: None,
             run: None,
             next: None,
+            already_ended: false,
         })
         .unwrap();
         assert!(
-            json.get("run").is_none() && json.get("next").is_none(),
+            json.get("run").is_none()
+                && json.get("next").is_none()
+                && json.get("already_ended").is_none(),
             "{json}"
         );
         json.as_object_mut().unwrap().remove("noise");

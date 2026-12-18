@@ -13,6 +13,8 @@ mod macos;
 mod rates;
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 mod reads;
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
+mod shells;
 mod table;
 #[cfg(unix)]
 mod unix;

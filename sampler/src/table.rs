@@ -2,6 +2,8 @@
 //! against, and the current process's ancestry, which the CLI and MCP server use to find their
 //! Claude session. Linux threads are left out; sysinfo would list each as a process.
 
+use std::collections::HashMap;
+
 #[cfg(unix)]
 use allot_core::kill::Sessions;
 use allot_core::{
@@ -89,7 +91,33 @@ fn to_raw(process: &Process) -> RawProcess {
         usage: ResourceUsage::default(),
         job: None,
         session_id: unix_session(process),
+        shell: None,
     }
+}
+
+/// The command lines of the processes `pids`, by PID, without those the OS does not show.
+pub(crate) fn command_lines(pids: &[u32]) -> HashMap<u32, Vec<String>> {
+    let pids: Vec<Pid> = pids.iter().copied().map(Pid::from_u32).collect();
+    // A list of its own, so the sampler's keeps the CPU times it compares with.
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&pids),
+        true,
+        ProcessRefreshKind::nothing()
+            .with_cmd(UpdateKind::Always)
+            .without_tasks(),
+    );
+    pids.into_iter()
+        .filter_map(|pid| {
+            let args: Vec<String> = system
+                .process(pid)?
+                .cmd()
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            (!args.is_empty()).then_some((pid.as_u32(), args))
+        })
+        .collect()
 }
 
 /// This process followed by its ancestors, nearest first. Under Claude Code the parent is
@@ -145,6 +173,16 @@ mod tests {
         } else {
             assert_eq!(session_id, None);
         }
+    }
+
+    #[test]
+    fn test_command_lines_reads_the_arguments_of_the_named_processes_only() {
+        let own = std::process::id();
+        let lines = command_lines(&[own]);
+        assert_eq!(lines.len(), 1);
+        let args: Vec<String> = std::env::args().collect();
+        assert_eq!(lines[&own][1..], args[1..]);
+        assert!(command_lines(&[]).is_empty());
     }
 
     #[test]

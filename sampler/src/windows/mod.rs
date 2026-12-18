@@ -32,6 +32,8 @@ use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use crate::{
     cpu::{CpuTimes, ProcessTime},
+    shells::Shells,
+    table::command_lines,
     windows::{drives::Drives, exe::ExeCache, jobs::HolderJobs},
 };
 
@@ -61,6 +63,7 @@ pub struct SystemSampler {
     jobs: HolderJobs,
     /// The holder whose strict job each process runs in, by PID, as of the last refresh.
     job_members: HashMap<u32, (u32, u64)>,
+    shells: Shells,
 }
 
 #[derive(Debug)]
@@ -122,6 +125,7 @@ impl SystemSampler {
             start_times: HashMap::new(),
             jobs: HolderJobs::default(),
             job_members: HashMap::new(),
+            shells: Shells::default(),
         };
         sampler.refresh()?;
         Ok(sampler)
@@ -261,6 +265,7 @@ impl SystemSampler {
 impl Sampler for SystemSampler {
     fn track_holders(&mut self, holders: &[Holder]) {
         self.jobs.track(holders);
+        self.shells.track(holders);
     }
 
     fn set_strict_jobs(&mut self, strict: bool) {
@@ -273,7 +278,7 @@ impl Sampler for SystemSampler {
             Some(counters) => self.read_gpu(counters)?,
             None => GpuReading::default(),
         };
-        let processes = self
+        let mut processes: Vec<RawProcess> = self
             .system
             .processes()
             .values()
@@ -296,9 +301,11 @@ impl Sampler for SystemSampler {
                     },
                     job: self.job_members.get(&pid).copied(),
                     session_id: None,
+                    shell: None,
                 }
             })
             .collect();
+        self.shells.mark(&mut processes, command_lines);
         let taken_at_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))

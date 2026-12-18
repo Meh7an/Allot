@@ -24,6 +24,7 @@ use anyhow::Context;
 use tokio::sync::{mpsc, watch};
 
 use crate::{
+    automatic,
     db::repo,
     routes,
     state::{AppState, Latest, now_ms},
@@ -190,16 +191,20 @@ async fn ingest(
     if let Err(error) = rebind(state, &mut ledger).await {
         tracing::error!("persisting command bindings failed: {error:#}");
     }
-    if let Err(error) = resize_running(state, &mut ledger, &mut watches.resize).await {
-        tracing::error!("resizing leases failed: {error:#}");
-    }
-    let runs = match release_idle(state, &mut ledger, &mut watches.idle).await {
+    let mut runs = match follow_calls(state, &mut ledger).await {
         Ok(runs) => runs,
         Err(error) => {
-            tracing::error!("ending idle leases failed: {error:#}");
+            tracing::error!("following automatic leases failed: {error:#}");
             Vec::new()
         }
     };
+    if let Err(error) = resize_running(state, &mut ledger, &mut watches.resize).await {
+        tracing::error!("resizing leases failed: {error:#}");
+    }
+    match release_idle(state, &mut ledger, &mut watches.idle).await {
+        Ok(idle_runs) => runs.extend(idle_runs),
+        Err(error) => tracing::error!("ending idle leases failed: {error:#}"),
+    }
     state.scopes.retain(|id| {
         ledger
             .leases()
@@ -309,7 +314,8 @@ fn guarded_sessions(leases: &[Lease], table: &ProcessTable) -> HashMap<u32, Sess
 /// stayed idle for `leases.idle_release_secs`, and the quick leases still active after
 /// [`QUICK_OVERRUN_MS`], and returns their history rows to store. An idle lease's row ends
 /// when the session went idle, so the forgotten minutes do not count as run time; an overrun
-/// quick lease's row ends now, so history learns the command is not quick.
+/// quick lease's row ends now, so history learns the command is not quick. An automatic lease
+/// has none.
 async fn release_idle(
     state: &AppState,
     ledger: &mut Ledger,
@@ -326,6 +332,7 @@ async fn release_idle(
             &latest.snapshot,
             &latest.processes,
             Duration::from_secs(after_secs),
+            &ledger.held_while_idle(),
         )
         .into_iter()
         .map(|(id, since_ms)| {
@@ -350,7 +357,9 @@ async fn release_idle(
         state
             .with_db(move |conn| repo::end_lease(conn, id, EndCause::Expired, now, &reason))
             .await?;
-        if let Some(run) = &released.run {
+        // Whether an automatic lease's command ran, and to its end, is unknown here.
+        let run = released.run.as_ref();
+        if let Some(run) = run.filter(|_| released.lease.automatic.is_none()) {
             runs.push(routes::job_run(
                 state,
                 &released.lease,
@@ -417,8 +426,17 @@ async fn resize_running(
     Ok(())
 }
 
+/// Finds the commands of the active automatic leases in the latest sample and ends the leases
+/// whose command is over; returns their history rows to store.
+async fn follow_calls(state: &AppState, ledger: &mut Ledger) -> anyhow::Result<Vec<JobRun>> {
+    let Some(latest) = state.latest() else {
+        return Ok(Vec::new());
+    };
+    automatic::follow(state, ledger, &latest).await
+}
+
 /// Stores the root processes the latest sample shows for the commands bound to each active
-/// lease, and drops the commands that ended. A lease keeps its newest report even after its
+/// lease that is not automatic, and drops the commands that ended. A lease keeps its newest report even after its
 /// command ended, so a hook can still tell which lease covered the call.
 async fn rebind(state: &AppState, ledger: &mut Ledger) -> anyhow::Result<()> {
     let Some(latest) = state.latest() else {
@@ -433,12 +451,7 @@ async fn rebind(state: &AppState, ledger: &mut Ledger) -> anyhow::Result<()> {
             .find(|lease| lease.id == id)
             .map(|lease| lease.bindings.clone())
             .unwrap_or_default();
-        ledger.set_bindings(id, bindings.clone())?;
-        let granted_at_ms = ledger
-            .leases()
-            .iter()
-            .find(|lease| lease.id == id)
-            .and_then(|lease| lease.granted_at_ms);
+        let lease = ledger.set_bindings(id, bindings.clone())?;
         for (bound, root) in bindings
             .iter()
             .filter_map(|bound| Some((bound, bound.root?)))
@@ -449,12 +462,7 @@ async fn rebind(state: &AppState, ledger: &mut Ledger) -> anyhow::Result<()> {
             if !known {
                 tracing::info!(lease = id.0, pid = root.pid, "command process found");
                 // The lease's job, made at the grant, holds nothing an older shell does.
-                let started_ms = i64::try_from(root.start_time)
-                    .unwrap_or(i64::MAX)
-                    .saturating_mul(1_000);
-                if granted_at_ms.is_some_and(|granted| {
-                    started_ms < granted.saturating_sub(binding::START_TOLERANCE_MS)
-                }) {
+                if automatic::started_before_grant(lease, root) {
                     state.memory.doubt(id);
                 }
             }
@@ -467,6 +475,7 @@ async fn rebind(state: &AppState, ledger: &mut Ledger) -> anyhow::Result<()> {
 }
 
 /// The new bindings of each active lease of `leases` whose bindings `table` changes at `now_ms`.
+/// Automatic leases are left to [`automatic::follow`], though what they run is taken.
 ///
 /// Reports are resolved earliest first, and a root one takes is taken for the rest, so two
 /// reports a moment apart never bind the same process. Ended commands are dropped, except the
@@ -479,7 +488,7 @@ fn resolved_bindings(
     let mut reports: Vec<(usize, usize)> = leases
         .iter()
         .enumerate()
-        .filter(|(_, lease)| lease.state == LeaseState::Active)
+        .filter(|(_, lease)| lease.state == LeaseState::Active && lease.automatic.is_none())
         .flat_map(|(at, lease)| (0..lease.bindings.len()).map(move |nth| (at, nth)))
         .collect();
     reports.sort_by_key(|&(at, nth)| (leases[at].bindings[nth].bound_at_ms, at, nth));
@@ -504,7 +513,7 @@ fn resolved_bindings(
     leases
         .iter()
         .zip(outcomes)
-        .filter(|(lease, _)| lease.state == LeaseState::Active)
+        .filter(|(lease, _)| lease.state == LeaseState::Active && lease.automatic.is_none())
         .filter_map(|(lease, outcomes)| {
             let newest = lease.bindings.iter().rposition(|binding| !binding.guard);
             let next: Vec<LeaseBinding> = lease
@@ -547,6 +556,7 @@ mod tests {
             usage: ResourceUsage::default(),
             job: None,
             session_id: None,
+            shell: None,
         }
     }
 

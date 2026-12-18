@@ -5,6 +5,10 @@
 //! heartbeat while the session lives. Its reservation blocks every other session until the
 //! session ends, so the daemon ends it instead.
 //!
+//! Automatic leases are not forgotten, since the daemon ends each with its call. One may still
+//! wait for something that never comes, such as the end of a background command no sample saw, so
+//! they idle out too, except while they [hold on purpose](crate::ledger::Ledger::held_while_idle).
+//!
 //! Quick leases get the same treatment once they run far past what made them quick: they may
 //! start beside a waiting benchmark only because they end soon.
 
@@ -39,13 +43,15 @@ impl IdleWatch {
     /// A lease is idle while none of the commands bound to it runs or may still start, no shell
     /// that waited for one [may run it](binding::waiting_shell_may_run), and its holder's
     /// session stays below [`IDLE_CORES`] and [`IDLE_GPU_PCT`]. A lease no command was bound to
-    /// only needs the idle session. Any busy sample starts the wait over.
+    /// only needs the idle session, and so does an automatic one, unless `held` names it. Any
+    /// busy sample starts the wait over.
     pub fn observe(
         &mut self,
         leases: &[Lease],
         snapshot: &Snapshot,
         table: &ProcessTable,
         after: Duration,
+        held: &[LeaseId],
     ) -> Vec<(LeaseId, i64)> {
         let previous = std::mem::take(&mut self.since);
         if after.is_zero() {
@@ -58,10 +64,13 @@ impl IdleWatch {
             .iter()
             .filter(|lease| lease.state == LeaseState::Active)
         {
-            if binding::command_may_run(lease, leases, table, now_ms)
-                || binding::waiting_shell_may_run(lease, leases, table)
-                || !is_idle(&session_usage(lease, snapshot))
-            {
+            let command_may_run = if lease.automatic.is_some() {
+                held.contains(&lease.id)
+            } else {
+                binding::command_may_run(lease, leases, table, now_ms)
+                    || binding::waiting_shell_may_run(lease, leases, table)
+            };
+            if command_may_run || !is_idle(&session_usage(lease, snapshot)) {
                 continue;
             }
             let since = previous
@@ -98,7 +107,8 @@ fn is_idle(usage: &ResourceUsage) -> bool {
 pub const QUICK_OVERRUN_MS: i64 = 60_000;
 
 /// The active quick leases granted at least [`QUICK_OVERRUN_MS`] before `now_ms`. Low-impact
-/// leases are never cut short: they hold nothing back.
+/// leases are never cut short: they hold nothing back. Neither are automatic ones: they end with
+/// their command, and the run they record tells history by itself.
 pub fn quick_overruns(leases: &[Lease], now_ms: i64) -> Vec<LeaseId> {
     leases
         .iter()
@@ -107,6 +117,7 @@ pub fn quick_overruns(leases: &[Lease], now_ms: i64) -> Vec<LeaseId> {
                 && lease.kind == LeaseKind::Normal
                 && lease.profile.is_quick()
                 && !lease.profile.is_low_impact()
+                && lease.automatic.is_none()
                 && lease
                     .granted_at_ms
                     .is_some_and(|granted| now_ms.saturating_sub(granted) >= QUICK_OVERRUN_MS)
@@ -180,7 +191,7 @@ mod tests {
     ) -> Vec<(LeaseId, i64)> {
         let mut due = Vec::new();
         for at_ms in (from_ms..=to_ms).step_by(1_000) {
-            due = watch.observe(leases, &sample(at_ms, cores), table, AFTER);
+            due = watch.observe(leases, &sample(at_ms, cores), table, AFTER, &[]);
         }
         due
     }
@@ -191,7 +202,7 @@ mod tests {
         let leases = [lease(bound())];
         assert!(run(&mut watch, &leases, &table(true), 10_000, 60_000, 0.02).is_empty());
         assert!(run(&mut watch, &leases, &table(false), 61_000, 240_000, 0.02).is_empty());
-        let due = watch.observe(&leases, &sample(241_000, 0.02), &table(false), AFTER);
+        let due = watch.observe(&leases, &sample(241_000, 0.02), &table(false), AFTER, &[]);
         assert_eq!(due, [(LeaseId(1), 61_000)]);
     }
 
@@ -300,14 +311,14 @@ mod tests {
         leases[0].bindings.insert(0, ended);
         assert!(
             watch
-                .observe(&leases, &sample(0, 0.1), &table(true), AFTER)
+                .observe(&leases, &sample(0, 0.1), &table(true), AFTER, &[])
                 .is_empty()
         );
-        let due = watch.observe(&leases, &sample(180_000, 0.1), &table(true), AFTER);
+        let due = watch.observe(&leases, &sample(180_000, 0.1), &table(true), AFTER, &[]);
         assert!(due.is_empty());
-        let due = watch.observe(&leases, &sample(200_000, 0.1), &table(false), AFTER);
+        let due = watch.observe(&leases, &sample(200_000, 0.1), &table(false), AFTER, &[]);
         assert!(due.is_empty());
-        let due = watch.observe(&leases, &sample(380_000, 0.1), &table(false), AFTER);
+        let due = watch.observe(&leases, &sample(380_000, 0.1), &table(false), AFTER, &[]);
         assert_eq!(due, [(LeaseId(1), 200_000)]);
     }
 
@@ -329,9 +340,9 @@ mod tests {
         let leases = [lease(bound())];
         let ended = table(false);
         run(&mut watch, &leases, &ended, 20_000, 190_000, 0.1);
-        watch.observe(&leases, &sample(191_000, 6.0), &ended, AFTER);
+        watch.observe(&leases, &sample(191_000, 6.0), &ended, AFTER, &[]);
         assert!(run(&mut watch, &leases, &ended, 192_000, 371_000, 0.1).is_empty());
-        let due = watch.observe(&leases, &sample(372_000, 0.1), &ended, AFTER);
+        let due = watch.observe(&leases, &sample(372_000, 0.1), &ended, AFTER, &[]);
         assert_eq!(due, [(LeaseId(1), 192_000)]);
     }
 
@@ -355,7 +366,11 @@ mod tests {
                 taken_at_ms: at_ms,
                 ..busy_gpu.clone()
             };
-            assert!(watch.observe(&leases, &sample, &table, AFTER).is_empty());
+            assert!(
+                watch
+                    .observe(&leases, &sample, &table, AFTER, &[])
+                    .is_empty()
+            );
         }
     }
 
@@ -372,13 +387,13 @@ mod tests {
         let mut watch = IdleWatch::new();
         let leases = [lease(None)];
         run(&mut watch, &leases, &table(false), 0, 180_000, 0.0);
-        let again = watch.observe(&leases, &sample(181_000, 0.0), &table(false), AFTER);
+        let again = watch.observe(&leases, &sample(181_000, 0.0), &table(false), AFTER, &[]);
         assert_eq!(again, [(LeaseId(1), 0)]);
         let ended = Lease {
             state: LeaseState::Expired,
             ..lease(None)
         };
-        let gone = watch.observe(&[ended], &sample(182_000, 0.0), &table(false), AFTER);
+        let gone = watch.observe(&[ended], &sample(182_000, 0.0), &table(false), AFTER, &[]);
         assert!(gone.is_empty());
         assert!(watch.since.is_empty());
     }
@@ -398,7 +413,7 @@ mod tests {
             };
             assert!(
                 watch
-                    .observe(&leases, &sample, &table(false), AFTER)
+                    .observe(&leases, &sample, &table(false), AFTER, &[])
                     .is_empty()
             );
         }
@@ -409,7 +424,13 @@ mod tests {
         let mut watch = IdleWatch::new();
         let leases = [lease(None)];
         for at_ms in (0..=400_000).step_by(10_000) {
-            let due = watch.observe(&leases, &sample(at_ms, 0.0), &table(false), Duration::ZERO);
+            let due = watch.observe(
+                &leases,
+                &sample(at_ms, 0.0),
+                &table(false),
+                Duration::ZERO,
+                &[],
+            );
             assert!(due.is_empty());
         }
     }

@@ -417,6 +417,28 @@ pub fn restore_lease(
     })
 }
 
+/// Stores `call` as the tool call the automatic lease `id` is for: its background task once the
+/// call reported one, or the call that took the lease over. Returns `false` when no lease has
+/// `id`.
+///
+/// # Errors
+///
+/// Returns an error when the database write fails.
+pub fn set_automatic_call(
+    conn: &mut SqliteConnection,
+    id: LeaseId,
+    call: &AutomaticCall,
+) -> anyhow::Result<bool> {
+    let updated = diesel::update(leases::table.find(id.0))
+        .set((
+            leases::auto_tool_use_id.eq(&call.tool_use_id),
+            leases::auto_task_id.eq(call.background_task_id.as_deref()),
+            leases::auto_agent_id.eq(call.agent_id.as_deref()),
+        ))
+        .execute(conn)?;
+    Ok(updated == 1)
+}
+
 /// Stores `bindings` as every command lease `id` covers, replacing those stored before.
 /// Returns `false` when no lease has `id`.
 ///

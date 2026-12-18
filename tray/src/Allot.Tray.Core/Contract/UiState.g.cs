@@ -433,6 +433,12 @@ public sealed record ActiveJob
 public sealed record AutomaticCall
 {
     /// <summary>
+    /// Claude Code's ID for the subagent that made the call; <c>null</c> for the session's own turn.
+    /// Subagents share their parent's session, so only this tells whose turn a lease belongs to.
+    /// </summary>
+    public string? AgentId { get; init; }
+
+    /// <summary>
     /// Claude Code's ID for the background task the call left running (<c>backgroundTaskId</c>),
     /// once the call's end reported one; <c>null</c> until then and for a call that ran to its end.
     /// </summary>

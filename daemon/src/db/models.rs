@@ -49,6 +49,7 @@ pub(super) struct LeaseRow {
     asked_ram_mb: Option<i64>,
     auto_tool_use_id: Option<String>,
     auto_task_id: Option<String>,
+    auto_agent_id: Option<String>,
 }
 
 impl TryFrom<LeaseRow> for Lease {
@@ -117,7 +118,7 @@ impl TryFrom<LeaseRow> for Lease {
                 })
                 .transpose()?,
             isolation: None,
-            automatic: automatic_call(row.auto_tool_use_id, row.auto_task_id)?,
+            automatic: automatic_call(row.auto_tool_use_id, row.auto_task_id, row.auto_agent_id)?,
         })
     }
 }
@@ -148,6 +149,7 @@ pub(super) struct NewLeaseRow<'a> {
     min_ram_mb: Option<i64>,
     asked_ram_mb: i64,
     auto_tool_use_id: Option<&'a str>,
+    auto_agent_id: Option<&'a str>,
 }
 
 impl<'a> NewLeaseRow<'a> {
@@ -180,6 +182,10 @@ impl<'a> NewLeaseRow<'a> {
                 .automatic
                 .as_ref()
                 .map(|call| call.tool_use_id.as_str()),
+            auto_agent_id: draft
+                .automatic
+                .as_ref()
+                .and_then(|call| call.agent_id.as_deref()),
         })
     }
 }
@@ -701,18 +707,26 @@ fn optional_column<T: TryFrom<i64>>(value: Option<i64>, column: &str) -> anyhow:
     value.map(|value| from_column(value, column)).transpose()
 }
 
-/// The call of an automatic lease from its two columns; a task with no call is corrupt.
+/// The call of an automatic lease from its three columns; a task or an agent with no call is
+/// corrupt.
 fn automatic_call(
     tool_use_id: Option<String>,
-    task_id: Option<String>,
+    background_task_id: Option<String>,
+    agent_id: Option<String>,
 ) -> anyhow::Result<Option<AutomaticCall>> {
-    match (tool_use_id, task_id) {
-        (Some(tool_use_id), background_task_id) => Ok(Some(AutomaticCall {
+    match (tool_use_id, &background_task_id, &agent_id) {
+        (Some(tool_use_id), ..) => Ok(Some(AutomaticCall {
             tool_use_id,
             background_task_id,
+            agent_id,
         })),
-        (None, None) => Ok(None),
-        (None, Some(_)) => bail!("leases.auto_task_id is set but leases.auto_tool_use_id is not"),
+        (None, None, None) => Ok(None),
+        (None, Some(_), _) => {
+            bail!("leases.auto_task_id is set but leases.auto_tool_use_id is not")
+        }
+        (None, None, Some(_)) => {
+            bail!("leases.auto_agent_id is set but leases.auto_tool_use_id is not")
+        }
     }
 }
 

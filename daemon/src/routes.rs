@@ -11,12 +11,12 @@ use allot_core::{
 };
 use allot_shared::{
     api::{
-        AcquireRequest, AcquireResponse, BindRequest, CallEndedRequest, CanFitRequest,
-        DeliveredResponse, GuardRequest, HealthResponse, HeartbeatResponse, HistoryResponse,
-        HistoryRunsQuery, HistoryRunsResponse, KillResponse, KilledProcess, LeaseOwner, LeaseQuery,
-        LeasesResponse, NextReservation, NoticesResponse, ProfileSpec, RegisterSessionRequest,
-        ReleaseResponse, RemoveResponse, RunReport, SessionNoticesResponse, SessionsResponse,
-        ShutdownRequest, UnkilledProcess, Verdict, WaitRequest,
+        AcquireRequest, AcquireResponse, BindRequest, CanFitRequest, DeliveredResponse,
+        GuardRequest, HealthResponse, HeartbeatResponse, HistoryResponse, HistoryRunsQuery,
+        HistoryRunsResponse, KillResponse, KilledProcess, LeaseOwner, LeaseQuery, LeasesResponse,
+        NextReservation, NoticesResponse, ProfileSpec, RegisterSessionRequest, ReleaseResponse,
+        RemoveResponse, RunReport, SessionNoticesResponse, SessionsResponse, ShutdownRequest,
+        UnkilledProcess, Verdict, WaitRequest,
     },
     config::{Config, ResizePin, Sizing},
     stop::StopRecord,
@@ -43,6 +43,7 @@ use tokio::sync::watch;
 
 use crate::{
     answers,
+    automatic::{self, HookWait},
     db::repo::{self, LeaseDraft},
     error::AppError,
     scopes, settings,
@@ -90,7 +91,9 @@ pub fn router(state: AppState) -> Router {
         .route("/leases/{id}/heartbeat", post(heartbeat))
         .route("/leases/{id}/wait", post(wait))
         .route("/leases/{id}/bind", post(bind))
-        .route("/calls/ended", post(call_ended))
+        .route("/calls/ended", post(automatic::call_ended))
+        .route("/calls/not-started", post(automatic::call_not_started))
+        .route("/calls/stopped", post(automatic::calls_stopped))
         .route("/leases/{id}/guard", post(guard))
         .route("/leases/{id}/kill", post(kill))
         .route("/leases/{id}/remove", post(remove))
@@ -447,7 +450,7 @@ async fn acquire(
     State(state): State<AppState>,
     Json(mut request): Json<AcquireRequest>,
 ) -> Result<Json<AcquireResponse>, AppError> {
-    check_automatic(&request)?;
+    automatic::check_request(&request)?;
     let resolved = resolve_profile(
         &state.settings().config,
         &request.profile,
@@ -481,8 +484,11 @@ async fn acquire(
         LeaseKind::BenchmarkExclusive => estimate.profile.cores,
         _ => start_minimum(resolved.min_cores, &estimate.profile),
     };
+    // Nobody can tell Claude in time to narrow the command of an automatic lease, so its RAM is
+    // never cut, whatever its class allows.
     let min_ram_mb = match request.kind {
         LeaseKind::BenchmarkExclusive => None,
+        _ if request.automatic.is_some() => None,
         _ => start_minimum_ram(resolved.min_ram_mb, &estimate.profile),
     };
     state.connect(request.holder.clone()).await;
@@ -510,6 +516,7 @@ async fn acquire(
         .with_db(move |conn| repo::insert_lease(conn, &draft))
         .await?;
     let id = lease.id;
+    let hook = lease.automatic.is_some().then(|| HookWait::new(&state, id));
     let requested = Requested {
         declared: resolved.profile,
         lowering,
@@ -524,33 +531,11 @@ async fn acquire(
     }
     let Json(mut response) =
         wait_for_grant(&state, id, &session, request.wait_timeout_secs, changes).await?;
+    if let Some(hook) = hook {
+        response = hook.answer(response).await?;
+    }
     response.verdict.reasons.splice(0..0, estimate.reasons);
     Ok(Json(response))
-}
-
-/// Refuses a request that marks itself automatic with a call that cannot be matched later.
-/// An automatic lease is for one command of a recognised class, so a benchmark is no case for
-/// it, and a call that has only just been asked for has no background task.
-fn check_automatic(request: &AcquireRequest) -> Result<(), AppError> {
-    let Some(call) = &request.automatic else {
-        return Ok(());
-    };
-    if call.tool_use_id.trim().is_empty() {
-        return Err(AppError::Validation(
-            "an automatic lease names the tool call it is for".to_owned(),
-        ));
-    }
-    if call.background_task_id.is_some() {
-        return Err(AppError::Validation(
-            "a request for an automatic lease has no background task yet".to_owned(),
-        ));
-    }
-    if request.kind == LeaseKind::BenchmarkExclusive {
-        return Err(AppError::Validation(
-            "a benchmark lease is never automatic".to_owned(),
-        ));
-    }
-    Ok(())
 }
 
 /// Keeps waiting for a queued lease, which keeps its place. Answers at once for a lease
@@ -674,6 +659,7 @@ async fn release(
     let id = LeaseId(id);
     let now = now_ms();
     let mut ledger = state.ledger.lock().await;
+    let mut ended_before = false;
     let finished = match ledger.release(id, &owner.session, now) {
         Ok(released) => {
             let transition = Transition {
@@ -681,6 +667,7 @@ async fn release(
                 to: LeaseState::Released,
                 reason: "released by holder".to_owned(),
                 shrunk_to: None,
+                call: None,
             };
             state.persist(&[transition], now).await?;
             state.notify_changes();
@@ -690,7 +677,10 @@ async fn release(
                 .run
                 .map(|run| job_run(&state, &released.lease, &run, EndCause::Released, now))
         }
-        Err(LedgerError::NotFound(_)) => None,
+        Err(LedgerError::NotFound(_)) => {
+            ended_before = true;
+            None
+        }
         Err(error) => return Err(error.into()),
     };
     drop(ledger);
@@ -705,6 +695,7 @@ async fn release(
         store_job_run(&state, job).await;
     }
     let lease = stored_lease(&state, id, &owner.session).await?;
+    let already_ended = ended_before && lease.automatic.is_some();
     let next = match requested.filter(|_| run.is_some()) {
         Some(requested) => next_reservation(&state, &lease, requested).await,
         None => None,
@@ -714,6 +705,7 @@ async fn release(
         noise,
         run,
         next,
+        already_ended,
     }))
 }
 
@@ -749,7 +741,8 @@ async fn next_reservation(
 }
 
 /// Records that the PreToolUse hook let a command run under an active lease, beside the other
-/// commands bound to it. The command's process tree is found on later samples.
+/// commands bound to it. The command's process tree is found on later samples. An automatic
+/// lease whose hook stopped waiting becomes this call's.
 async fn bind(
     State(state): State<AppState>,
     Path(id): Path<i64>,
@@ -762,23 +755,11 @@ async fn bind(
         ));
     }
     let id = LeaseId(id);
-    let binding = LeaseBinding {
-        tool_use_id: request.tool_use_id,
-        bound_at_ms: now_ms(),
-        root: None,
-        guard: false,
-        ended: false,
-    };
+    let binding = LeaseBinding::of_call(request.tool_use_id, now_ms());
     let tool_use_id = binding.tool_use_id.clone();
     let mut ledger = state.ledger.lock().await;
-    let (holder, profile, granted_at_ms, bindings) = match ledger.bind(id, &owner.session, binding)
-    {
-        Ok(lease) => (
-            lease.holder.clone(),
-            lease.profile,
-            lease.granted_at_ms.unwrap_or(lease.requested_at_ms),
-            lease.bindings.clone(),
-        ),
+    let lease = match ledger.bind(id, &owner.session, binding) {
+        Ok(lease) => lease.clone(),
         Err(LedgerError::NotFound(_)) => {
             drop(ledger);
             stored_lease(&state, id, &owner.session).await?;
@@ -787,25 +768,17 @@ async fn bind(
         Err(error) => return Err(error.into()),
     };
     // Written under the ledger lock, so a sample's rebind cannot overwrite a newer report.
-    state
-        .with_db(move |conn| repo::set_bindings(conn, id, &bindings))
-        .await?;
+    automatic::store_call(&state, &lease).await?;
     drop(ledger);
-    scopes::follow_command(&state, id, granted_at_ms, &holder, profile);
+    // The scope takes the first shell that starts, which may be another command's. Such a guess
+    // must not decide what an automatic lease measures and kills.
+    if lease.automatic.is_none() {
+        let granted_at_ms = lease.granted_at_ms.unwrap_or(lease.requested_at_ms);
+        scopes::follow_command(&state, id, granted_at_ms, &lease.holder, lease.profile);
+    }
     let command = clipped(request.command.unwrap_or_default(), MAX_LABEL_CHARS);
     tracing::info!(lease = id.0, tool_use_id, command, "command reported");
     Ok(StatusCode::NO_CONTENT)
-}
-
-/// Records that a tool call ended, as the PostToolUse hook reports it: a binding of the call
-/// that has no root yet takes none.
-async fn call_ended(
-    State(state): State<AppState>,
-    Json(request): Json<CallEndedRequest>,
-) -> StatusCode {
-    let mut ledger = state.ledger.lock().await;
-    ledger.end_call(&request.session, &request.tool_use_id);
-    StatusCode::NO_CONTENT
 }
 
 /// Records that `allot guard` is about to run a command under an active lease as a child of
@@ -991,8 +964,19 @@ fn plan_kills(
     let mut plans = Vec::new();
     let mut hard = None;
     let mut soft = KillRefusal::NotBound;
-    let detached = KillPlan::detached(lease, ledger.leases(), &latest.processes, protected.clone());
-    plans.extend(detached);
+    // What left the tree is told from other commands by time alone, which is not enough while
+    // an automatic lease shares its session: nothing says which of them started it.
+    let is_guess = lease.automatic.is_some()
+        && ledger.leases().iter().any(|other| {
+            other.id != lease.id
+                && other.state == LeaseState::Active
+                && other.holder.session == lease.holder.session
+        });
+    if !is_guess {
+        let detached =
+            KillPlan::detached(lease, ledger.leases(), &latest.processes, protected.clone());
+        plans.extend(detached);
+    }
     for binding in &lease.bindings {
         match KillPlan::new(binding, &latest.processes, protected.clone()) {
             Ok(plan) => plans.push(plan),
@@ -1168,7 +1152,7 @@ pub(crate) async fn untracked(state: &AppState, id: LeaseId) -> AppError {
     }
 }
 
-async fn ended_lease(state: &AppState, id: LeaseId) -> Result<Lease, AppError> {
+pub(crate) async fn ended_lease(state: &AppState, id: LeaseId) -> Result<Lease, AppError> {
     Ok(state
         .with_db(move |conn| repo::get_lease(conn, id))
         .await?
@@ -1287,7 +1271,7 @@ async fn is_queued(state: &AppState, id: LeaseId) -> bool {
 }
 
 /// Why `lease` runs or waits, from the ledger while it tracks the lease.
-async fn lease_verdict(state: &AppState, lease: &Lease) -> Verdict {
+pub(crate) async fn lease_verdict(state: &AppState, lease: &Lease) -> Verdict {
     let explained = {
         let ledger = state.ledger.lock().await;
         state

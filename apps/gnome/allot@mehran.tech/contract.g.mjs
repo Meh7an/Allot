@@ -249,6 +249,9 @@
  * The tool call an automatic lease is for.
  *
  * @typedef {object} AutomaticCall
+ * @property {string | null} agent_id
+ *   Claude Code's ID for the subagent that made the call; `null` for the session's own turn.
+ *   Subagents share their parent's session, so only this tells whose turn a lease belongs to.
  * @property {string | null} background_task_id
  *   Claude Code's ID for the background task the call left running (`backgroundTaskId`),
  *   once the call's end reported one; `null` until then and for a call that ran to its end.
@@ -1839,6 +1842,7 @@ const TYPES = {
   },
   AutomaticCall: {
     fields: {
+      agent_id: { type: "string", nullable: true, absent: null },
       background_task_id: { type: "string", nullable: true, absent: null },
       tool_use_id: { type: "string" },
     },

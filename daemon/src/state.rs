@@ -436,6 +436,9 @@ impl Shared {
                     if let Some(granted) = &transition.shrunk_to {
                         repo::shrink_lease(conn, transition.id, granted)?;
                     }
+                    if let Some(call) = &transition.call {
+                        repo::set_bindings(conn, transition.id, std::slice::from_ref(call))?;
+                    }
                     repo::transition_lease(
                         conn,
                         transition.id,

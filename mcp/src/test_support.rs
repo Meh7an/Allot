@@ -381,6 +381,7 @@ impl DaemonApi for MockDaemon {
                 quiet_at_start: true,
             });
             Ok(ReleaseResponse {
+                already_ended: !ran && lease.automatic.is_some(),
                 lease: lease.clone(),
                 noise,
                 run: ran.then_some(RunReport {

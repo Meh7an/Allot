@@ -2,6 +2,7 @@
 //! HTTP API that serves them, with a D-Bus interface for the GNOME extension on Linux.
 
 mod answers;
+mod automatic;
 #[cfg(target_os = "linux")]
 pub mod bus;
 pub mod db;

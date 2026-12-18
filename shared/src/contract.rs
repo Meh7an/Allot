@@ -1138,6 +1138,7 @@ fn kill_scenarios() -> [(&'static str, KillResponse); 2] {
             automatic: Some(AutomaticCall {
                 tool_use_id: "toolu_01Kq7ZpX3mV9".into(),
                 background_task_id: Some("bgq7k2m1x".into()),
+                agent_id: Some("a7f3c91d2e".into()),
             }),
             ..killed_lease()
         },

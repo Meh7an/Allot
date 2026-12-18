@@ -5,7 +5,9 @@ use std::collections::HashMap;
 
 use allot_shared::types::Holder;
 
-use crate::{ancestry::ProcessNode, ledger::ProcessLiveness, sampler::RawProcess};
+use crate::{
+    ancestry::ProcessNode, ledger::ProcessLiveness, sampler::RawProcess, shell::CommandShell,
+};
 
 /// How long before its time stamp a sample's process list may have been read. A sampler stamps a
 /// sample once it has also read memory, drives and GPUs, so the list can be older than its stamp
@@ -18,6 +20,8 @@ pub struct ProcessTable {
     nodes: HashMap<u32, ProcessNode>,
     /// The holder, by PID and start time, whose strict job each process runs in (Windows).
     jobs: HashMap<u32, (u32, u64)>,
+    /// The shells Claude Code started for commands, by PID.
+    shells: HashMap<u32, CommandShell>,
     /// By PID and start time of a holder's child, when the first work earlier samples saw of it
     /// started, as [`crate::work::WorkWatch`] noted.
     earlier_work: HashMap<(u32, u64), u64>,
@@ -46,6 +50,10 @@ impl ProcessTable {
             jobs: processes
                 .iter()
                 .filter_map(|process| Some((process.pid, process.job?)))
+                .collect(),
+            shells: processes
+                .iter()
+                .filter_map(|process| Some((process.pid, process.shell?)))
                 .collect(),
             earlier_work: HashMap::new(),
             taken_at_ms: None,
@@ -91,6 +99,11 @@ impl ProcessTable {
     /// The holder, by PID and start time, whose strict job `pid` runs in.
     pub fn job_of(&self, pid: u32) -> Option<(u32, u64)> {
         self.jobs.get(&pid).copied()
+    }
+
+    /// The shell Claude Code started for a command as `pid`, if it is one.
+    pub fn shell_of(&self, pid: u32) -> Option<CommandShell> {
+        self.shells.get(&pid).copied()
     }
 
     /// Whether `pid` was running and started at `start_time`, which rules out a reused PID.
@@ -162,6 +175,7 @@ mod tests {
             usage: ResourceUsage::default(),
             job: None,
             session_id: None,
+            shell: None,
         }
     }
 

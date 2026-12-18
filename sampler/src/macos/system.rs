@@ -7,7 +7,10 @@ use std::{
 };
 
 use allot_core::sampler::{RawProcess, RawSample, Sampler};
-use allot_shared::{Error, Result, types::ResourceUsage};
+use allot_shared::{
+    Error, Result,
+    types::{Holder, ResourceUsage},
+};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use crate::{
@@ -21,6 +24,8 @@ use crate::{
         value::Entry,
     },
     reads::ProcessReads,
+    shells::Shells,
+    table::command_lines,
 };
 
 const BYTES_PER_MB: u64 = 1024 * 1024;
@@ -39,6 +44,7 @@ const GPU_PERIOD: Duration = Duration::from_millis(1_500);
 pub struct SystemSampler {
     system: System,
     reads: ProcessReads,
+    shells: Shells,
     /// Physical footprint per PID as of its last read, where macOS gives it.
     footprints: HashMap<u32, u64>,
     drives: Drives,
@@ -62,6 +68,7 @@ impl SystemSampler {
         let mut sampler = Self {
             system: System::new(),
             reads: ProcessReads::default(),
+            shells: Shells::default(),
             footprints: HashMap::new(),
             drives: Drives::new(),
             gpu_times: GpuTimes::default(),
@@ -120,12 +127,16 @@ impl SystemSampler {
 }
 
 impl Sampler for SystemSampler {
+    fn track_holders(&mut self, holders: &[Holder]) {
+        self.shells.track(holders);
+    }
+
     fn sample(&mut self) -> Result<RawSample> {
         self.refresh();
         let memory = memory::read()
             .map_err(|error| Error::Sampler(format!("reading VM statistics: {error}")))?;
         let gpu = &self.gpu;
-        let processes = self
+        let mut processes: Vec<RawProcess> = self
             .system
             .processes()
             .values()
@@ -150,9 +161,11 @@ impl Sampler for SystemSampler {
                     },
                     job: None,
                     session_id: process.session_id().map(Pid::as_u32),
+                    shell: None,
                 }
             })
             .collect();
+        self.shells.mark(&mut processes, command_lines);
         let taken_at_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))

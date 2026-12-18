@@ -81,6 +81,10 @@ fn queued_next_step(verdict: &Verdict) -> &'static str {
     }
 }
 
+/// The note of a release that came after an automatic lease ended by itself.
+const ALREADY_ENDED: &str =
+    "Allot took this lease for one command and had already ended it. Nothing needs doing.";
+
 /// What `release_lease` reports: the lease, what its run used and what the next run would
 /// reserve, plus the noise report of a benchmark.
 #[derive(Debug, Serialize)]
@@ -363,7 +367,8 @@ impl<C: DaemonApi> AllotServer<C> {
             .await
             .map_err(|e| e.to_string())?;
         self.held.remove(id);
-        let note = stopped_note(response.lease.end_cause);
+        let note = stopped_note(response.lease.end_cause)
+            .or_else(|| response.already_ended.then(|| ALREADY_ENDED.to_owned()));
         self.mark_told(id, response.lease.end_cause).await;
         to_json(&ReleaseOutcome {
             lease: response.lease,
@@ -520,7 +525,10 @@ fn to_json<T: Serialize>(value: &T) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use allot_shared::{api::ResizeAnswer, types::SessionKey};
+    use allot_shared::{
+        api::ResizeAnswer,
+        types::{AutomaticCall, SessionKey},
+    };
     use serde_json::Value;
 
     use super::*;
@@ -807,6 +815,20 @@ mod tests {
         );
         assert_eq!(daemon.delivered(), [LeaseId(1)]);
         assert!(server.held.ids().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_release_of_an_automatic_lease_that_ended_says_so() {
+        let (server, daemon) = server_with(MockDaemon::default());
+        let automatic = Some(AutomaticCall::new("toolu_a"));
+        daemon.add_lease(Lease {
+            automatic,
+            ..lease(1, holder("me"), LeaseState::Released)
+        });
+        daemon.add_lease(lease(2, holder("me"), LeaseState::Released));
+        let release = |lease_id| server.release_lease(Parameters(ReleaseParams { lease_id }));
+        assert_eq!(json(release(1).await)["note"], ALREADY_ENDED);
+        assert!(json(release(2).await).get("note").is_none());
     }
 
     #[tokio::test]

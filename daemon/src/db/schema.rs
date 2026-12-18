@@ -103,6 +103,7 @@ diesel::table! {
         asked_ram_mb -> Nullable<BigInt>,
         auto_tool_use_id -> Nullable<Text>,
         auto_task_id -> Nullable<Text>,
+        auto_agent_id -> Nullable<Text>,
     }
 }
 

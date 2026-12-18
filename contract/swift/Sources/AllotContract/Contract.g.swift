@@ -380,6 +380,10 @@ public struct ActiveJob: Codable, Sendable, Equatable {
 
 /// The tool call an automatic lease is for.
 public struct AutomaticCall: Codable, Sendable, Equatable {
+    /// Claude Code's ID for the subagent that made the call; `nil` for the session's own turn.
+    /// Subagents share their parent's session, so only this tells whose turn a lease belongs to.
+    public let agentId: String?
+
     /// Claude Code's ID for the background task the call left running (`backgroundTaskId`),
     /// once the call's end reported one; `nil` until then and for a call that ran to its end.
     public let backgroundTaskId: String?
@@ -388,6 +392,7 @@ public struct AutomaticCall: Codable, Sendable, Equatable {
     public let toolUseId: String
 
     private enum CodingKeys: String, CodingKey {
+        case agentId = "agent_id"
         case backgroundTaskId = "background_task_id"
         case toolUseId = "tool_use_id"
     }

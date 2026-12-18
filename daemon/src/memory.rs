@@ -201,6 +201,7 @@ mod tests {
             usage: ResourceUsage::default(),
             job,
             session_id: None,
+            shell: None,
         }])
     }
 

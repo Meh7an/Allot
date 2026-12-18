@@ -315,7 +315,12 @@ pub(crate) fn may_have_waited(node: &ProcessNode, report_ms: i64) -> bool {
 ///
 /// A binding still pending after [`REBIND_WINDOW_MS`] does not count: it waits for a shell that
 /// may never be handed the command, and [`waiting_shell_may_run`] sees one that was.
+///
+/// Of an automatic lease only a root that runs counts: [`crate::automatic`] finds it.
 pub fn command_may_run(lease: &Lease, leases: &[Lease], table: &ProcessTable, now_ms: i64) -> bool {
+    if lease.automatic.is_some() {
+        return root_runs(lease, table);
+    }
     lease.bindings.iter().any(|binding| {
         let claims = Claims::of(leases, lease, binding);
         match resolve(binding, &lease.holder, table, now_ms, &claims) {
@@ -331,6 +336,9 @@ pub fn command_may_run(lease: &Lease, leases: &[Lease], table: &ProcessTable, no
 /// Whether a command bound to `lease`, one of `leases`, has a running root at `now_ms`; one
 /// that may still start does not count.
 pub fn command_runs(lease: &Lease, leases: &[Lease], table: &ProcessTable, now_ms: i64) -> bool {
+    if lease.automatic.is_some() {
+        return root_runs(lease, table);
+    }
     lease.bindings.iter().any(|binding| {
         let claims = Claims::of(leases, lease, binding);
         matches!(
@@ -338,6 +346,15 @@ pub fn command_runs(lease: &Lease, leases: &[Lease], table: &ProcessTable, now_m
             BindOutcome::Bound(_)
         )
     })
+}
+
+/// Whether a process bound to `lease` runs, without looking for one.
+fn root_runs(lease: &Lease, table: &ProcessTable) -> bool {
+    lease
+        .bindings
+        .iter()
+        .filter_map(|binding| binding.root)
+        .any(|root| table.is_running(root.pid, root.start_time))
 }
 
 /// Whether a shell of `lease`'s holder that [`resolve`] cannot tie to a report may be running
@@ -422,7 +439,7 @@ pub fn started_before(node: &ProcessNode, cutoff_ms: i64) -> bool {
 }
 
 /// [`started_before`] for a start time in seconds.
-fn predates(start_time: u64, cutoff_ms: i64) -> bool {
+pub(crate) fn predates(start_time: u64, cutoff_ms: i64) -> bool {
     seconds_to_ms(start_time) < cutoff_ms.saturating_sub(START_TOLERANCE_MS)
 }
 
@@ -437,7 +454,7 @@ fn start_ms(node: &ProcessNode) -> i64 {
     seconds_to_ms(node.start_time)
 }
 
-fn seconds_to_ms(seconds: u64) -> i64 {
+pub(crate) fn seconds_to_ms(seconds: u64) -> i64 {
     i64::try_from(seconds)
         .unwrap_or(i64::MAX)
         .saturating_mul(1_000)

@@ -370,8 +370,7 @@ impl Client {
     }
 
     /// `POST /calls/not-started`: the command of the tool call `request.tool_use_id`, or of any
-    /// call of the session without one, will never start. The daemon has no such route yet, so
-    /// a caller must expect 404.
+    /// call of the interrupted turn without one, will never start.
     ///
     /// # Errors
     ///
@@ -384,8 +383,7 @@ impl Client {
     }
 
     /// `POST /calls/stopped`: a turn of the session or of one subagent ended, with the
-    /// background tasks still running. The daemon has no such route yet, so a caller must
-    /// expect 404.
+    /// background tasks still running.
     ///
     /// # Errors
     ///

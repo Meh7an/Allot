@@ -162,5 +162,6 @@ pub(crate) fn raw_process(
         usage: ResourceUsage::default(),
         job: None,
         session_id: None,
+        shell: None,
     }
 }

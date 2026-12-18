@@ -70,6 +70,7 @@ fn machine() -> RawSample {
             usage: ResourceUsage::default(),
             job: None,
             session_id: None,
+            shell: None,
         }],
         gpus: vec![],
         drives: vec![],
@@ -437,32 +438,42 @@ async fn test_client_sends_an_automatic_call_and_reads_it_back() {
 }
 
 #[tokio::test]
-async fn test_client_end_signals_meet_the_routes_this_daemon_has() {
+async fn test_client_end_signals_reach_the_daemon() {
     let daemon = Daemon::start().await;
     let client = daemon.client();
     let session = holder().session;
-    // The route that exists takes the new field and answers as before.
+    let request = AcquireRequest {
+        automatic: Some(AutomaticCall::new("toolu_01Client")),
+        ..build_request(0)
+    };
+    let id = client.acquire(&request).await.unwrap().lease.id;
     let ended = CallEndedRequest {
         session: session.clone(),
         tool_use_id: "toolu_01Client".into(),
         background_task_id: Some("bash_7".into()),
     };
     client.end_call(&ended).await.unwrap();
-    // The daemon gains these routes in M1.2; until then a caller gets the 404 an older daemon
-    // gives, which every hook ignores.
+    let left = client.leases(&LeaseQuery::default()).await.unwrap();
+    let call = left[0].automatic.as_ref().unwrap();
+    assert_eq!(call.background_task_id.as_deref(), Some("bash_7"));
     let not_started = CallNotStartedRequest {
         session: session.clone(),
         tool_use_id: None,
     };
-    let error = client.call_not_started(&not_started).await.unwrap_err();
-    assert_eq!(error.status(), Some(404));
+    client.call_not_started(&not_started).await.unwrap();
     let stop = StopRequest {
-        session,
+        session: session.clone(),
         agent_id: None,
         background_task_ids: vec!["bash_7".into()],
     };
-    let error = client.calls_stopped(&stop).await.unwrap_err();
-    assert_eq!(error.status(), Some(404));
+    client.calls_stopped(&stop).await.unwrap();
+    let ended = CallEndedRequest {
+        background_task_id: None,
+        ..ended
+    };
+    client.end_call(&ended).await.unwrap();
+    let released = client.release(id, &session).await.unwrap();
+    assert!(released.already_ended);
     daemon.stop().await;
 }
 

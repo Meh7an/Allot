@@ -676,14 +676,19 @@ pub struct AutomaticCall {
     /// once the call's end reported one; `None` until then and for a call that ran to its end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_task_id: Option<String>,
+    /// Claude Code's ID for the subagent that made the call; `None` for the session's own turn.
+    /// Subagents share their parent's session, so only this tells whose turn a lease belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
 }
 
 impl AutomaticCall {
-    /// A call that has not reported a background task.
+    /// A call of the session's own turn that has not reported a background task.
     pub fn new(tool_use_id: impl Into<String>) -> Self {
         Self {
             tool_use_id: tool_use_id.into(),
             background_task_id: None,
+            agent_id: None,
         }
     }
 }
@@ -931,6 +936,18 @@ pub struct LeaseBinding {
 }
 
 impl LeaseBinding {
+    /// The report of the tool call `tool_use_id` at `bound_at_ms`, whose command has not been
+    /// found yet.
+    pub fn of_call(tool_use_id: impl Into<String>, bound_at_ms: i64) -> Self {
+        Self {
+            tool_use_id: tool_use_id.into(),
+            bound_at_ms,
+            root: None,
+            guard: false,
+            ended: false,
+        }
+    }
+
     /// The binding `allot guard` reports for its own `process`, at `bound_at_ms`.
     pub fn guard(process: BoundProcess, bound_at_ms: i64) -> Self {
         Self {
@@ -1148,6 +1165,7 @@ mod tests {
         let call = AutomaticCall {
             tool_use_id: "toolu_01".into(),
             background_task_id: Some("bash_7".into()),
+            agent_id: Some("agent_1".into()),
         };
         let lease = Lease {
             automatic: Some(call),

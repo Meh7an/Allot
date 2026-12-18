@@ -25,6 +25,10 @@
 //! A low-impact one ([`JobProfile::is_low_impact`]) runs beside a benchmark at any stage and
 //! never counts toward its drain. A quick one ([`JobProfile::is_quick`]) may start while a
 //! waiting benchmark still drains longer leases, so it ends before the drain does.
+//!
+//! An automatic lease, taken by the hook for one tool call, is granted like any other, but is tied
+//! to that call at its grant and needs no heartbeat while active: the caller ends it when
+//! [`Ledger::observe_calls`] or a hook's report says so ([`crate::automatic`]).
 
 use allot_shared::{
     api::{BenchmarkProgress, REASON_BEYOND_LEASES, Verdict},
@@ -38,8 +42,10 @@ use allot_shared::{
 
 use crate::{
     admission::{self, Extra, Minimum, RAM_STEP_MB, Room, Running},
+    automatic::{CallChanges, Calls},
     benchmark::{Quiet, QuietLimits, QuietWindow},
     meter::{MeteredRun, RunMeter, ScopeUsage},
+    process::ProcessTable,
 };
 
 /// The config values the ledger works with, with times in milliseconds.
@@ -101,6 +107,9 @@ pub struct Transition {
     pub reason: String,
     /// The profile a grant shrank the lease to; `None` when it keeps all it asked for.
     pub shrunk_to: Option<JobProfile>,
+    /// The report of its tool call that the grant of an automatic lease came with; `None` for
+    /// any other transition.
+    pub call: Option<LeaseBinding>,
 }
 
 /// Requests the ledger refuses.
@@ -129,6 +138,9 @@ pub enum LedgerError {
     /// its reservation.
     #[error("lease {} cannot be resized to that size", .0.0)]
     NotResizable(LeaseId),
+    /// The lease is automatic, and is for another tool call.
+    #[error("lease {} was taken automatically and covers only its own tool call", .0.0)]
+    OtherCall(LeaseId),
 }
 
 /// A lease its holder ended, with what it measured while it was active.
@@ -166,6 +178,8 @@ pub struct Ledger {
     quiet: QuietWindow,
     /// One per active lease.
     meters: Vec<RunMeter>,
+    /// One per automatic lease.
+    calls: Calls,
 }
 
 #[derive(Debug, Clone)]
@@ -229,6 +243,7 @@ impl Ledger {
             leases: Vec::new(),
             quiet: QuietWindow::default(),
             meters: Vec::new(),
+            calls: Calls::default(),
         }
     }
 
@@ -265,6 +280,7 @@ impl Ledger {
         if self.leases.iter().any(|tracked| tracked.id == lease.id) {
             return Err(LedgerError::AlreadyTracked(lease.id));
         }
+        self.calls.track(&lease);
         self.leases.push(lease);
         Ok(())
     }
@@ -273,7 +289,8 @@ impl Ledger {
     /// the back of the queue, so restore leases oldest first. Its heartbeat deadline moves to
     /// at least one TTL from `now_ms`, which gives the holder time to reach the new daemon; a
     /// dead holder is reaped on the next tick. An active lease gets no meter: the samples from
-    /// before the restart are gone, so its run is not recorded.
+    /// before the restart are gone, so its run is not recorded. A queued automatic lease lost the
+    /// hook that waited for it, so it is open to the next call that claims it.
     ///
     /// # Errors
     ///
@@ -288,6 +305,7 @@ impl Ledger {
         }
         let fresh_deadline = now_ms.saturating_add(self.settings.heartbeat_ttl_ms);
         lease.expires_at_ms = lease.expires_at_ms.max(fresh_deadline);
+        self.calls.restore(&lease, now_ms);
         self.leases.push(lease);
         Ok(&self.leases[self.leases.len() - 1])
     }
@@ -318,9 +336,14 @@ impl Ledger {
     /// Records a command an active lease covers, beside those reported earlier. A report for
     /// the same tool call replaces its earlier one.
     ///
+    /// An automatic lease covers one call only. A report of that call changes nothing, and one of
+    /// another call is taken only while the lease waits for a call to claim it, which
+    /// [`Ledger::hand_over`] explains; the lease is then that call's.
+    ///
     /// # Errors
     ///
-    /// [`LedgerError::NotFound`], [`LedgerError::NotOwner`], or [`LedgerError::NotActive`].
+    /// [`LedgerError::NotFound`], [`LedgerError::NotOwner`], [`LedgerError::NotActive`], or
+    /// [`LedgerError::OtherCall`] for an automatic lease and a guard or a call it is not for.
     pub fn bind(
         &mut self,
         id: LeaseId,
@@ -332,6 +355,19 @@ impl Ledger {
         if lease.state != LeaseState::Active {
             return Err(LedgerError::NotActive(id));
         }
+        if let Some(call) = &mut lease.automatic {
+            let unclaimed = self.calls.is_unclaimed(id);
+            if binding.guard || (!unclaimed && call.tool_use_id != binding.tool_use_id) {
+                return Err(LedgerError::OtherCall(id));
+            }
+            if unclaimed {
+                call.tool_use_id.clone_from(&binding.tool_use_id);
+                lease.bindings = vec![binding];
+                follow_tree(lease);
+                self.calls.claim(id);
+            }
+            return Ok(lease);
+        }
         match lease
             .bindings
             .iter_mut()
@@ -340,24 +376,125 @@ impl Ledger {
             Some(bound) => *bound = binding,
             None => lease.bindings.push(binding),
         }
-        // Windows leaves it unset, which the wire reads as its process tree, so its output
-        // stays as it was before other OSes reported isolation.
-        if cfg!(unix) && lease.isolation.is_none() {
-            lease.isolation = Some(LeaseIsolation {
-                kind: IsolationKind::Tree,
-                scope: None,
-                limits: EnforcedLimits::default(),
-            });
-        }
+        follow_tree(lease);
         Ok(lease)
     }
 
-    /// Marks the reports of the tool call `tool_use_id` on `session`'s active leases as ended.
-    pub fn end_call(&mut self, session: &SessionKey, tool_use_id: &str) {
-        let held = self
+    /// Leaves the queued automatic lease `id` to whichever tool call claims it, for when the
+    /// hook stops waiting and blocks its call. Claude then waits for the lease itself and runs the
+    /// command again, as another call. Returns `false`, changing nothing, when the lease is not
+    /// queued any more: it was granted in time, or has ended.
+    pub fn hand_over(&mut self, id: LeaseId) -> bool {
+        let queued = self
             .leases
-            .iter_mut()
-            .filter(|lease| lease.state == LeaseState::Active && lease.holder.session == *session);
+            .iter()
+            .any(|lease| lease.id == id && lease.state == LeaseState::Queued);
+        if queued {
+            self.calls.hand_over(id);
+        }
+        queued
+    }
+
+    /// The active automatic lease of `session` for the tool call `tool_use_id`, to end now that
+    /// the call is over.
+    pub fn lease_of_call(&self, session: &SessionKey, tool_use_id: &str) -> Option<LeaseId> {
+        self.calls.lease_of(&self.leases, session, tool_use_id)
+    }
+
+    /// Records that the tool call `tool_use_id` of `session` left its command running as the
+    /// background task `task_id`, so its automatic lease stays until that command is over.
+    /// Returns the lease, or `None` when no active automatic lease is for the call.
+    pub fn call_left_running(
+        &mut self,
+        session: &SessionKey,
+        tool_use_id: &str,
+        task_id: &str,
+        now_ms: i64,
+    ) -> Option<&Lease> {
+        let id = self.lease_of_call(session, tool_use_id)?;
+        let lease = self.leases.iter_mut().find(|lease| lease.id == id)?;
+        lease.automatic.as_mut()?.background_task_id = Some(task_id.to_owned());
+        // What looked like its command before may have been another's.
+        for binding in &mut lease.bindings {
+            binding.root = None;
+        }
+        self.calls.left_running(id, now_ms);
+        Some(lease)
+    }
+
+    /// Records that the tool call `tool_use_id` of `session` never started its command, and
+    /// returns its automatic lease when that ends at once.
+    pub fn call_not_started(
+        &mut self,
+        session: &SessionKey,
+        tool_use_id: &str,
+        now_ms: i64,
+    ) -> Option<LeaseId> {
+        let id = self.lease_of_call(session, tool_use_id)?;
+        self.calls.never_started(id, now_ms).then_some(id)
+    }
+
+    /// Records that the user interrupted `session`. The automatic leases this ends come with a
+    /// later [`Ledger::observe_calls`].
+    pub fn interrupted(&mut self, session: &SessionKey, now_ms: i64) {
+        self.calls.interrupted(&self.leases, session, now_ms);
+    }
+
+    /// Records that a turn of `session`, or of its subagent `agent_id`, ended with the background
+    /// tasks `tasks` still running. The automatic leases this ends come with a later
+    /// [`Ledger::observe_calls`].
+    pub fn turn_ended(
+        &mut self,
+        session: &SessionKey,
+        agent_id: Option<&str>,
+        tasks: &[String],
+        now_ms: i64,
+    ) {
+        self.calls
+            .turn_ended(&self.leases, session, agent_id, tasks, now_ms);
+    }
+
+    /// Looks for the commands of the active automatic leases in `table`, puts the root processes
+    /// it finds on them, and says which leases the caller should [`Ledger::end`].
+    pub fn observe_calls(&mut self, table: &ProcessTable, now_ms: i64) -> CallChanges {
+        let changes = self.calls.observe(&self.leases, table, now_ms);
+        for (id, root) in &changes.roots {
+            let report = self
+                .leases
+                .iter_mut()
+                .find(|lease| lease.id == *id)
+                .and_then(|lease| lease.bindings.first_mut());
+            if let Some(report) = report {
+                report.root = *root;
+            }
+        }
+        changes
+    }
+
+    /// The active automatic leases that keep their reservation while their session is idle: their
+    /// command may wait for a permission, or is known to run.
+    pub fn held_while_idle(&self) -> Vec<LeaseId> {
+        self.active()
+            .iter()
+            .map(|lease| lease.id)
+            .filter(|&id| self.calls.holds_while_idle(id))
+            .collect()
+    }
+
+    /// When the command of the automatic lease `id` started, as far as a sample saw it, in
+    /// milliseconds since the Unix epoch. Read it before the lease ends.
+    pub fn command_start_ms(&self, id: LeaseId) -> Option<i64> {
+        self.calls.command_start_ms(id)
+    }
+
+    /// Marks the reports of the tool call `tool_use_id` on `session`'s active leases as ended.
+    /// An automatic lease ends with its call instead, see [`Ledger::lease_of_call`].
+    pub fn end_call(&mut self, session: &SessionKey, tool_use_id: &str) {
+        let held = self.leases.iter_mut().filter(|lease| {
+            lease.state == LeaseState::Active
+                && lease.automatic.is_none()
+                && lease.holder.session == *session
+        });
         for binding in held.flat_map(|lease| &mut lease.bindings) {
             if binding.tool_use_id == tool_use_id && !binding.guard {
                 binding.ended = true;
@@ -657,6 +794,15 @@ impl Ledger {
             lease.state = LeaseState::Active;
             lease.granted_at_ms = Some(now_ms);
             lease.profile = profile;
+            let call = lease
+                .automatic
+                .as_ref()
+                .filter(|_| !self.calls.is_unclaimed(id))
+                .map(|call| LeaseBinding::of_call(&call.tool_use_id, now_ms));
+            if let Some(call) = &call {
+                lease.bindings = vec![call.clone()];
+                follow_tree(lease);
+            }
             let is_benchmark = lease.kind == LeaseKind::BenchmarkExclusive;
             let quiet_at_start = matches!(quiet, Some(Quiet::Quiet(_)));
             self.meters.push(RunMeter::start(
@@ -675,6 +821,7 @@ impl Ledger {
                 to: LeaseState::Active,
                 reason,
                 shrunk_to: note.map(|_| profile),
+                call,
             });
         }
         self.mark_overlaps();
@@ -828,6 +975,7 @@ impl Ledger {
         lease.state = state;
         lease.end_cause = cause;
         lease.ended_at_ms = Some(now_ms);
+        self.calls.retain(&self.leases);
         let run = self
             .meters
             .iter()
@@ -843,7 +991,7 @@ impl Ledger {
             let gone = !liveness.is_alive(&lease.holder) && liveness.covers(lease.requested_at_ms);
             let reason = if gone {
                 "holder process exited".to_owned()
-            } else if now_ms >= lease.expires_at_ms {
+            } else if now_ms >= lease.expires_at_ms && !lives_without_heartbeat(lease) {
                 format!("no heartbeat for {ttl_secs}s")
             } else {
                 return true;
@@ -853,12 +1001,14 @@ impl Ledger {
                 to: LeaseState::Expired,
                 reason,
                 shrunk_to: None,
+                call: None,
             });
             false
         });
         let leases = &self.leases;
         self.meters
             .retain(|meter| leases.iter().any(|lease| lease.id == meter.lease_id()));
+        self.calls.retain(leases);
         transitions
     }
 
@@ -1126,6 +1276,25 @@ impl Ledger {
         let room = Room::measure(snapshot, &active, self.settings.headroom_pct);
         admission::wait_estimate_secs(room, &running, profile, minimum, now_ms)
             .filter(|&secs| secs > 0)
+    }
+}
+
+/// Whether `lease` needs no heartbeat: nobody sends one for an automatic lease, whose command
+/// the daemon watches itself once it is granted.
+fn lives_without_heartbeat(lease: &Lease) -> bool {
+    lease.automatic.is_some() && lease.state == LeaseState::Active
+}
+
+/// Records that the command of `lease` is followed by its process tree, unless it is isolated
+/// otherwise already. Windows leaves it unset, which the wire reads as the process tree, so its
+/// output stays as it was before other OSes reported isolation.
+fn follow_tree(lease: &mut Lease) {
+    if cfg!(unix) && lease.isolation.is_none() {
+        lease.isolation = Some(LeaseIsolation {
+            kind: IsolationKind::Tree,
+            scope: None,
+            limits: EnforcedLimits::default(),
+        });
     }
 }
 
@@ -2101,6 +2270,7 @@ mod tests {
             to: LeaseState::Expired,
             reason: "no heartbeat for 60s".into(),
             shrunk_to: None,
+            call: None,
         });
         assert_eq!(transitions, expired);
         assert!(ledger.leases().is_empty());
@@ -2133,6 +2303,7 @@ mod tests {
             to: LeaseState::Expired,
             reason: "holder process exited".into(),
             shrunk_to: None,
+            call: None,
         };
         assert_eq!(transitions[0], reaped);
         assert_eq!(granted(&transitions), [2]);
