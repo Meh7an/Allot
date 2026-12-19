@@ -1916,8 +1916,8 @@ async fn test_kill_terminates_only_the_bound_tree_and_leaves_a_notice() {
 #[tokio::test]
 async fn test_kill_of_an_automatic_lease_ends_its_command_unless_that_is_a_guess() {
     let daemon = Daemon::start().await;
-    let acquire = |tool_use_id: &'static str| {
-        let request = small_request(alice(), Some(AutomaticCall::new(tool_use_id)));
+    let acquire = |holder: Holder, tool_use_id: &'static str| {
+        let request = small_request(holder, Some(AutomaticCall::new(tool_use_id)));
         let request = daemon.post("/leases").json(&request);
         async move {
             let response = send(request).await.json::<AcquireResponse>().await;
@@ -1932,24 +1932,30 @@ async fn test_kill_of_an_automatic_lease_ends_its_command_unless_that_is_a_guess
             lease.bindings[0].root.map(|root| root.pid)
         }
     };
-    let command_shell = |helper: &Helper| RawProcess {
-        shell: Some(CommandShell::Fresh),
-        ..helper.as_child_of(ALICE_PID)
-    };
-    let first = acquire("toolu_a").await;
+    // Both calls are let through before the process starts, so either could have started it,
+    // however slowly this test runs: start times are whole seconds.
+    let first = acquire(alice(), "toolu_a").await;
+    let second = acquire(alice(), "toolu_b").await;
+    let other = acquire(bob(), "toolu_c").await;
     let mut command = Helper::spawn();
-    daemon.add_process(command_shell(&command));
-    eventually("the command's process", || async {
-        root_of(first).await == Some(command.pid())
+    let shell = Some(CommandShell::Fresh);
+    daemon.add_process(RawProcess {
+        shell,
+        ..command.as_child_of(ALICE_PID)
+    });
+    // A sample that shows bob's command, added last, shows alice's too.
+    let bobs = RawProcess {
+        parent_pid: Some(BOB_PID),
+        shell,
+        ..process(9_001, command.start_time)
+    };
+    daemon.add_process(bobs);
+    eventually("a sample with both commands", || async {
+        root_of(other).await == Some(9_001)
     })
     .await;
-
-    // A second call let through now could have started the same process.
-    let second = acquire("toolu_b").await;
-    eventually("the process to belong to neither", || async {
-        root_of(first).await.is_none()
-    })
-    .await;
+    assert_eq!(root_of(first).await, None);
+    assert_eq!(root_of(second).await, None);
     let response = daemon.kill(second).await;
     assert_eq!(response.status(), StatusCode::OK);
     let killed: KillResponse = response.json().await.unwrap();
@@ -1958,7 +1964,7 @@ async fn test_kill_of_an_automatic_lease_ends_its_command_unless_that_is_a_guess
     assert_eq!(killed.lease.end_cause, Some(EndCause::Killed));
     assert!(command.child.try_wait().unwrap().is_none());
 
-    eventually("the process to be the first call's again", || async {
+    eventually("the process to be the first call's", || async {
         root_of(first).await == Some(command.pid())
     })
     .await;
