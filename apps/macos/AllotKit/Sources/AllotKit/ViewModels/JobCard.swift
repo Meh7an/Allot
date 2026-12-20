@@ -56,6 +56,20 @@ public struct JobCard: Sendable, Equatable {
     /// The chip is the solid purple Benchmark chip.
     public internal(set) var isBenchmark: Bool
 
+    /// The hook took the lease for one Claude command: the Auto chip shows beside the class
+    /// chip.
+    public internal(set) var isAutomatic = false
+
+    /// The text of the Auto chip.
+    public static let autoChip = "Auto"
+
+    /// The Auto chip's tooltip.
+    public static let autoTooltip =
+        "Automatic lease: Allot took it for this one Claude command and ends it with the command"
+
+    /// What VoiceOver says for the Auto chip.
+    public static let autoName = "Automatic lease"
+
     /// The semibold start of the detail line (`Stopped`, `Removed`, `Finished`); empty
     /// otherwise.
     public internal(set) var strong = ""
@@ -122,7 +136,8 @@ public struct JobCard: Sendable, Equatable {
         stop: StopView? = nil,
         answer: AnswerView? = nil
     ) -> JobCard {
-        let card = activeCard(job, nowMs: nowMs, lastKnown: lastKnown, stop: stop, answer: answer)
+        var card = activeCard(job, nowMs: nowMs, lastKnown: lastKnown, stop: stop, answer: answer)
+        card.isAutomatic = job.lease.automatic != nil
         guard card.isBenchmark else {
             return card
         }
@@ -169,8 +184,9 @@ public struct JobCard: Sendable, Equatable {
         stop: StopView? = nil,
         othersActive: Bool = false
     ) -> JobCard {
-        let card = queuedCard(
+        var card = queuedCard(
             job, nowMs: nowMs, afterBenchmark: afterBenchmark, lastKnown: lastKnown, stop: stop)
+        card.isAutomatic = job.lease.automatic != nil
         guard card.isBenchmark else {
             return card
         }

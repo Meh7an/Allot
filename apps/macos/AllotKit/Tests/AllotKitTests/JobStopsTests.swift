@@ -238,4 +238,36 @@ private let ended = StopResult(ended: true, text: "", endedAtMs: Handoff.nowMs)
 
         #expect(stops.views.isEmpty)
     }
+
+    /// Cargo was an automatic lease when the panel last saw it, and ended released with `reason`.
+    private func automaticCargoReleased(_ reason: String) throws -> StopView? {
+        let stops = JobStops(now: TestClock().source)
+        stops.observe(
+            try Edit.state(try Handoff.state(run: ["cargo", "py"], wait: ["npm"])) {
+                Edit.lease(&$0, "active", 0) { $0["automatic"] = ["tool_use_id": "toolu_01"] }
+            })
+        let state = try Edit.state(try Handoff.state(run: ["py"], wait: ["npm"])) {
+            Edit.ended(&$0, lease: cargo, cause: "released", reason: reason)
+        }
+
+        stops.observe(state)
+        return stops.views[cargo]
+    }
+
+    @Test(arguments: ["its command ended", "released by holder", ""])
+    func automaticLeaseReleasedAfterItsCommandRanStillFinishes(reason: String) throws {
+        let view = try automaticCargoReleased(reason)
+
+        #expect(view?.kind == .finished)
+        #expect(view?.message == "")
+    }
+
+    @Test(arguments: ["its command never started", "the turn that ran its command is over"])
+    func automaticLeaseWhoseCommandDidNotRunIsEndedByAllotdWithTheReason(reason: String) throws {
+        let view = try automaticCargoReleased(reason)
+
+        #expect(view?.kind == .endedByAllotd)
+        #expect(view?.phase == .ended)
+        #expect(view?.message == reason)
+    }
 }

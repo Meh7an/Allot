@@ -1,3 +1,5 @@
+import { AUTO_NAME } from "./job-card.js";
+
 /** @import { DriveRow, MeterRow } from "./resources-view.js" */
 /** @import { JobRow, PanelSnapshot } from "./snapshot.js" */
 /** @import { UpdateView } from "./update-view.js" */
@@ -32,6 +34,7 @@ export function cardDescription(row) {
     session.usage,
     row.command,
     card.chip,
+    card.isAutomatic ? AUTO_NAME : "",
     detailText(row),
     card.time,
   ]

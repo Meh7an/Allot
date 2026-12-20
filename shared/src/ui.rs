@@ -469,6 +469,44 @@ mod tests {
     }
 
     #[test]
+    fn test_automatic_lease_reaches_a_panel_on_the_job_s_own_lease() {
+        let mut state = crate::contract::busy();
+        let call = crate::types::AutomaticCall::new("toolu_01");
+        state.active[0].lease.automatic = Some(call.clone());
+        state.queue[0].lease.automatic = Some(call);
+
+        let value = serde_json::to_value(&state).unwrap();
+
+        assert_eq!(
+            value["active"][0]["lease"]["automatic"]["tool_use_id"],
+            "toolu_01"
+        );
+        assert_eq!(
+            value["queue"][0]["lease"]["automatic"]["tool_use_id"],
+            "toolu_01"
+        );
+        assert!(value["active"][1]["lease"].get("automatic").is_none());
+        let back: UiState = serde_json::from_value(value).unwrap();
+        assert_eq!(back, state);
+    }
+
+    #[test]
+    fn test_ui_state_from_an_older_allotd_has_no_automatic_lease() {
+        let mut value = serde_json::to_value(crate::contract::busy()).unwrap();
+        for job in value["active"].as_array_mut().unwrap() {
+            job["lease"].as_object_mut().unwrap().remove("automatic");
+        }
+        for job in value["queue"].as_array_mut().unwrap() {
+            job["lease"].as_object_mut().unwrap().remove("automatic");
+        }
+
+        let state: UiState = serde_json::from_value(value).unwrap();
+
+        assert!(state.active.iter().all(|job| job.lease.automatic.is_none()));
+        assert!(state.queue.iter().all(|job| job.lease.automatic.is_none()));
+    }
+
+    #[test]
     fn test_gpu_meter_schema_defaults_match_the_rust_defaults() {
         let schema = schemars::schema_for!(GpuMeter);
         let properties = &schema.as_value()["properties"];

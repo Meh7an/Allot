@@ -3,6 +3,7 @@
 import { cardDescription, driveDescription, driveName, meterName, } from "./shared/accessible-text.js";
 import { barMove } from "./shared/bar-move.js";
 import { QUIET_TICKS } from "./shared/benchmark-status.js";
+import { AUTO_CHIP, AUTO_NAME, AUTO_TOOLTIP } from "./shared/job-card.js";
 /** @import { BenchmarkStep } from "./shared/benchmark-status.js" */
 /** @import { JobCard } from "./shared/job-card.js" */
 /** @import { DriveRow, MeterRow } from "./shared/resources-view.js" */
@@ -51,7 +52,7 @@ const GONE_ROW = {
     spark: [],
     activity: "",
 };
-export { QUIET_TICKS, cardDescription, driveDescription, driveName, meterName };
+export { AUTO_CHIP, AUTO_NAME, AUTO_TOOLTIP, QUIET_TICKS, cardDescription, driveDescription, driveName, meterName };
 /** The tile, command and chip of an ended job. */
 export const ENDED_OPACITY = 0.5;
 // Kirigami.Units.longDuration at Plasma's default animation speed.

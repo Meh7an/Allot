@@ -295,7 +295,9 @@ public sealed class JobStops(TimeProvider time)
             var ended = state.Ended.FirstOrDefault(end => end.LeaseId == lease.Id);
             StopKind? kind = ended?.Cause switch
             {
-                EndCause.Released => StopKind.Finished,
+                EndCause.Released => RanToItsEnd(lease, ended.Reason)
+                    ? StopKind.Finished
+                    : StopKind.EndedByRhd,
                 EndCause.Killed => StopKind.KilledOutside,
                 EndCause.Expired => StopKind.EndedByRhd,
                 _ => null,
@@ -313,6 +315,14 @@ public sealed class JobStops(TimeProvider time)
             };
         }
     }
+
+    // Released ends a command that ran: its holder released the lease or allotd saw the command
+    // end. An automatic lease also ends Released when its command never started or its turn was
+    // interrupted, and then allotd's reason says so instead of a green Finished.
+    private static bool RanToItsEnd(Lease lease, string reason) =>
+        lease.Automatic is null
+        || reason.Length == 0
+        || reason is "its command ended" or "released by holder";
 
     private static Held? Find(UiState? state, long lease)
     {

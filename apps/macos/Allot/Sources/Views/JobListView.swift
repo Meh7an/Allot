@@ -386,6 +386,10 @@ private struct JobCardView: View {
                         .opacity(endedOpacity)
                     ClassChip(card: card)
                         .opacity(endedOpacity)
+                    if card.isAutomatic {
+                        AutoChip()
+                            .opacity(endedOpacity)
+                    }
                     CardActionView(id: job.id, card: card, actions: actions)
                 }
                 .frame(minHeight: 32)
@@ -438,6 +442,21 @@ private struct ClassChip: View {
             Capsule().fill(card.isBenchmark ? Tokens.benchmark : Tokens.chip))
         .fixedSize()
         .help(card.chipTooltip)
+    }
+}
+
+/// The Auto chip of an automatic lease, in the class chip's own look.
+private struct AutoChip: View {
+    var body: some View {
+        Text(JobCard.autoChip)
+            .font(Tokens.Font.small)
+            .foregroundStyle(Tokens.chipText)
+            .padding(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+            .frame(minHeight: 18)
+            .background(Capsule().fill(Tokens.chip))
+            .fixedSize()
+            .help(JobCard.autoTooltip)
+            .accessibilityLabel(JobCard.autoName)
     }
 }
 

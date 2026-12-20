@@ -58,6 +58,17 @@ test("a card reads as its session, command, state and time", () => {
   );
 });
 
+test("an automatic lease says so right after its class chip", () => {
+  assert.equal(
+    cardDescription(row({ isAutomatic: true })),
+    "a1b2c3d4, allot, 1.5 cores, cargo build, CPU heavy, Automatic lease, cargo 42 · 4 cores, 1:05",
+  );
+  assert.equal(
+    cardDescription(row({ isAutomatic: false })),
+    "a1b2c3d4, allot, 1.5 cores, cargo build, CPU heavy, cargo 42 · 4 cores, 1:05",
+  );
+});
+
 test("empty parts leave no stray commas", () => {
   const job = row({ time: "" });
   job.session = { ...job.session, project: "", usage: "" };

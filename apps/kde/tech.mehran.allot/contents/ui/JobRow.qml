@@ -225,6 +225,33 @@ Rectangle {
                 }
             }
 
+            // The Auto chip of an automatic lease, in the class chip's own look.
+            Rectangle {
+                visible: cardView.card.isAutomatic
+                implicitWidth: autoLine.implicitWidth + Kirigami.Units.largeSpacing * 2
+                implicitHeight: Math.max(Kirigami.Units.iconSizes.small,
+                    autoLine.implicitHeight) + Kirigami.Units.smallSpacing / 2
+                radius: height / 2
+                opacity: cardView.endedOpacity
+                color: CardView.withAlpha(Kirigami.Theme.textColor, 0.09)
+                Accessible.role: Accessible.StaticText
+                Accessible.name: CardView.AUTO_NAME
+                PlasmaComponents.ToolTip.text: CardView.AUTO_TOOLTIP
+                PlasmaComponents.ToolTip.visible: autoHover.hovered
+
+                HoverHandler {
+                    id: autoHover
+                }
+
+                PlasmaComponents.Label {
+                    id: autoLine
+
+                    anchors.centerIn: parent
+                    text: CardView.AUTO_CHIP
+                    font: Kirigami.Theme.smallFont
+                }
+            }
+
             CardAction {
                 shownAction: cardView.card.action
                 actionName: cardView.card.actionName

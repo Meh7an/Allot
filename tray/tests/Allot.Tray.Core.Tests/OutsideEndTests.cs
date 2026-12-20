@@ -41,6 +41,41 @@ public sealed class OutsideEndTests
     }
 
     [TestMethod]
+    [DataRow("its command ended")]
+    [DataRow("released by holder")]
+    [DataRow("")]
+    public void AnAutomaticLeaseThatRanToItsEndStillFinishes(string reason)
+    {
+        var stops = AutomaticStops();
+        stops.Observe(WithoutCargo(reason));
+
+        Assert.AreEqual(StopKind.Finished, stops.Views[Cargo].Kind);
+        Assert.AreEqual("", stops.Views[Cargo].Message);
+    }
+
+    [TestMethod]
+    [DataRow("its command never started")]
+    [DataRow("the turn that ran its command is over")]
+    public void AnAutomaticLeaseWhoseCommandDidNotRunIsEndedByRhdWithItsReason(string reason)
+    {
+        var stops = AutomaticStops();
+        stops.Observe(WithoutCargo(reason));
+
+        var view = stops.Views[Cargo];
+        Assert.AreEqual(StopKind.EndedByRhd, view.Kind);
+        Assert.AreEqual(StopPhase.Ended, view.Phase);
+        Assert.AreEqual(reason, view.Message);
+    }
+
+    [TestMethod]
+    public void AnExplicitLeaseReleasedWithAnyReasonStillFinishes()
+    {
+        _stops.Observe(Without(Cargo, EndCause.Released));
+
+        Assert.AreEqual(StopKind.Finished, _stops.Views[Cargo].Kind);
+    }
+
+    [TestMethod]
     public void OnlyRhdsOwnEndKeepsItsReason()
     {
         _stops.Observe(Without(Cargo, EndCause.Expired));
@@ -185,6 +220,32 @@ public sealed class OutsideEndTests
             Active = state.Active.Where(job => job.Lease.Id != lease).ToList(),
             Ended = [Ended(lease, cause)],
         };
+    }
+
+    // Cargo and the others were automatic leases when the flyout last saw them.
+    private JobStops AutomaticStops()
+    {
+        var stops = new JobStops(_time);
+        var state = Several();
+        stops.Observe(state with
+        {
+            Active = state.Active
+                .Select(job => job with
+                {
+                    Lease = job.Lease with
+                    {
+                        Automatic = new AutomaticCall { ToolUseId = "toolu_01" },
+                    },
+                })
+                .ToList(),
+        });
+        return stops;
+    }
+
+    private static UiState WithoutCargo(string reason)
+    {
+        var state = Without(Cargo, EndCause.Released);
+        return state with { Ended = [Ended(Cargo, EndCause.Released) with { Reason = reason }] };
     }
 
     private static EndedLease Ended(long lease, EndCause cause) =>

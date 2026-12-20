@@ -17,6 +17,7 @@ use allot_shared::{
         AutomaticCall, BoundProcess, EndCause, Holder, JobClass, JobProfile, JobRun, Lease,
         LeaseId, LeaseKind, LeaseState, SessionKey,
     },
+    ui::UiState,
 };
 use allotd::db::repo;
 use common::{ALICE_PID, Daemon, alice, bob, eventually, process, send};
@@ -431,5 +432,57 @@ async fn test_reports_leave_an_explicit_lease_of_the_session_alone() {
     daemon.call_ended("toolu_a", None).await;
     daemon.settle().await;
     assert!(daemon.is_active(lease.id).await);
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn test_ui_state_carries_the_automatic_call_on_active_and_queued_leases() {
+    let daemon = Daemon::start().await;
+    let active = daemon.acquired(&request(alice(), "toolu_a", 10.0)).await;
+    let queued = daemon.acquired(&request(alice(), "toolu_b", 10.0)).await;
+    assert_eq!(queued.state, LeaseState::Queued);
+    let response = daemon.get("/ui/state").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let raw = response.json::<Value>().await.unwrap();
+    let state: UiState = serde_json::from_value(raw.clone()).unwrap();
+
+    let running = state.active.iter().find(|job| job.lease.id == active.id);
+    let running = running.expect("the active lease is listed");
+    assert_eq!(
+        running
+            .lease
+            .automatic
+            .as_ref()
+            .map(|call| call.tool_use_id.as_str()),
+        Some("toolu_a")
+    );
+    let waiting = state.queue.iter().find(|job| job.lease.id == queued.id);
+    let waiting = waiting.expect("the queued lease is listed");
+    assert_eq!(
+        waiting
+            .lease
+            .automatic
+            .as_ref()
+            .map(|call| call.tool_use_id.as_str()),
+        Some("toolu_b")
+    );
+    // Both panels' mark reads `lease.automatic` on the job's own lease: no second field.
+    assert_eq!(
+        raw["active"][0]["lease"]["automatic"]["tool_use_id"],
+        "toolu_a"
+    );
+    assert!(raw["active"][0].get("automatic").is_none());
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn test_ui_state_of_an_explicit_lease_has_no_automatic_key() {
+    let daemon = Daemon::start().await;
+    let mut explicit = request(alice(), "unused", 1.0);
+    explicit.automatic = None;
+    daemon.acquired(&explicit).await;
+    let raw = daemon.get("/ui/state").await.json::<Value>().await.unwrap();
+
+    assert!(raw["active"][0]["lease"].get("automatic").is_none());
     daemon.stop().await;
 }

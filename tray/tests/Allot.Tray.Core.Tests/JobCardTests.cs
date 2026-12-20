@@ -174,6 +174,76 @@ public sealed class JobCardTests
     }
 
     [TestMethod]
+    public void AnExplicitLeaseHasNoAutoMark()
+    {
+        var state = MaxState();
+
+        Assert.IsFalse(CardOf(state, "cargo").IsAutomatic);
+        Assert.IsFalse(CardOf(state, "npm").IsAutomatic);
+    }
+
+    [TestMethod]
+    public void AnAutomaticActiveLeaseHasTheAutoMarkBesideItsClassChip()
+    {
+        var card = CardOf(Automatic(MaxState(), "cargo"), "cargo");
+
+        Assert.IsTrue(card.IsAutomatic);
+        Assert.AreEqual("CPU heavy", card.Chip);
+        Assert.AreEqual("CPU heavy", card.ChipTooltip);
+        Assert.AreEqual("cargo.exe 18244 · 8 cores · 4 GB", card.Detail);
+    }
+
+    [TestMethod]
+    public void AnAutomaticQueuedRequestHasTheSameMark()
+    {
+        var card = CardOf(Automatic(MaxState(), "npm"), "npm");
+
+        Assert.IsTrue(card.IsAutomatic);
+        Assert.IsTrue(card.IsQueued);
+        Assert.AreEqual(CardAction.Remove, card.Action);
+    }
+
+    [TestMethod]
+    public void TheAutoMarkHasOneWordingForTheChipTheTooltipAndScreenReaders()
+    {
+        var item = FlyoutSnapshot.From(ServiceStatus.Running, Automatic(MaxState(), "cargo"))
+            .Groups.SelectMany(group => group.Jobs)
+            .Single(job => job.Id == Handoff.LeaseId("cargo"));
+        var row = new JobCardRow(item);
+        Assert.IsTrue(row.IsAutomatic);
+        Assert.AreEqual("Auto", row.AutoChip);
+        Assert.AreEqual(
+            "Automatic lease: Allot took it for this one Claude command and ends it with the command",
+            row.AutoTooltip);
+        Assert.AreEqual("Automatic lease", row.AutoName);
+        var plain = FlyoutSnapshot.From(ServiceStatus.Running, MaxState())
+            .Groups.SelectMany(group => group.Jobs)
+            .Single(job => job.Id == Handoff.LeaseId("cargo"));
+        Assert.AreEqual("", new JobCardRow(plain).AutoChip);
+    }
+
+    [TestMethod]
+    public void TheAutoMarkSurvivesAStopAndLastKnownState()
+    {
+        var state = Automatic(MaxState(), "cargo");
+        var stop = new StopView(StopKind.Kill, StopPhase.Confirming);
+        var job = state.Active.Single(item => item.Lease.Id == Handoff.LeaseId("cargo"));
+
+        Assert.IsTrue(JobCard.ForActive(job, Handoff.NowMs, false, stop).IsAutomatic);
+        Assert.IsTrue(JobCard.ForActive(job, Handoff.NowMs, true).IsAutomatic);
+    }
+
+    [TestMethod]
+    public void AnAutomaticLeaseHasNoBenchmarkChip()
+    {
+        // Only a normal lease is ever automatic, so the Auto mark never meets the purple chip.
+        var card = CardOf(Automatic(MaxState(), "go"), "go");
+
+        Assert.IsTrue(card.IsAutomatic);
+        Assert.IsFalse(card.IsBenchmark);
+    }
+
+    [TestMethod]
     public void BenchmarkCardHasThePurpleChip()
     {
         var card = CardOf(Handoff.State(wait: ["npmB"], bench: "run"), "bench");
@@ -361,6 +431,26 @@ public sealed class JobCardTests
 
     public static IEnumerable<object[]> ScenarioNames =>
         Handoff.ScenarioNames.Select(name => new object[] { name });
+
+    // The state with the named jobs' leases taken by the hook for one tool call.
+    private static UiState Automatic(UiState state, params string[] jobs)
+    {
+        var ids = jobs.Select(Handoff.LeaseId).ToHashSet();
+        var call = new AutomaticCall { ToolUseId = "toolu_01" };
+        return state with
+        {
+            Active = state.Active
+                .Select(job => ids.Contains(job.Lease.Id)
+                    ? job with { Lease = job.Lease with { Automatic = call } }
+                    : job)
+                .ToList(),
+            Queue = state.Queue
+                .Select(job => ids.Contains(job.Lease.Id)
+                    ? job with { Lease = job.Lease with { Automatic = call } }
+                    : job)
+                .ToList(),
+        };
+    }
 
     private static UiState MaxState() =>
         Handoff.State(run: ["cargo", "py", "vite", "go"], wait: ["npm", "ctest"], idle: true);

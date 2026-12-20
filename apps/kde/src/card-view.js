@@ -8,6 +8,7 @@ import {
 } from "../../gnome/allot@mehran.tech/lib/accessible-text.js";
 import { barMove } from "../../gnome/allot@mehran.tech/lib/bar-move.js";
 import { QUIET_TICKS } from "../../gnome/allot@mehran.tech/lib/benchmark-status.js";
+import { AUTO_CHIP, AUTO_NAME, AUTO_TOOLTIP } from "../../gnome/allot@mehran.tech/lib/job-card.js";
 
 /** @import { BenchmarkStep } from "../../gnome/allot@mehran.tech/lib/benchmark-status.js" */
 /** @import { JobCard } from "../../gnome/allot@mehran.tech/lib/job-card.js" */
@@ -67,7 +68,7 @@ const GONE_ROW = {
   activity: "",
 };
 
-export { QUIET_TICKS, cardDescription, driveDescription, driveName, meterName };
+export { AUTO_CHIP, AUTO_NAME, AUTO_TOOLTIP, QUIET_TICKS, cardDescription, driveDescription, driveName, meterName };
 
 /** The tile, command and chip of an ended job. */
 export const ENDED_OPACITY = 0.5;

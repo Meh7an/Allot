@@ -236,11 +236,14 @@
                     Text="{x:Bind Command, Mode=OneWay}"
                     ToolTipService.ToolTip="{x:Bind Command, Mode=OneWay}" />
 
-                  <!-- Class chip, or the solid Benchmark chip with its timer glyph. -->
-                  <Grid
+                  <!-- Class chip, or the solid Benchmark chip with its timer glyph, then the Auto chip of an automatic lease. -->
+                  <StackPanel
                     Grid.Column="2"
+                    Orientation="Horizontal"
+                    Spacing="4"
                     VerticalAlignment="Center"
                     Opacity="{x:Bind local:FlyoutShell.Ended(IsEnded), Mode=OneWay}">
+                  <Grid VerticalAlignment="Center">
                     <Border
                       MinHeight="{StaticResource AllotChipHeight}"
                       Padding="{StaticResource AllotChipPadding}"
@@ -274,6 +277,21 @@
                       </StackPanel>
                     </Border>
                   </Grid>
+                  <Border
+                    MinHeight="{StaticResource AllotChipHeight}"
+                    Padding="{StaticResource AllotChipPadding}"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource AllotChipBackgroundBrush}"
+                    CornerRadius="{StaticResource AllotChipCornerRadius}"
+                    ToolTipService.ToolTip="{x:Bind AutoTooltip, Mode=OneWay}"
+                    Visibility="{x:Bind IsAutomatic, Mode=OneWay}">
+                    <TextBlock
+                      Style="{StaticResource AllotChipTextStyle}"
+                      Foreground="{ThemeResource AllotChipForegroundBrush}"
+                      AutomationProperties.Name="{x:Bind AutoName, Mode=OneWay}"
+                      Text="{x:Bind AutoChip, Mode=OneWay}" />
+                  </Border>
+                  </StackPanel>
 
                   <!-- Kill, its red Kill? confirm, Remove, or a spacer. -->
                   <Grid Grid.Column="3">

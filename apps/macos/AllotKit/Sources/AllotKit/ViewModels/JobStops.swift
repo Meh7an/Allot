@@ -230,7 +230,8 @@ public final class JobStops {
             }
             let kind: StopKind
             switch ended.cause {
-            case .released: kind = .finished
+            case .released:
+                kind = Self.ranToItsEnd(lease, reason: ended.reason) ? .finished : .endedByAllotd
             case .killed: kind = .killedOutside
             case .expired: kind = .endedByAllotd
             case .removed: continue
@@ -244,6 +245,16 @@ public final class JobStops {
             stop.endedAtMs = ended.endedAtMs
             stops[lease.id] = stop
         }
+    }
+
+    // Released ends a command that ran: its holder released the lease or allotd saw the command
+    // end. An automatic lease also ends released when its command never started or its turn was
+    // interrupted, and then allotd's reason says so instead of a green Finished.
+    private static func ranToItsEnd(_ lease: Lease, reason: String) -> Bool {
+        lease.automatic == nil
+            || reason.isEmpty
+            || reason == "its command ended"
+            || reason == "released by holder"
     }
 
     private static func find(_ state: UiState?, _ lease: Int64) -> Held? {

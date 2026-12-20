@@ -6,6 +6,7 @@ import St from "gi://St";
 import { BarShare } from "./bar-share.js";
 import { cardDescription, detailText } from "./lib/accessible-text.js";
 import { QUIET_TICKS } from "./lib/benchmark-status.js";
+import { AUTO_CHIP, AUTO_NAME, AUTO_TOOLTIP } from "./lib/job-card.js";
 import { bannerButtonText } from "./lib/service-banner.js";
 import { DO_NOT_DISTURB_TEXT, WELCOME_BODY, WELCOME_TITLE } from "./lib/snapshot.js";
 
@@ -152,6 +153,7 @@ export class JobCardView {
   #chip;
   #chipIcon;
   #chipLabel;
+  #autoChip;
   #action;
   #detailIcon;
   #detail;
@@ -222,6 +224,24 @@ export class JobCardView {
     this.#chip.add_child(this.#chipIcon);
     this.#chip.add_child(this.#chipLabel);
 
+    // The Auto chip of an automatic lease, in the class chip's own style, with its tooltip.
+    this.#autoChip = hover.attach(
+      new St.BoxLayout({
+        style_class: "allot-chip",
+        y_align: Clutter.ActorAlign.CENTER,
+        accessible_name: AUTO_NAME,
+        visible: false,
+      }),
+    );
+    this.#autoChip.allotHover = AUTO_TOOLTIP;
+    this.#autoChip.add_child(
+      new St.Label({
+        style_class: "allot-chip-label",
+        text: AUTO_CHIP,
+        y_align: Clutter.ActorAlign.CENTER,
+      }),
+    );
+
     this.#action = new St.Button({
       style_class: "allot-action",
       can_focus: true,
@@ -239,7 +259,7 @@ export class JobCardView {
     });
 
     const top = new St.BoxLayout({ style_class: "allot-row-top" });
-    for (const child of [this.#tile, this.#command, this.#chip, this.#action]) {
+    for (const child of [this.#tile, this.#command, this.#chip, this.#autoChip, this.#action]) {
       top.add_child(child);
     }
 
@@ -316,7 +336,8 @@ export class JobCardView {
     this.#chipLabel.text = card.chip;
     this.#chipIcon.visible = card.isBenchmark;
     setClass(this.#chip, "allot-chip-benchmark", card.isBenchmark);
-    for (const actor of [this.#tile, this.#command, this.#chip]) {
+    this.#autoChip.visible = card.isAutomatic;
+    for (const actor of [this.#tile, this.#command, this.#chip, this.#autoChip]) {
       actor.opacity = card.isEnded ? dimmedOpacity(ENDED_OPACITY) : 255;
     }
 

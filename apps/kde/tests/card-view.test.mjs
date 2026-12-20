@@ -2,8 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  AUTO_CHIP,
+  AUTO_NAME,
+  AUTO_TOOLTIP,
   benchmarkColor,
   benchmarkInk,
+  cardDescription,
   contrastRatio,
   detailMarkup,
   detailWraps,
@@ -164,4 +168,35 @@ test("each step is past, current or upcoming", () => {
   assert.equal(stepState("quiet", "quiet"), "current");
   assert.equal(stepState("run", "quiet"), "upcoming");
   assert.equal(stepState("run", "done"), "past");
+});
+
+test("the Auto chip shares the panel's one wording and a screen reader reads it after the class chip", () => {
+  assert.equal(AUTO_CHIP, "Auto");
+  assert.equal(AUTO_NAME, "Automatic lease");
+  assert.equal(
+    AUTO_TOOLTIP,
+    "Automatic lease: Allot took it for this one Claude command and ends it with the command",
+  );
+  const job = (/** @type {boolean} */ isAutomatic) =>
+    /** @type {any} */ ({
+      command: "cargo build",
+      session: { shortId: "a1b2c3d4", project: "allot", usage: "1.5 cores" },
+      card: {
+        chip: "CPU heavy",
+        isAutomatic,
+        strong: "",
+        detail: "cargo 42 · 4 cores",
+        detailTooltip: "",
+        time: "1:05",
+      },
+    });
+
+  assert.equal(
+    cardDescription(job(true)),
+    "a1b2c3d4, allot, 1.5 cores, cargo build, CPU heavy, Automatic lease, cargo 42 · 4 cores, 1:05",
+  );
+  assert.equal(
+    cardDescription(job(false)),
+    "a1b2c3d4, allot, 1.5 cores, cargo build, CPU heavy, cargo 42 · 4 cores, 1:05",
+  );
 });

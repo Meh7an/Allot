@@ -232,6 +232,48 @@ test("a job that ends elsewhere holds its card with how it ended", () => {
   }
 });
 
+/**
+ * The several state with cargo an automatic lease, and the state after cargo ended released with
+ * allotd's reason.
+ *
+ * @param {string} reason
+ */
+function automaticCargoReleased(reason) {
+  const stops = new JobStops(new TestClock().now);
+  const before = decodeState(
+    (() => {
+      const json = stateJson({ run: ["cargo", "py"], wait: ["npm"] });
+      json.active[0].lease.automatic = { tool_use_id: "toolu_01" };
+      return json;
+    })(),
+  );
+  stops.observe(before);
+  const after = without(before, CARGO, "released");
+  const [ended] = after.ended;
+  assert.ok(ended);
+  stops.observe({ ...after, ended: [{ ...ended, reason }] });
+  return stops.views.get(CARGO);
+}
+
+test("an automatic lease released after its command ran still finishes", () => {
+  for (const reason of ["its command ended", "released by holder", ""]) {
+    const view = automaticCargoReleased(reason);
+
+    assert.equal(view?.kind, "finished", reason);
+    assert.equal(view?.message, "");
+  }
+});
+
+test("an automatic lease whose command did not run is ended by allotd with the reason", () => {
+  for (const reason of ["its command never started", "the turn that ran its command is over"]) {
+    const view = automaticCargoReleased(reason);
+
+    assert.equal(view?.kind, "ended-by-allotd", reason);
+    assert.equal(view?.phase, "ended");
+    assert.equal(view?.message, reason);
+  }
+});
+
 test("a job gone without an ended entry, or a removal, is not held", () => {
   const stops = seeded();
   const before = state({ run: ["cargo", "py"], wait: ["npm"] });

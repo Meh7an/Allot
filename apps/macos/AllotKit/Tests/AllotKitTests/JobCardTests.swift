@@ -237,4 +237,56 @@ private func queued(
                 == "median 2.1 cores · 1.2 GB · 3:10   max 2.1 cores · 1.2 GB · 3:10")
         #expect(snapshot.recent[1].stats == "")
     }
+
+    // MARK: - Automatic leases
+
+    private static let call: Edit.Object = ["tool_use_id": "toolu_01"]
+
+    @Test func explicitLeaseHasNoAutoMarkWithOrWithoutTheKey() throws {
+        let plain = try cargo()
+        let missing = try cargo { Edit.lease(&$0, "active", 0) { $0.removeValue(forKey: "automatic") } }
+        let waiting = try queued(["npm"])
+
+        #expect(!plain.isAutomatic)
+        #expect(!missing.isAutomatic)
+        #expect(!waiting.isAutomatic)
+    }
+
+    @Test func automaticActiveLeaseHasTheAutoMarkBesideItsClassChip() throws {
+        let card = try cargo { Edit.lease(&$0, "active", 0) { $0["automatic"] = Self.call } }
+
+        #expect(card.isAutomatic)
+        #expect(card.chip == "CPU heavy")
+        #expect(card.detail == "cargo 18244 · 8 cores · 4 GB")
+    }
+
+    @Test func automaticQueuedRequestHasTheSameMark() throws {
+        let card = try queued(["npm"]) { Edit.lease(&$0, "queue", 0) { $0["automatic"] = Self.call } }
+
+        #expect(card.isAutomatic)
+        #expect(card.isQueued)
+        #expect(card.action == .remove)
+    }
+
+    @Test func autoMarkHasOneWordingForTheChipTheTooltipAndVoiceOver() {
+        #expect(JobCard.autoChip == "Auto")
+        #expect(
+            JobCard.autoTooltip
+                == "Automatic lease: Allot took it for this one Claude command and ends it with the command")
+        #expect(JobCard.autoName == "Automatic lease")
+    }
+
+    @Test func autoMarkStaysThroughAKillConfirmAndLastKnownState() throws {
+        let state = try Edit.state(try Handoff.state(run: ["cargo"])) {
+            Edit.lease(&$0, "active", 0) { $0["automatic"] = Self.call }
+        }
+        let confirming = StopView(kind: .kill, phase: .confirming, secondsLeft: 4)
+
+        let kill = JobCard.forActive(
+            state.active[0], nowMs: Handoff.nowMs, lastKnown: false, stop: confirming)
+        let known = JobCard.forActive(state.active[0], nowMs: Handoff.nowMs, lastKnown: true)
+
+        #expect(kill.isAutomatic)
+        #expect(known.isAutomatic)
+    }
 }

@@ -74,6 +74,8 @@ import { ResizeChange, sizeBefore } from "./resize-change.js";
  * @property {string} chipTooltip
  * @property {boolean} isBenchmark
  *   The chip is the solid purple Benchmark chip.
+ * @property {boolean} isAutomatic
+ *   The hook took the lease for one Claude command: the Auto chip shows beside the class chip.
  * @property {string} strong
  *   The bold start of the detail line (`Stopped`, `Removed`, `Finished`); empty otherwise.
  * @property {string} detail
@@ -132,7 +134,10 @@ const STARTS_NEXT_SECS = 60;
  * @returns {JobCard}
  */
 export function forActive(job, nowMs, lastKnown, stop, answer = null) {
-  const card = activeCard(job, nowMs, lastKnown, stop, answer);
+  const card = {
+    ...activeCard(job, nowMs, lastKnown, stop, answer),
+    isAutomatic: isAutomatic(job.lease),
+  };
   if (!card.isBenchmark) {
     return card;
   }
@@ -173,7 +178,10 @@ export function forFinished(run, noise) {
  * @returns {JobCard}
  */
 export function forQueued(job, nowMs, afterBenchmark, lastKnown, stop, othersActive) {
-  const card = queuedCard(job, nowMs, afterBenchmark, lastKnown, stop);
+  const card = {
+    ...queuedCard(job, nowMs, afterBenchmark, lastKnown, stop),
+    isAutomatic: isAutomatic(job.lease),
+  };
   if (!card.isBenchmark) {
     return card;
   }
@@ -184,6 +192,16 @@ export function forQueued(job, nowMs, afterBenchmark, lastKnown, stop, othersAct
     stop?.kind === "remove" ? stop : null,
   );
 }
+
+/** The text of the Auto chip, which sits beside the class chip of an automatic lease. */
+export const AUTO_CHIP = "Auto";
+
+/** The Auto chip's tooltip. */
+export const AUTO_TOOLTIP =
+  "Automatic lease: Allot took it for this one Claude command and ends it with the command";
+
+/** What a screen reader says for the Auto chip. */
+export const AUTO_NAME = "Automatic lease";
 
 /** @type {Chip} */
 const BENCHMARK_CHIP = { label: "Benchmark", tooltip: "Benchmark", isBenchmark: true };
@@ -205,6 +223,7 @@ function base(tile, isQueued, exePath, kindChip) {
     chip: kindChip.label,
     chipTooltip: kindChip.tooltip,
     isBenchmark: kindChip.isBenchmark,
+    isAutomatic: false,
     strong: "",
     detail: "",
     detailTooltip: "",
@@ -667,6 +686,15 @@ function endedOutside(card, stop, started, estimate, nowMs) {
  */
 function notified(note) {
   return note === "" ? " · Claude was notified" : ` · ${note} · Claude was notified`;
+}
+
+/**
+ * @param {Lease} lease
+ * @returns {boolean} Whether the hook took the lease for one tool call. An older allotd sends no
+ *   `automatic` key.
+ */
+function isAutomatic(lease) {
+  return Boolean(lease.automatic);
 }
 
 /**

@@ -79,7 +79,7 @@ public static class Handoff
         "empty", "one", "several", "kill-confirm", "killed", "bench-drain", "bench-quiet",
         "bench-run", "bench-done", "bench-noisy", "bench-forced", "down", "first-run",
         "res-collapsed", "res-expanded", "max", "icons", "c-active", "c-over", "c-queued",
-        "c-bench", "c-confirm", "c-killed", "c-removed", "c-refused",
+        "c-bench", "c-confirm", "c-killed", "c-removed", "c-refused", "auto",
     ];
 
     /// <summary>
@@ -225,6 +225,9 @@ public static class Handoff
         "several" or "kill-confirm" or "killed" =>
             (ServiceStatus.Running, State(run: Several, wait: ["npm"], idle: true)),
         "c-removed" => (ServiceStatus.Running, State(wait: ["npm"])),
+        "auto" => (
+            ServiceStatus.Running,
+            Automatic(State(run: Several, wait: ["npm"], idle: true), "cargo", "npm")),
         "bench-drain" =>
             (ServiceStatus.Running, State(run: ["cargo"], wait: ["npmB"], bench: "drain")),
         "bench-quiet" => (ServiceStatus.Running, State(wait: ["npmB"], bench: "quiet")),
@@ -243,6 +246,27 @@ public static class Handoff
         "c-bench" => (ServiceStatus.Running, State(bench: "quiet")),
         _ => throw new ArgumentException($"unknown scenario {name}", nameof(name)),
     };
+
+    // Not on the handoff's board: the state with the named jobs' leases taken by the hook, for
+    // looking at the Auto chip.
+    private static UiState Automatic(UiState state, params string[] jobs)
+    {
+        var ids = jobs.Select(LeaseId).ToHashSet();
+        var call = new AutomaticCall { ToolUseId = "toolu_sample" };
+        return state with
+        {
+            Active = state.Active
+                .Select(job => ids.Contains(job.Lease.Id)
+                    ? job with { Lease = job.Lease with { Automatic = call } }
+                    : job)
+                .ToList(),
+            Queue = state.Queue
+                .Select(job => ids.Contains(job.Lease.Id)
+                    ? job with { Lease = job.Lease with { Automatic = call } }
+                    : job)
+                .ToList(),
+        };
+    }
 
     /// <summary>
     /// The Kill and Remove states a scenario starts in (the prototype's <c>init</c>): Kill?

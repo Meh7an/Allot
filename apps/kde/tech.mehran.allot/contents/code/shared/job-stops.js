@@ -1,5 +1,5 @@
 // Generated from apps/gnome/allot@mehran.tech/lib/job-stops.js by apps/kde/tools/emit.mjs (pnpm build); do not edit.
-/** @import { ActiveJob, QueuedJob, UiState } from "../contract.g.mjs" */
+/** @import { ActiveJob, Lease, QueuedJob, UiState } from "../contract.g.mjs" */
 /** @import { StopResult } from "./stop-result.js" */
 /**
  * - `kill`: kill a running job's process tree, after the two-step confirm.
@@ -316,7 +316,7 @@ export class JobStops {
             }
             /** @type {StopKind} */
             let kind = "ended-by-allotd";
-            if (ended.cause === "released") {
+            if (ended.cause === "released" && ranToItsEnd(lease, ended.reason)) {
                 kind = "finished";
             }
             else if (ended.cause === "killed") {
@@ -375,6 +375,21 @@ export class JobStops {
  */
 function newStop(kind, phase, since, held) {
     return { kind, phase, since, held, message: "", endedAtMs: null };
+}
+/**
+ * Released ends a command that ran: its holder released the lease or allotd saw the command end.
+ * An automatic lease also ends released when its command never started or its turn was
+ * interrupted, and then allotd's reason says so instead of a green Finished.
+ *
+ * @param {Lease} lease
+ * @param {string} reason
+ * @returns {boolean}
+ */
+function ranToItsEnd(lease, reason) {
+    return (!lease.automatic ||
+        reason === "" ||
+        reason === "its command ended" ||
+        reason === "released by holder");
 }
 /**
  * @param {UiState | null} state

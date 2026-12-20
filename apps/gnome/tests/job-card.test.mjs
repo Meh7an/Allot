@@ -250,3 +250,64 @@ test("recent runs show their job's statistics from two runs", () => {
   assert.equal(first?.stats, "median 2.1 cores · 1.2 GB · 3:10   max 2.1 cores · 1.2 GB · 3:10");
   assert.equal(second?.stats, "");
 });
+
+const CALL = { tool_use_id: "toolu_01", background_task_id: null, agent_id: null };
+
+test("an explicit lease has no Auto mark, with or without the key in the payload", () => {
+  const withKey = state({ run: ["cargo"], wait: ["npm"] });
+  const withoutKey = state({ run: ["cargo"], wait: ["npm"] }, (json) => {
+    delete json.active[0].lease.automatic;
+    delete json.queue[0].lease.automatic;
+  });
+
+  for (const from of [withKey, withoutKey]) {
+    assert.equal(jobCard.forActive(firstActive(from), NOW_MS, false, null).isAutomatic, false);
+    assert.equal(
+      jobCard.forQueued(firstQueued(from), NOW_MS, false, false, null, true).isAutomatic,
+      false,
+    );
+  }
+});
+
+test("an automatic lease has the Auto mark beside its class chip, running or queued", () => {
+  const from = state({ run: ["cargo"], wait: ["npm"] }, (json) => {
+    json.active[0].lease.automatic = CALL;
+    json.queue[0].lease.automatic = CALL;
+  });
+
+  const running = jobCard.forActive(firstActive(from), NOW_MS, false, null);
+  const waiting = jobCard.forQueued(firstQueued(from), NOW_MS, false, false, null, true);
+
+  assert.equal(running.isAutomatic, true);
+  assert.equal(running.chip, "CPU heavy");
+  assert.equal(running.detail, "cargo 18244 · 8 cores · 4 GB");
+  assert.equal(waiting.isAutomatic, true);
+  assert.equal(waiting.isQueued, true);
+  assert.equal(waiting.action, "remove");
+});
+
+test("the Auto mark has one wording for the chip, the tooltip and screen readers", () => {
+  assert.equal(jobCard.AUTO_CHIP, "Auto");
+  assert.equal(
+    jobCard.AUTO_TOOLTIP,
+    "Automatic lease: Allot took it for this one Claude command and ends it with the command",
+  );
+  assert.equal(jobCard.AUTO_NAME, "Automatic lease");
+});
+
+test("the Auto mark stays through a kill confirm and in last known state", () => {
+  const from = state({ run: ["cargo"] }, (json) => {
+    json.active[0].lease.automatic = CALL;
+  });
+  const job = firstActive(from);
+  const confirming = /** @type {import("../allot@mehran.tech/lib/job-stops.js").StopView} */ ({
+    kind: "kill",
+    phase: "confirming",
+    secondsLeft: 4,
+    message: "",
+    endedAtMs: null,
+  });
+
+  assert.equal(jobCard.forActive(job, NOW_MS, false, confirming).isAutomatic, true);
+  assert.equal(jobCard.forActive(job, NOW_MS, true, null).isAutomatic, true);
+});

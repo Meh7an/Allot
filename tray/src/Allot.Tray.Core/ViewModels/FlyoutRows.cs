@@ -125,6 +125,14 @@ public sealed class JobCardRow : FlyoutRow
 
     public bool IsBenchmark => _card.IsBenchmark;
 
+    public bool IsAutomatic => _card.IsAutomatic;
+
+    public string AutoChip => _card.IsAutomatic ? JobCard.AutoChip : "";
+
+    public string AutoTooltip => _card.IsAutomatic ? JobCard.AutoTooltip : "";
+
+    public string AutoName => _card.IsAutomatic ? JobCard.AutoName : "";
+
     public string Strong => _card.Strong;
 
     public string Detail => _card.Detail;
@@ -206,6 +214,14 @@ public sealed class JobCardRow : FlyoutRow
         Changed(old.Chip != fresh.Chip, nameof(Chip));
         Changed(old.ChipTooltip != fresh.ChipTooltip, nameof(ChipTooltip));
         Changed(old.IsBenchmark != fresh.IsBenchmark, nameof(IsBenchmark));
+        if (old.IsAutomatic != fresh.IsAutomatic)
+        {
+            Changed(true, nameof(IsAutomatic));
+            Changed(true, nameof(AutoChip));
+            Changed(true, nameof(AutoTooltip));
+            Changed(true, nameof(AutoName));
+        }
+
         Changed(old.Strong != fresh.Strong, nameof(Strong));
         Changed(old.Detail != fresh.Detail, nameof(Detail));
         Changed(old.DetailTooltip != fresh.DetailTooltip, nameof(DetailTooltip));

@@ -93,6 +93,8 @@ public enum CardAction
 /// <param name="IsStruck">The command is struck through: stopped or removed, not finished.</param>
 /// <param name="Answers">The More, Keep and Pin buttons under the detail line, or <c>null</c> for
 /// none.</param>
+/// <param name="IsAutomatic">The hook took the lease for one Claude command: the Auto chip shows
+/// beside the class chip.</param>
 public sealed record JobCard(
     string Tile,
     bool IsQueued,
@@ -115,8 +117,25 @@ public sealed record JobCard(
     BenchmarkSteps? Steps = null,
     string Announcement = "",
     bool IsStruck = false,
-    AnswerStrip? Answers = null)
+    AnswerStrip? Answers = null,
+    bool IsAutomatic = false)
 {
+    /// <summary>
+    /// The text of the Auto chip, which sits beside the class chip of an automatic lease.
+    /// </summary>
+    public const string AutoChip = "Auto";
+
+    /// <summary>
+    /// The Auto chip's tooltip.
+    /// </summary>
+    public const string AutoTooltip =
+        "Automatic lease: Allot took it for this one Claude command and ends it with the command";
+
+    /// <summary>
+    /// What a screen reader says for the Auto chip.
+    /// </summary>
+    public const string AutoName = "Automatic lease";
+
     // A queued job this close to its start reads "starts next".
     private const ulong StartsNextSecs = 60;
 
@@ -135,7 +154,10 @@ public sealed record JobCard(
         StopView? stop = null,
         AnswerView? answer = null)
     {
-        var card = ActiveCard(job, nowMs, lastKnown, stop, answer);
+        var card = ActiveCard(job, nowMs, lastKnown, stop, answer) with
+        {
+            IsAutomatic = job.Lease.Automatic is not null,
+        };
         if (!card.IsBenchmark)
         {
             return card;
@@ -453,7 +475,10 @@ public sealed record JobCard(
         StopView? stop = null,
         bool othersActive = false)
     {
-        var card = QueuedCard(job, nowMs, afterBenchmark, lastKnown, stop);
+        var card = QueuedCard(job, nowMs, afterBenchmark, lastKnown, stop) with
+        {
+            IsAutomatic = job.Lease.Automatic is not null,
+        };
         return card.IsBenchmark
             ? Benchmark(
                 card,
