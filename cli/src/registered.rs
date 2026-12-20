@@ -22,13 +22,19 @@ pub const MCP_NAME: &str = "allot";
 const SESSION_START: &str = "SessionStart";
 
 /// A hook entry `settings.json` needs: the event, the tools it matches, the `allot` arguments
-/// it runs, and its timeout in seconds.
+/// it runs, its timeout in seconds and the text Claude Code shows while it runs.
+///
+/// `args` (`hook`, and the event's name) says which hook an entry is. `extra_args` follow them
+/// and tell the hook how it was registered: an entry an older allot wrote has none, and still
+/// counts as this hook.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HookSpec {
     pub event: &'static str,
     pub matcher: Option<&'static str>,
     pub args: [&'static str; 2],
+    pub extra_args: &'static [&'static str],
     pub timeout: u64,
+    pub status_message: Option<&'static str>,
 }
 
 /// Every hook entry of the setup without the plugin, in the plugin's order: the lease check
@@ -61,8 +67,10 @@ struct Handler<'a> {
     #[serde(borrow)]
     command: &'a str,
     #[serde(borrow)]
-    args: [&'a str; 2],
+    args: Vec<&'a str>,
     timeout: u64,
+    #[serde(borrow, default, rename = "statusMessage")]
+    status_message: Option<&'a str>,
 }
 
 /// Every hook of a hooks file in the file's order, each checked to run the plugin's command.
@@ -78,11 +86,18 @@ fn plugin_hooks(text: &'static str) -> anyhow::Result<Vec<HookSpec>> {
                     handler.command,
                     plugin::HOOK_COMMAND
                 );
+                let [hook, name, extra @ ..] = handler.args.as_slice() else {
+                    anyhow::bail!("the {event} hook needs `hook` and its name as arguments");
+                };
+                // Built once for the process, from a file compiled into it.
+                let extra_args: &'static [&'static str] = Box::leak(extra.into());
                 hooks.push(HookSpec {
                     event,
                     matcher: group.matcher,
-                    args: handler.args,
+                    args: [hook, name],
+                    extra_args,
                     timeout: handler.timeout,
+                    status_message: handler.status_message,
                 });
             }
         }
@@ -136,14 +151,15 @@ pub fn hook_registered(settings: &Value, event: &str, args: [&str; 2], exe: &Pat
         .any(|hook| is_allot_hook(hook, exe, args))
 }
 
-/// Whether one hook of an entry runs `exe` with `args`.
+/// Whether one hook of an entry runs `exe` with `args` first. Arguments after them are how a newer
+/// allot registered the hook, and do not make it another hook.
 pub fn is_allot_hook(hook: &Value, exe: &Path, args: [&str; 2]) -> bool {
     hook["command"]
         .as_str()
         .is_some_and(|command| same_path(command, exe))
-        && hook["args"]
-            .as_array()
-            .is_some_and(|found| found.iter().map(Value::as_str).eq(args.map(Some)))
+        && hook["args"].as_array().is_some_and(|found| {
+            found.iter().map(Value::as_str).take(2).eq(args.map(Some)) && found.len() >= 2
+        })
 }
 
 /// The hook entries `settings` (the file's text, `None` when it does not exist) lacks, in
@@ -306,6 +322,75 @@ mod tests {
     }
 
     #[test]
+    fn test_pre_tool_tells_the_hook_its_own_timeout() {
+        // The wait the hook may take is bounded by the timeout it is registered with, so the two
+        // numbers in the file must be one.
+        let pre_tool = HOOKS
+            .iter()
+            .find(|hook| hook.event == "PreToolUse")
+            .unwrap();
+        assert_eq!(pre_tool.args, ["hook", "pre-tool"]);
+        assert_eq!(pre_tool.timeout, 330);
+        assert_eq!(
+            pre_tool.extra_args,
+            ["--timeout", pre_tool.timeout.to_string().as_str()]
+        );
+        assert_eq!(
+            pre_tool.status_message,
+            Some("Allot: checking this command (may wait for room)")
+        );
+        for hook in HOOKS.iter().filter(|hook| hook.event != "PreToolUse") {
+            assert!(hook.extra_args.is_empty(), "{}", hook.event);
+            assert_eq!(hook.timeout, 10, "{}", hook.event);
+            assert_eq!(hook.status_message, None, "{}", hook.event);
+        }
+    }
+
+    #[test]
+    fn test_an_entry_an_older_allot_wrote_still_counts_as_registered() {
+        let exe = bin().join(CLI_EXE);
+        let settings = json!({
+            "hooks": { "PreToolUse": [{
+                "matcher": "Bash|PowerShell",
+                "hooks": [{
+                    "type": "command", "command": exe,
+                    "args": ["hook", "pre-tool"], "timeout": 10,
+                }],
+            }] },
+        });
+        assert!(hook_registered(
+            &settings,
+            "PreToolUse",
+            ["hook", "pre-tool"],
+            &exe
+        ));
+        let missing = missing_hooks(Some(&settings.to_string()), &exe).unwrap();
+        assert!(missing.iter().all(|hook| hook.event != "PreToolUse"));
+        // The same with the arguments a newer allot adds.
+        let newer = json!({
+            "hooks": { "PreToolUse": [{
+                "hooks": [{ "command": exe, "args": ["hook", "pre-tool", "--timeout", "330"] }],
+            }] },
+        });
+        assert!(hook_registered(
+            &newer,
+            "PreToolUse",
+            ["hook", "pre-tool"],
+            &exe
+        ));
+        // Another hook, and the hook command alone, are not it.
+        let other = json!({
+            "hooks": { "PreToolUse": [{ "hooks": [{ "command": exe, "args": ["hook"] }] }] },
+        });
+        assert!(!hook_registered(
+            &other,
+            "PreToolUse",
+            ["hook", "pre-tool"],
+            &exe
+        ));
+    }
+
+    #[test]
     fn test_setup_without_the_plugin_leaves_out_session_start() {
         assert_eq!(HOOKS.len(), 4);
         assert!(HOOKS.iter().all(|hook| hook.event != SESSION_START));
@@ -317,5 +402,15 @@ mod tests {
             { "type": "command", "command": "/usr/bin/allot", "args": ["hook", "pre-tool"],
               "timeout": 10 } ] } ] } }"#;
         assert!(plugin_hooks(text).is_err());
+    }
+
+    #[test]
+    fn test_plugin_hooks_refuses_a_hook_without_its_name() {
+        let text = format!(
+            r#"{{ "hooks": {{ "PreToolUse": [ {{ "hooks": [
+            {{ "type": "command", "command": "{}", "args": ["hook"], "timeout": 10 }} ] }} ] }} }}"#,
+            plugin::HOOK_COMMAND
+        );
+        assert!(plugin_hooks(Box::leak(text.into_boxed_str())).is_err());
     }
 }

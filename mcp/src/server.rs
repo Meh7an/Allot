@@ -64,13 +64,46 @@ struct AcquireOutcome {
     next_step: String,
 }
 
-/// What a session should do about its queued lease.
-fn queued_next_step(verdict: &Verdict) -> &'static str {
-    if verdict
+/// What a session should do about a lease Allot took for a command it blocked. The command's
+/// rerun takes the lease over once it is active.
+const HANDED_OVER_QUEUED: &str = "Still queued and keeping its place for the command Allot \
+    blocked. Call acquire_lease with this lease_id to keep waiting. Once it is active, run that \
+    command again; Allot ends the lease when the command ends, so do not call release_lease for \
+    it. Call release_lease only to give up without running the command.";
+
+/// What a session should do about a queued lease for a blocked command that no lease ending would
+/// make room for.
+const HANDED_OVER_BEYOND_LEASES: &str = "Still queued, and no lease ending would make room: only \
+    something outside Allot freeing resources can, unless the request is larger than this \
+    machine. Tell the user in one line what verdict.reasons says is in the way. Then call \
+    acquire_lease with this lease_id to keep waiting, or release_lease to give up without running \
+    the command. Once it is active, run the blocked command again; Allot ends the lease when the \
+    command ends, so do not call release_lease for it then.";
+
+/// What a session should do about a lease Allot took for a command it blocked, now that it is
+/// active: the lease belongs to the command's rerun, and ends with it.
+const HANDED_OVER_ACTIVE: &str = "Run the command Allot blocked again now: that run takes this \
+    lease over, and Allot ends it when the command ends. Do not call release_lease for it. Call \
+    release_lease only to give up without running the command.";
+
+/// What a session should do about its lease that ended after it started, with nothing run under
+/// it: Allot's hook takes a new lease for the command when it runs again.
+const HANDED_OVER_EXPIRED: &str = "Allot ended this lease because the command did not start \
+    under it in time. Run the command again: Allot takes a new lease for it, or blocks it again \
+    and says what to do.";
+
+/// What a session should do about its queued lease, which is `automatic` when Allot took it for
+/// a command it blocked.
+fn queued_next_step(verdict: &Verdict, automatic: bool) -> &'static str {
+    let beyond_leases = verdict
         .reasons
         .iter()
-        .any(|reason| reason == REASON_BEYOND_LEASES)
-    {
+        .any(|reason| reason == REASON_BEYOND_LEASES);
+    if automatic && beyond_leases {
+        HANDED_OVER_BEYOND_LEASES
+    } else if automatic {
+        HANDED_OVER_QUEUED
+    } else if beyond_leases {
         "Still queued, and no lease ending would make room: only something outside Allot \
          freeing resources can, unless the request is larger than this machine. Tell the user \
          in one line what verdict.reasons says is in the way. Then call acquire_lease with this \
@@ -301,14 +334,21 @@ impl<C: DaemonApi> AllotServer<C> {
             }
         };
         let lease = response.lease;
+        let automatic = lease.automatic.is_some();
         let next_step = match lease.state {
+            // Allot watches an active automatic lease itself and ends it with its command, so it
+            // needs no heartbeat, and nothing here may release it when this server exits.
+            LeaseState::Active if automatic => {
+                self.held.remove(lease.id);
+                HANDED_OVER_ACTIVE.to_owned()
+            }
             LeaseState::Active => {
                 self.held.insert(lease.id);
                 "Run the command now, then call release_lease with this lease_id.".to_owned()
             }
             LeaseState::Queued => {
                 self.held.insert(lease.id);
-                queued_next_step(&response.verdict).to_owned()
+                queued_next_step(&response.verdict, automatic).to_owned()
             }
             _ => {
                 self.held.remove(lease.id);
@@ -324,6 +364,13 @@ impl<C: DaemonApi> AllotServer<C> {
                          retry or skip.",
                         sentence(action)
                     ),
+                    _ if automatic
+                        && lease.state == LeaseState::Expired
+                        && lease.granted_at_ms.is_some() =>
+                    {
+                        HANDED_OVER_EXPIRED.to_owned()
+                    }
+                    _ if automatic && lease.granted_at_ms.is_some() => ALREADY_ENDED.to_owned(),
                     _ if lease.state == LeaseState::Expired && lease.granted_at_ms.is_some() => {
                         "allotd ended this lease after it started, because nothing ran under it \
                          while the session was idle. The command still needs to run: acquire a \
@@ -571,8 +618,10 @@ mod tests {
             wait_estimate_secs: None,
             benchmark: None,
         };
-        assert!(queued_next_step(&verdict(REASON_BEYOND_LEASES)).contains("Tell the user"));
-        assert!(!queued_next_step(&verdict("1 lease(s) queued ahead")).contains("Tell the user"));
+        assert!(queued_next_step(&verdict(REASON_BEYOND_LEASES), false).contains("Tell the user"));
+        assert!(
+            !queued_next_step(&verdict("1 lease(s) queued ahead"), false).contains("Tell the user")
+        );
     }
 
     #[test]
@@ -829,6 +878,80 @@ mod tests {
         let release = |lease_id| server.release_lease(Parameters(ReleaseParams { lease_id }));
         assert_eq!(json(release(1).await)["note"], ALREADY_ENDED);
         assert!(json(release(2).await).get("note").is_none());
+    }
+
+    fn handed_over_lease(id: i64, state: LeaseState) -> Lease {
+        Lease {
+            automatic: Some(AutomaticCall::new("toolu_blocked")),
+            ..lease(id, holder("me"), state)
+        }
+    }
+
+    #[tokio::test]
+    async fn test_resume_of_a_handed_over_lease_keeps_it_then_says_to_rerun_not_release() {
+        let (server, daemon) = server_with(MockDaemon::default());
+        daemon.add_lease(handed_over_lease(1, LeaseState::Queued));
+        // Queued: held, so it is kept alive and keeps its place, and Claude is told to rerun.
+        server.held.insert(LeaseId(1));
+        let queued = queued_next_step(
+            &Verdict {
+                fits: false,
+                reasons: Vec::new(),
+                wait_estimate_secs: None,
+                benchmark: None,
+            },
+            true,
+        );
+        assert_eq!(queued, HANDED_OVER_QUEUED);
+        assert!(queued.contains("do not call release_lease"), "{queued}");
+        let impossible = Verdict {
+            fits: false,
+            reasons: vec![REASON_BEYOND_LEASES.to_owned()],
+            wait_estimate_secs: None,
+            benchmark: None,
+        };
+        let beyond = queued_next_step(&impossible, true);
+        assert!(beyond.contains("Tell the user"), "{beyond}");
+        assert!(beyond.contains("run the blocked command again"), "{beyond}");
+
+        // Granted: the command's rerun claims it and Allot ends it, so nothing heartbeats it and
+        // Claude is not told to release it.
+        let active = json(server.acquire_lease(resume(1)).await);
+        assert_eq!(active["state"], "active");
+        let next_step = active["next_step"].as_str().unwrap();
+        assert_eq!(next_step, HANDED_OVER_ACTIVE);
+        assert!(
+            !next_step.contains("then call release_lease"),
+            "{next_step}"
+        );
+        assert!(
+            next_step.contains("Do not call release_lease"),
+            "{next_step}"
+        );
+        assert!(server.held.ids().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_resume_of_a_handed_over_lease_that_ended_does_not_ask_for_a_release() {
+        let (server, daemon) = server_with(MockDaemon::default());
+        // Ended with its command.
+        daemon.add_lease(Lease {
+            granted_at_ms: Some(1_000),
+            ..handed_over_lease(1, LeaseState::Released)
+        });
+        let ended = json(server.acquire_lease(resume(1)).await);
+        assert_eq!(ended["next_step"], ALREADY_ENDED);
+        // Ended unused, after its grant.
+        daemon.add_lease(handed_over_lease(2, LeaseState::Queued));
+        daemon.expire_unused(LeaseId(2));
+        let unused = json(server.acquire_lease(resume(2)).await);
+        assert_eq!(unused["next_step"], HANDED_OVER_EXPIRED);
+        // Removed by the user while it queued.
+        daemon.add_lease(handed_over_lease(3, LeaseState::Queued));
+        daemon.stop(LeaseId(3), EndCause::Removed);
+        let removed = json(server.acquire_lease(resume(3)).await);
+        assert!(removed["next_step"].as_str().unwrap().contains("cancelled"));
+        assert!(server.held.ids().is_empty());
     }
 
     #[tokio::test]

@@ -14,15 +14,25 @@ use super::{
 /// Claude Code's examples. Exec form (`args`, no shell), so the hook's parent is the session's
 /// `claude.exe`.
 fn hook_entry(hook: &HookSpec, command: &str) -> Json {
-    let handler = Json::object(vec![
+    let mut handler_fields = vec![
         ("type", Json::String("command".to_owned())),
         ("command", Json::String(command.to_owned())),
         (
             "args",
-            Json::Array(hook.args.map(|arg| Json::String(arg.to_owned())).to_vec()),
+            Json::Array(
+                hook.args
+                    .iter()
+                    .chain(hook.extra_args)
+                    .map(|arg| Json::String((*arg).to_owned()))
+                    .collect(),
+            ),
         ),
         ("timeout", Json::Number(hook.timeout.into())),
-    ]);
+    ];
+    if let Some(message) = hook.status_message {
+        handler_fields.push(("statusMessage", Json::String(message.to_owned())));
+    }
+    let handler = Json::object(handler_fields);
     let mut fields = Vec::with_capacity(2);
     if let Some(matcher) = hook.matcher {
         fields.push(("matcher", Json::String(matcher.to_owned())));
@@ -174,6 +184,31 @@ mod tests {
                 hook.event
             );
         }
+    }
+
+    #[test]
+    fn test_add_hooks_writes_the_timeout_arguments_and_status_message_of_pre_tool() {
+        let added = add_hooks("", &HOOKS, COMMAND).unwrap();
+        let tree: serde_json::Value = serde_json::from_str(&added).unwrap();
+        let pre_tool = &tree["hooks"]["PreToolUse"][0]["hooks"][0];
+        assert_eq!(
+            pre_tool["args"],
+            serde_json::json!(["hook", "pre-tool", "--timeout", "330"])
+        );
+        assert_eq!(pre_tool["timeout"], 330);
+        assert_eq!(
+            pre_tool["statusMessage"],
+            "Allot: checking this command (may wait for room)"
+        );
+        let post_tool = &tree["hooks"]["PostToolUse"][0]["hooks"][0];
+        assert!(post_tool.get("statusMessage").is_none(), "{added}");
+        // And an entry an older allot wrote is removed with the rest.
+        let older = r#"{ "hooks": { "PreToolUse": [ { "hooks": [
+            { "command": "SPELLED", "args": ["hook", "pre-tool"], "timeout": 10 } ] } ] } }"#
+            .replace("SPELLED", SPELLED);
+        let removed = remove_hooks(&older, &exe()).unwrap().unwrap();
+        assert_eq!(removed.trim_end(), "{\n  \"hooks\": {}\n}");
+        assert!(remove_hooks(&added, &exe()).unwrap().is_some());
     }
 
     #[test]

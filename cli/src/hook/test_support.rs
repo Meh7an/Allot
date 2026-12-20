@@ -22,8 +22,12 @@ pub enum Acquire {
     /// Grants the lease at once, tied to the call.
     #[default]
     Grants,
-    /// Queues it: there is no room.
+    /// Queues it: there is no room, and the wait ends with the request still queued.
     Queues,
+    /// The user removes it from the queue while the hook waits.
+    Removed,
+    /// It ends unheard while the hook waits, without the user: allotd dropped it.
+    Expires,
     /// An allotd from before automatic leases: grants an explicit lease without the mark.
     DropsTheMark,
     /// Refuses it with this status.
@@ -96,6 +100,8 @@ impl HookDaemon for FakeDaemon {
         let state = match self.acquire {
             Acquire::Grants | Acquire::DropsTheMark => LeaseState::Active,
             Acquire::Queues => LeaseState::Queued,
+            Acquire::Removed => LeaseState::Released,
+            Acquire::Expires => LeaseState::Expired,
             Acquire::Refuses(status) => {
                 return Err(ClientError::Http {
                     status,
@@ -113,7 +119,12 @@ impl HookDaemon for FakeDaemon {
             holder: request.holder.clone(),
             label: request.label.clone(),
             cwd: request.cwd.clone().unwrap_or_default(),
-            granted_at_ms: Some(1_000),
+            granted_at_ms: (state == LeaseState::Active).then_some(1_000),
+            end_cause: match self.acquire {
+                Acquire::Removed => Some(EndCause::Removed),
+                Acquire::Expires => Some(EndCause::Expired),
+                _ => None,
+            },
             automatic: request
                 .automatic
                 .clone()
@@ -124,8 +135,11 @@ impl HookDaemon for FakeDaemon {
             lease: granted,
             verdict: Verdict {
                 fits: state == LeaseState::Active,
-                reasons: Vec::new(),
-                wait_estimate_secs: None,
+                reasons: match self.acquire {
+                    Acquire::Queues => vec!["benchmark lease 7 holds the machine".to_owned()],
+                    _ => Vec::new(),
+                },
+                wait_estimate_secs: (self.acquire == Acquire::Queues).then_some(205),
                 benchmark: None,
             },
         })

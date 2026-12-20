@@ -346,16 +346,25 @@ fn test_install_copies_binaries_and_skill_and_registers_hooks_and_rule() {
         .join("allot.exe")
         .to_string_lossy()
         .replace('\\', "/");
-    for (event, arg) in [
-        ("PreToolUse", "pre-tool"),
-        ("PostToolUse", "post-tool"),
-        ("PostToolUseFailure", "post-tool"),
-        ("UserPromptSubmit", "prompt"),
+    for (event, args) in [
+        (
+            "PreToolUse",
+            serde_json::json!(["hook", "pre-tool", "--timeout", "330"]),
+        ),
+        ("PostToolUse", serde_json::json!(["hook", "post-tool"])),
+        (
+            "PostToolUseFailure",
+            serde_json::json!(["hook", "post-tool"]),
+        ),
+        ("UserPromptSubmit", serde_json::json!(["hook", "prompt"])),
     ] {
         let entry = &settings["hooks"][event][0]["hooks"][0];
         assert_eq!(entry["command"], hook.as_str(), "{event}");
-        assert_eq!(entry["args"], serde_json::json!(["hook", arg]), "{event}");
+        assert_eq!(entry["args"], args, "{event}");
     }
+    let pre_tool = &settings["hooks"]["PreToolUse"][0]["hooks"][0];
+    assert_eq!(pre_tool["timeout"], 330);
+    assert!(pre_tool["statusMessage"].is_string(), "{pre_tool}");
 
     assert!(
         stdout.contains("3. [done] CLAUDE.md rule") && stdout.contains("added the import"),

@@ -364,7 +364,12 @@ Examples:
 enum HookEvent {
     /// PreToolUse for the Bash and PowerShell tools: reads the hook payload from stdin,
     /// denies heavy commands without a covering lease, and binds the lease to the call.
-    PreTool,
+    PreTool {
+        /// Seconds Claude Code lets the hook run before it cuts it off, as registered. The hook
+        /// never waits past it. Without it the hook assumes the 10 s of an older registration.
+        #[arg(long, value_name = "SECS")]
+        timeout: Option<u64>,
+    },
     /// PostToolUse and PostToolUseFailure for the Bash and PowerShell tools: tells Claude,
     /// once, when the user stopped one of its jobs or removed a queued request, or when the
     /// session ran heavy work with no lease.
@@ -527,7 +532,7 @@ fn main() -> ExitCode {
         Command::Uninstall { purge } => install::uninstall(purge),
         Command::Probe(args) => probe::run(&args),
         Command::Hook { event } => match event {
-            HookEvent::PreTool => return hook::pre_tool(),
+            HookEvent::PreTool { timeout } => return hook::pre_tool(timeout),
             HookEvent::PostTool => return hook::post_tool(),
             HookEvent::Prompt => return hook::prompt(),
             HookEvent::SessionStart => return hook::session_start(),
