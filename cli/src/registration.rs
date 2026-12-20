@@ -1258,7 +1258,6 @@ mod tests {
                 ("UserPromptSubmit", "prompt"),
                 ("PostToolBatch", "prompt"),
                 ("PermissionDenied", "prompt"),
-                ("Interrupt", "prompt"),
                 ("Stop", "prompt"),
                 ("SubagentStop", "prompt"),
             ]

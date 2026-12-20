@@ -5,7 +5,7 @@
 //! The hook says nothing when allotd is unavailable: it runs before every turn.
 //!
 //! The events that tell allotd a lease's command will not run (PostToolBatch, PermissionDenied,
-//! Interrupt, Stop, SubagentStop) are registered under this hook, and handled by [`super::ended`]:
+//! Interrupt, Stop, SubagentStop) belong to this hook, and are handled by [`super::ended`]:
 //! an `allot` from before them ignores every event but UserPromptSubmit here and prints nothing,
 //! where an unknown subcommand would be reported as a broken hook on each event.
 

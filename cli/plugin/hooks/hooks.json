@@ -89,18 +89,6 @@
         ]
       }
     ],
-    "Interrupt": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${user_config.bin}/allot",
-            "args": ["hook", "prompt"],
-            "timeout": 10
-          }
-        ]
-      }
-    ],
     "Stop": [
       {
         "hooks": [

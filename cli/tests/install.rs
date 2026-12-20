@@ -336,7 +336,7 @@ fn test_install_copies_binaries_and_skill_and_registers_hooks_and_rule() {
     assert!(
         stdout.contains("2. [done] Hooks in")
             && stdout
-                .contains("(added PreToolUse, PostToolUse, PostToolUseFailure, UserPromptSubmit, PostToolBatch, PermissionDenied, Interrupt, Stop, SubagentStop)"),
+                .contains("(added PreToolUse, PostToolUse, PostToolUseFailure, UserPromptSubmit, PostToolBatch, PermissionDenied, Stop, SubagentStop)"),
         "{stdout}"
     );
     let settings: serde_json::Value =
@@ -357,7 +357,6 @@ fn test_install_copies_binaries_and_skill_and_registers_hooks_and_rule() {
         // The end signals of automatic leases run under `prompt`, which a released allot ignores.
         ("PostToolBatch", serde_json::json!(["hook", "prompt"])),
         ("PermissionDenied", serde_json::json!(["hook", "prompt"])),
-        ("Interrupt", serde_json::json!(["hook", "prompt"])),
         ("Stop", serde_json::json!(["hook", "prompt"])),
         ("SubagentStop", serde_json::json!(["hook", "prompt"])),
     ] {
@@ -465,7 +464,6 @@ fn test_install_marks_registered_steps_done() {
             "UserPromptSubmit": bare(),
             "PostToolBatch": bare(),
             "PermissionDenied": entry(["hook", "prompt"]),
-            "Interrupt": bare(),
             "Stop": bare(),
             "SubagentStop": bare(),
         },

@@ -319,7 +319,6 @@ mod tests {
                 ("UserPromptSubmit", None, "prompt"),
                 ("PostToolBatch", None, "prompt"),
                 ("PermissionDenied", tools, "prompt"),
-                ("Interrupt", None, "prompt"),
                 ("Stop", None, "prompt"),
                 ("SubagentStop", None, "prompt"),
             ]
@@ -331,21 +330,24 @@ mod tests {
         // A plugin install takes this file from main next to a released `allot`, which warns on
         // every event whose subcommand or argument it does not know. Released builds answer
         // `hook prompt` with nothing for any event but UserPromptSubmit (the v0.10.0 and
-        // v0.11.0-beta.1 source says so), so the five end signals must stay under it, with no
+        // v0.11.0-beta.1 source says so), so the end signals must stay under it, with no
         // extra argument, until a release knows `hook` subcommands of their own.
-        let signals = [
-            "PostToolBatch",
-            "PermissionDenied",
-            "Interrupt",
-            "Stop",
-            "SubagentStop",
-        ];
+        let signals = ["PostToolBatch", "PermissionDenied", "Stop", "SubagentStop"];
         for event in signals {
             let hook = HOOKS.iter().find(|hook| hook.event == event).unwrap();
             assert_eq!(hook.args, ["hook", "prompt"], "{event}");
             assert!(hook.extra_args.is_empty(), "{event}");
             assert_eq!(hook.timeout, 10, "{event}");
         }
+    }
+
+    #[test]
+    fn test_interrupt_is_not_registered_for_a_claude_code_that_may_not_know_it() {
+        // Claude Code has the event since 2.1.335, and 2.1.331 and older open a dialog at start
+        // over a settings file that names an event they do not know. The hook answers it, but the
+        // file cannot ask for a version, so it must not name the event.
+        let hooks = plugin_hooks(plugin::HOOKS).unwrap();
+        assert!(hooks.iter().all(|hook| hook.event != "Interrupt"));
     }
 
     #[test]
@@ -417,7 +419,7 @@ mod tests {
 
     #[test]
     fn test_setup_without_the_plugin_leaves_out_session_start() {
-        assert_eq!(HOOKS.len(), 9);
+        assert_eq!(HOOKS.len(), 8);
         assert!(HOOKS.iter().all(|hook| hook.event != SESSION_START));
     }
 

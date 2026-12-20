@@ -6,7 +6,8 @@
 //!
 //! They are registered under `prompt` on purpose: an `allot` from before them ignores every event
 //! but UserPromptSubmit there, with no output, while an unknown subcommand would make it warn on
-//! every event.
+//! every event. Interrupt is answered but not registered yet: Claude Code older than 2.1.335 does
+//! not know it, and may open a dialog at start over a file that names it.
 //!
 //! The hooks fire on every turn, with the setting off too, so with it off they read the
 //! configuration and stop. With it on they never fail: a signal allotd does not take (an older

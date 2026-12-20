@@ -17,7 +17,8 @@
 //! with no lease, and after a heavy command that its explicit lease is still held. `prompt`
 //! (UserPromptSubmit) tells the same notices with the next turn, for a session that runs no Bash
 //! or PowerShell call meanwhile. It also takes the end signals (PostToolBatch, PermissionDenied,
-//! Interrupt, Stop and SubagentStop; see [`ended`]), which hooks.json registers under it.
+//! Interrupt, Stop and SubagentStop; see [`ended`]), which hooks.json registers under it, all but
+//! Interrupt.
 //!
 //! Exit code 2 from a hook blocks the tool call, and clap uses 2 for argument errors, so the
 //! hooks always exit 0 and deny only through their JSON output. Light commands are never
