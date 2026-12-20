@@ -44,6 +44,11 @@ impl RunLock {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+
     use super::*;
     use crate::test_support::TempDir;
 
@@ -57,6 +62,12 @@ mod tests {
         assert!(message.contains("another `allot update`"), "{message}");
 
         drop(first);
-        assert!(RunLock::take(&paths).is_ok());
+        // On Unix a program that another test is starting holds a copy of the open file, and so the
+        // lock, until it runs its own image: the lock can outlive `first` by a moment.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while let Err(error) = RunLock::take(&paths) {
+            assert!(Instant::now() < deadline, "{error:#}");
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 }
