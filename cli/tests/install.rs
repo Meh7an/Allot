@@ -336,7 +336,7 @@ fn test_install_copies_binaries_and_skill_and_registers_hooks_and_rule() {
     assert!(
         stdout.contains("2. [done] Hooks in")
             && stdout
-                .contains("(added PreToolUse, PostToolUse, PostToolUseFailure, UserPromptSubmit)"),
+                .contains("(added PreToolUse, PostToolUse, PostToolUseFailure, UserPromptSubmit, PostToolBatch, PermissionDenied, Interrupt, Stop, SubagentStop)"),
         "{stdout}"
     );
     let settings: serde_json::Value =
@@ -354,6 +354,12 @@ fn test_install_copies_binaries_and_skill_and_registers_hooks_and_rule() {
             serde_json::json!(["hook", "post-tool"]),
         ),
         ("UserPromptSubmit", serde_json::json!(["hook", "prompt"])),
+        // The end signals of automatic leases run under `prompt`, which a released allot ignores.
+        ("PostToolBatch", serde_json::json!(["hook", "prompt"])),
+        ("PermissionDenied", serde_json::json!(["hook", "prompt"])),
+        ("Interrupt", serde_json::json!(["hook", "prompt"])),
+        ("Stop", serde_json::json!(["hook", "prompt"])),
+        ("SubagentStop", serde_json::json!(["hook", "prompt"])),
     ] {
         let entry = &settings["hooks"][event][0]["hooks"][0];
         assert_eq!(entry["command"], hook.as_str(), "{event}");
@@ -446,14 +452,22 @@ fn test_install_marks_registered_steps_done() {
             "hooks": [{ "type": "command", "command": hook, "args": args }],
         }])
     };
+    let bare = || {
+        serde_json::json!([{
+            "hooks": [{ "type": "command", "command": hook, "args": ["hook", "prompt"] }],
+        }])
+    };
     let settings = serde_json::json!({
         "hooks": {
             "PreToolUse": entry(["hook", "pre-tool"]),
             "PostToolUse": entry(["hook", "post-tool"]),
             "PostToolUseFailure": entry(["hook", "post-tool"]),
-            "UserPromptSubmit": [{
-                "hooks": [{ "type": "command", "command": hook, "args": ["hook", "prompt"] }],
-            }],
+            "UserPromptSubmit": bare(),
+            "PostToolBatch": bare(),
+            "PermissionDenied": entry(["hook", "prompt"]),
+            "Interrupt": bare(),
+            "Stop": bare(),
+            "SubagentStop": bare(),
         },
     });
     let settings = serde_json::to_string_pretty(&settings).unwrap();

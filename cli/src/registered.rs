@@ -317,8 +317,35 @@ mod tests {
                 ("PostToolUse", tools, "post-tool"),
                 ("PostToolUseFailure", tools, "post-tool"),
                 ("UserPromptSubmit", None, "prompt"),
+                ("PostToolBatch", None, "prompt"),
+                ("PermissionDenied", tools, "prompt"),
+                ("Interrupt", None, "prompt"),
+                ("Stop", None, "prompt"),
+                ("SubagentStop", None, "prompt"),
             ]
         );
+    }
+
+    #[test]
+    fn test_the_end_signal_events_run_only_what_a_released_allot_ignores() {
+        // A plugin install takes this file from main next to a released `allot`, which warns on
+        // every event whose subcommand or argument it does not know. Released builds answer
+        // `hook prompt` with nothing for any event but UserPromptSubmit (the v0.10.0 and
+        // v0.11.0-beta.1 source says so), so the five end signals must stay under it, with no
+        // extra argument, until a release knows `hook` subcommands of their own.
+        let signals = [
+            "PostToolBatch",
+            "PermissionDenied",
+            "Interrupt",
+            "Stop",
+            "SubagentStop",
+        ];
+        for event in signals {
+            let hook = HOOKS.iter().find(|hook| hook.event == event).unwrap();
+            assert_eq!(hook.args, ["hook", "prompt"], "{event}");
+            assert!(hook.extra_args.is_empty(), "{event}");
+            assert_eq!(hook.timeout, 10, "{event}");
+        }
     }
 
     #[test]
@@ -390,7 +417,7 @@ mod tests {
 
     #[test]
     fn test_setup_without_the_plugin_leaves_out_session_start() {
-        assert_eq!(HOOKS.len(), 4);
+        assert_eq!(HOOKS.len(), 9);
         assert!(HOOKS.iter().all(|hook| hook.event != SESSION_START));
     }
 

@@ -122,14 +122,22 @@ impl Home {
     /// Free is what admission counts: macOS reports memory it can reclaim as used, and a lease
     /// may have that too.
     fn occupy(&self) -> Lease {
+        self.occupy_leaving(1_024)
+    }
+
+    /// Like [`Home::occupy`], leaving `leave_mb` free, and needing `leave_mb` plus 2 GB.
+    fn occupy_leaving(&self, leave_mb: u64) -> Lease {
         let memory = self.client().snapshot().unwrap().memory;
         let free = memory.available_mb + memory.reclaimable_mb;
-        assert!(free > 3_072, "the machine has no RAM to spare: {free} MB");
+        assert!(
+            free > leave_mb + 2_048,
+            "the machine has no RAM to spare: {free} MB"
+        );
         let request = AcquireRequest {
             holder: other_session(),
             profile: ProfileSpec::Custom(JobProfile {
                 cores: 0.01,
-                ram_mb: free - 1_024,
+                ram_mb: free - leave_mb,
                 gpu_pct: 0.0,
                 vram_mb: 0,
                 est_secs: 300,
@@ -513,15 +521,427 @@ fn test_with_the_setting_off_no_lease_is_asked_for() {
     assert!(home.leases().is_empty());
 }
 
-#[test]
-fn test_a_background_command_is_denied_as_before() {
-    let home = Home::start(
-        "background",
-        &format!("[hook]\nautomatic_leases = true\n\n{ROOMY}"),
-    );
+// Background, parallel and subagent calls, and the signals that end their leases.
+
+const FIXTURE_SESSION: &str = "00000000-0000-4000-8000-000000000001";
+
+/// The PreToolUse payload of the call `id` of [`COMMAND`], made by `agent` when given.
+fn call(id: &str, agent: Option<&str>, background: bool) -> String {
     let mut payload = calling();
-    payload["tool_input"]["run_in_background"] = true.into();
-    let pre = home.hook("pre-tool", &payload.to_string());
-    assert!(deny_reason(&pre).contains("Call acquire_lease"));
-    assert!(home.leases().is_empty());
+    payload["tool_use_id"] = id.into();
+    if let Some(agent) = agent {
+        payload["agent_id"] = agent.into();
+    }
+    if background {
+        payload["tool_input"]["run_in_background"] = true.into();
+    }
+    payload.to_string()
+}
+
+/// The PostToolUse (or PostToolUseFailure) payload of the call `id`, with the background task its
+/// response names, if any.
+fn after(id: &str, background: bool, task: Option<&str>, failed: bool) -> String {
+    let mut payload: Value = serde_json::from_str(&call(id, None, background)).unwrap();
+    payload["hook_event_name"] = if failed {
+        "PostToolUseFailure"
+    } else {
+        "PostToolUse"
+    }
+    .into();
+    payload["tool_response"] = match task {
+        Some(task) => serde_json::json!({"stdout": "", "backgroundTaskId": task}),
+        None => serde_json::json!({"stdout": ""}),
+    };
+    payload.to_string()
+}
+
+/// The payload of the end signal `event`, with the fields `extra` names.
+fn signal(event: &str, extra: Value) -> String {
+    let mut payload = extra;
+    payload["session_id"] = FIXTURE_SESSION.into();
+    payload["hook_event_name"] = event.into();
+    payload.to_string()
+}
+
+impl Home {
+    /// The newest lease taken for the call `id`.
+    fn lease_of(&self, id: &str) -> Lease {
+        self.leases()
+            .into_iter()
+            .filter(|lease| {
+                lease
+                    .automatic
+                    .as_ref()
+                    .is_some_and(|call| call.tool_use_id == id)
+            })
+            .max_by_key(|lease| lease.id.0)
+            .unwrap_or_else(|| panic!("no lease for {id}: {}", self.log()))
+    }
+
+    /// Waits until the lease of call `id` is no longer active, as an end signal needs a moment
+    /// to reach allotd's next sample.
+    fn ended(&self, id: &str) -> Lease {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let lease = self.lease_of(id);
+            if lease.state != LeaseState::Active {
+                return lease;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the lease of {id} is still active: {}",
+                self.log()
+            );
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Gives a signal that must change nothing the time to do so.
+    fn settle() {
+        thread::sleep(Duration::from_secs(3));
+    }
+
+    /// Runs the five end signals' hook, which sits under `prompt`.
+    fn signal(&self, event: &str, extra: Value) {
+        assert_eq!(self.hook("prompt", &signal(event, extra)), Value::Null);
+    }
+}
+
+fn on(name: &str) -> Home {
+    Home::start(name, &format!("[hook]\nautomatic_leases = true\n\n{ROOMY}"))
+}
+
+#[test]
+fn test_a_background_command_keeps_its_lease_until_its_turn_ends_without_the_task() {
+    let home = on("bg");
+    assert_eq!(
+        home.hook("pre-tool", &call("toolu_bg", None, true)),
+        Value::Null,
+        "{}",
+        home.log()
+    );
+    let lease = home.lease_of("toolu_bg");
+    assert_eq!(lease.state, LeaseState::Active);
+
+    // The call returns with its command running: the lease stays, and names the task.
+    let done = after("toolu_bg", true, Some("bash_1"), false);
+    assert_eq!(home.hook("post-tool", &done), Value::Null);
+    let lease = home.lease_of("toolu_bg");
+    assert_eq!(lease.state, LeaseState::Active);
+    assert_eq!(
+        lease.automatic.unwrap().background_task_id.as_deref(),
+        Some("bash_1")
+    );
+
+    // A turn that ends with the task still running leaves the lease alone.
+    let running = serde_json::json!({"background_tasks": [{"id": "bash_1", "type": "shell"}]});
+    home.signal("Stop", running);
+    Home::settle();
+    assert_eq!(home.lease_of("toolu_bg").state, LeaseState::Active);
+
+    // Once the list no longer names the task, the lease is over.
+    home.signal("Stop", serde_json::json!({"background_tasks": []}));
+    assert_eq!(home.ended("toolu_bg").state, LeaseState::Released);
+}
+
+#[test]
+fn test_a_background_launch_that_failed_ends_its_lease_and_one_with_no_task_waits_for_the_stop() {
+    let home = on("bgfail");
+    home.hook("pre-tool", &call("toolu_failed", None, true));
+    home.hook("pre-tool", &call("toolu_unnamed", None, true));
+    // The command never started.
+    let failed = after("toolu_failed", true, None, true);
+    assert_eq!(home.hook("post-tool", &failed), Value::Null);
+    assert_eq!(home.lease_of("toolu_failed").state, LeaseState::Released);
+    // It may have started: the response names no task, so only the turn's end settles it.
+    let unnamed = after("toolu_unnamed", true, None, false);
+    assert_eq!(home.hook("post-tool", &unnamed), Value::Null);
+    Home::settle();
+    assert_eq!(home.lease_of("toolu_unnamed").state, LeaseState::Active);
+    home.signal("Stop", serde_json::json!({"background_tasks": []}));
+    home.ended("toolu_unnamed");
+}
+
+#[test]
+fn test_parallel_calls_each_get_their_own_lease_and_give_it_back_alone() {
+    let home = on("parallel");
+    for id in ["toolu_a", "toolu_b", "toolu_c"] {
+        assert_eq!(
+            home.hook("pre-tool", &call(id, None, false)),
+            Value::Null,
+            "{}",
+            home.log()
+        );
+    }
+    let (a, b, c) = (
+        home.lease_of("toolu_a"),
+        home.lease_of("toolu_b"),
+        home.lease_of("toolu_c"),
+    );
+    assert!(a.id != b.id && b.id != c.id && a.id != c.id);
+    assert!(
+        [&a, &b, &c]
+            .iter()
+            .all(|lease| lease.state == LeaseState::Active)
+    );
+
+    home.hook("post-tool", &after("toolu_b", false, None, false));
+    assert_eq!(home.lease_of("toolu_b").state, LeaseState::Released);
+    assert_eq!(home.lease_of("toolu_a").state, LeaseState::Active);
+    assert_eq!(home.lease_of("toolu_c").state, LeaseState::Active);
+    for id in ["toolu_a", "toolu_c"] {
+        home.hook("post-tool", &after(id, false, None, false));
+        assert_eq!(home.lease_of(id).state, LeaseState::Released);
+    }
+}
+
+#[test]
+fn test_a_subagents_lease_names_its_agent_and_ends_with_its_own_stop_only() {
+    let home = on("sub");
+    home.hook("pre-tool", &call("toolu_main", None, false));
+    home.hook("pre-tool", &call("toolu_sub1", Some("agent_1"), false));
+    home.hook("pre-tool", &call("toolu_sub2", Some("agent_2"), true));
+    let agent = |id: &str| home.lease_of(id).automatic.unwrap().agent_id;
+    assert_eq!(agent("toolu_main"), None);
+    assert_eq!(agent("toolu_sub1").as_deref(), Some("agent_1"));
+    assert_eq!(agent("toolu_sub2").as_deref(), Some("agent_2"));
+
+    // Agent 1 stopped: its lease goes, nobody else's.
+    home.signal(
+        "SubagentStop",
+        serde_json::json!({"agent_id": "agent_1", "background_tasks": []}),
+    );
+    home.ended("toolu_sub1");
+    assert_eq!(home.lease_of("toolu_main").state, LeaseState::Active);
+    assert_eq!(home.lease_of("toolu_sub2").state, LeaseState::Active);
+
+    // The session's own turn stopped: its lease goes, and the subagent's stays.
+    home.signal("Stop", serde_json::json!({"background_tasks": []}));
+    home.ended("toolu_main");
+    assert_eq!(home.lease_of("toolu_sub2").state, LeaseState::Active);
+
+    // A subagent stop that names no agent cannot be told from the session's own turn.
+    home.signal("SubagentStop", serde_json::json!({"background_tasks": []}));
+    Home::settle();
+    assert_eq!(home.lease_of("toolu_sub2").state, LeaseState::Active);
+    home.signal(
+        "SubagentStop",
+        serde_json::json!({"agent_id": "agent_2", "background_tasks": []}),
+    );
+    home.ended("toolu_sub2");
+}
+
+#[test]
+fn test_a_stop_without_the_task_list_ends_nothing() {
+    let home = on("nolist");
+    home.hook("pre-tool", &call("toolu_main", None, false));
+    home.hook("pre-tool", &call("toolu_sub", Some("agent_1"), false));
+    home.signal("Stop", serde_json::json!({}));
+    home.signal("SubagentStop", serde_json::json!({"agent_id": "agent_1"}));
+    Home::settle();
+    assert_eq!(home.lease_of("toolu_main").state, LeaseState::Active);
+    assert_eq!(home.lease_of("toolu_sub").state, LeaseState::Active);
+}
+
+#[test]
+fn test_a_denied_call_ends_its_lease_with_the_batch_or_the_denial() {
+    let home = on("denied");
+    for id in ["toolu_denied", "toolu_auto", "toolu_ran"] {
+        home.hook("pre-tool", &call(id, None, false));
+    }
+    // The call that ran has been ended by its own post hook, and a batch names it again.
+    home.hook("post-tool", &after("toolu_ran", false, None, false));
+    let batch = serde_json::json!({"tool_calls": [
+        {"tool_name": "Read", "tool_use_id": "toolu_read"},
+        {"tool_name": "Bash", "tool_use_id": "toolu_denied"},
+        {"tool_name": "Bash", "tool_use_id": "toolu_ran"},
+    ]});
+    home.signal("PostToolBatch", batch);
+    assert_eq!(home.ended("toolu_denied").state, LeaseState::Released);
+    assert_eq!(home.lease_of("toolu_auto").state, LeaseState::Active);
+
+    home.signal(
+        "PermissionDenied",
+        serde_json::json!({"tool_name": "Bash", "tool_use_id": "toolu_auto"}),
+    );
+    assert_eq!(home.ended("toolu_auto").state, LeaseState::Released);
+}
+
+#[test]
+fn test_an_interrupt_ends_the_sessions_own_leases_and_leaves_a_subagents() {
+    let home = on("interrupt");
+    home.hook("pre-tool", &call("toolu_main", None, false));
+    home.hook("pre-tool", &call("toolu_sub", Some("agent_1"), false));
+    home.signal(
+        "Interrupt",
+        serde_json::json!({"source": "user", "reason": "stop"}),
+    );
+    home.ended("toolu_main");
+    assert_eq!(home.lease_of("toolu_sub").state, LeaseState::Active);
+}
+
+#[test]
+fn test_with_the_setting_off_the_end_signals_reach_nobody() {
+    let home = Home::start("signals-off", ROOMY);
+    // A lease as the hook would have taken it before the setting was turned off.
+    let call = allot_shared::types::AutomaticCall::new("toolu_main");
+    let request = AcquireRequest {
+        holder: Holder {
+            session: SessionKey(FIXTURE_SESSION.into()),
+            ..other_session()
+        },
+        profile: ProfileSpec::Class(allot_shared::types::JobClass::CpuHeavy),
+        min_cores: None,
+        min_ram_mb: None,
+        kind: LeaseKind::Normal,
+        label: COMMAND.into(),
+        cwd: None,
+        wait_timeout_secs: 0,
+        automatic: Some(call),
+    };
+    home.client().acquire(&request).unwrap();
+    home.signal("Interrupt", serde_json::json!({}));
+    home.signal("Stop", serde_json::json!({"background_tasks": []}));
+    Home::settle();
+    assert_eq!(home.lease_of("toolu_main").state, LeaseState::Active);
+}
+
+/// A `cpu_heavy` class of 1 GB, a `gpu_heavy` one that needs 2 GB, and the two rules that make
+/// `cargo build` the first and `cargo doc` the second.
+const TWO_CLASSES: &str = "[admission]\nheadroom_pct = 0.0\n\n[classes.cpu_heavy]\ncores = 0.01\nmin_cores = 0.01\nram_mb = 1024\n\n[classes.gpu_heavy]\ncores = 0.01\nmin_cores = 0.01\nram_mb = 2048\n\n[[classifier.rules]]\nprogram = \"cargo\"\nargs = [\"build\"]\nclass = \"cpu_heavy\"\n\n[[classifier.rules]]\nprogram = \"cargo\"\nargs = [\"doc\"]\nclass = \"gpu_heavy\"\n";
+
+#[test]
+fn test_a_rerun_takes_over_only_the_lease_its_own_agent_was_handed() {
+    let home = Home::start(
+        "claims",
+        &format!("[hook]\nautomatic_leases = true\nwait_secs = 2\n\n{TWO_CLASSES}"),
+    );
+    // Room for no lease of 1 GB until the blocker goes, and then for the three this test needs.
+    let blocker = home.occupy_leaving(256);
+    assert!(blocker.profile.ram_mb > 3_300, "{:?}", blocker.profile);
+
+    let main = finished_hook(home.spawn_hook(
+        &["hook", "pre-tool", "--timeout", REGISTERED],
+        &call("toolu_main", None, false),
+    ));
+    assert!(deny_reason(&main).contains("only lease_id"), "{main}");
+    let main_lease = home.lease_of("toolu_main");
+    assert_eq!(main_lease.state, LeaseState::Queued);
+    // The batch that holds the blocked call does not touch its handed-over lease.
+    let batch =
+        serde_json::json!({"tool_calls": [{"tool_name": "Bash", "tool_use_id": "toolu_main"}]});
+    home.signal("PostToolBatch", batch);
+
+    // A subagent's call of the same class is not the session's own: it asks for a lease of its
+    // own and is handed it.
+    let sub = finished_hook(home.spawn_hook(
+        &["hook", "pre-tool", "--timeout", REGISTERED],
+        &call("toolu_sub", Some("agent_1"), false),
+    ));
+    let sub_reason = deny_reason(&sub);
+    let sub_lease = home.lease_of("toolu_sub");
+    assert_ne!(sub_lease.id, main_lease.id);
+    assert_eq!(
+        sub_lease.automatic.as_ref().unwrap().agent_id.as_deref(),
+        Some("agent_1")
+    );
+    assert!(
+        sub_reason.contains(&format!("lease_id {}", sub_lease.id.0)),
+        "{sub_reason}"
+    );
+
+    // Room for both: nobody's call runs yet.
+    let client = home.client();
+    client.release(blocker.id, &blocker.holder.session).unwrap();
+    assert_eq!(home.lease(main_lease.id).state, LeaseState::Active);
+    assert_eq!(home.lease(sub_lease.id).state, LeaseState::Active);
+
+    // Another subagent's call takes neither, and gets its own.
+    assert_eq!(
+        home.hook("pre-tool", &call("toolu_other", Some("agent_2"), false)),
+        Value::Null,
+        "{}",
+        home.log()
+    );
+    let other = home.lease_of("toolu_other");
+    assert!(other.id != main_lease.id && other.id != sub_lease.id);
+    assert!(home.lease(main_lease.id).bindings.is_empty());
+    assert!(home.lease(sub_lease.id).bindings.is_empty());
+
+    // Each agent's rerun claims its own lease.
+    assert_eq!(
+        home.hook("pre-tool", &call("toolu_sub_again", Some("agent_1"), false)),
+        Value::Null
+    );
+    assert_eq!(
+        home.hook("pre-tool", &call("toolu_main_again", None, false)),
+        Value::Null
+    );
+    let sub_claimed = home.lease(sub_lease.id);
+    assert_eq!(
+        sub_claimed.automatic.unwrap().tool_use_id,
+        "toolu_sub_again"
+    );
+    let main_claimed = home.lease(main_lease.id);
+    assert_eq!(
+        main_claimed.automatic.unwrap().tool_use_id,
+        "toolu_main_again"
+    );
+    // No further lease was asked for.
+    let asked = home
+        .leases()
+        .iter()
+        .filter(|lease| lease.automatic.is_some())
+        .count();
+    assert_eq!(asked, 3);
+
+    // The subagent's command ends: only its lease does.
+    home.hook("post-tool", &after("toolu_sub_again", false, None, false));
+    assert_eq!(home.lease(sub_lease.id).state, LeaseState::Released);
+    assert_eq!(home.lease(main_lease.id).state, LeaseState::Active);
+}
+
+#[test]
+fn test_a_call_does_not_wait_for_room_its_own_agent_cannot_free() {
+    // A wait that would stall the reply for two minutes if the hook took it.
+    let home = Home::start(
+        "no-wait",
+        &format!("[hook]\nautomatic_leases = true\nwait_secs = 120\n\n{TWO_CLASSES}"),
+    );
+    home.occupy_leaving(256);
+    // The session's own earlier call was blocked, and its lease waits for the rerun, which comes
+    // only after this reply. It is a `cpu_heavy` one, so the command below does not claim it.
+    let earlier = AcquireRequest {
+        holder: Holder {
+            session: SessionKey(FIXTURE_SESSION.into()),
+            ..other_session()
+        },
+        profile: ProfileSpec::Class(allot_shared::types::JobClass::CpuHeavy),
+        min_cores: None,
+        min_ram_mb: None,
+        kind: LeaseKind::Normal,
+        label: COMMAND.into(),
+        cwd: None,
+        wait_timeout_secs: 0,
+        automatic: Some(allot_shared::types::AutomaticCall::new("toolu_earlier")),
+    };
+    let earlier = home.client().acquire(&earlier).unwrap().lease;
+    assert_eq!(earlier.state, LeaseState::Queued, "{earlier:?}");
+
+    // A `gpu_heavy` command needs 2 GB that nobody frees before then.
+    let mut payload = calling();
+    payload["tool_use_id"] = "toolu_doc".into();
+    payload["tool_input"]["command"] = "cargo doc".into();
+    let started = Instant::now();
+    let pre = finished_hook(home.spawn_hook(
+        &["hook", "pre-tool", "--timeout", REGISTERED],
+        &payload.to_string(),
+    ));
+    assert!(
+        started.elapsed() < Duration::from_secs(60),
+        "the hook waited for room that its own turn holds"
+    );
+    let doc = home.lease_of("toolu_doc");
+    assert_eq!(doc.state, LeaseState::Queued, "{doc:?}");
+    assert!(deny_reason(&pre).contains("only lease_id"), "{pre}");
 }

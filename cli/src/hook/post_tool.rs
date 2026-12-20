@@ -104,12 +104,15 @@ fn respond<D: HookDaemon>(
     // A call that left its command running is reported only with its task, and only with
     // automatic leases on, which means every allotd knows the task: an older one would take it
     // for the end of the command. A call asked to run in the background that names no task is
-    // reported as nothing, since an end now would take the command's lease from under it.
+    // reported as nothing after a success, since an end now would take the command's lease from
+    // under it: the turn's Stop ends it once no command of it runs. After a failure the command
+    // never started, so the call is over.
     let task = input
         .background_task()
         .filter(|_| config.hook.automatic_leases);
+    let never_started = failed && config.hook.automatic_leases && input.background_task().is_none();
     if let Some(tool_use_id) = input.call()
-        && (task.is_some() || !input.left_running())
+        && (task.is_some() || never_started || !input.left_running())
     {
         // A failed report only leaves allotd to stop looking by itself.
         let _ = daemon.end_call(&CallEndedRequest {

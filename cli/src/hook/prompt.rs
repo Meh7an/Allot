@@ -3,13 +3,20 @@
 //! command starts, so a session that runs no Bash or PowerShell call still hears them.
 //!
 //! The hook says nothing when allotd is unavailable: it runs before every turn.
+//!
+//! The events that tell allotd a lease's command will not run (PostToolBatch, PermissionDenied,
+//! Interrupt, Stop, SubagentStop) are registered under this hook, and handled by [`super::ended`]:
+//! an `allot` from before them ignores every event but UserPromptSubmit here and prints nothing,
+//! where an unknown subcommand would be reported as a broken hook on each event.
 
 use std::{process::ExitCode, time::Duration};
 
 use allot_shared::{config::Config, types::SessionKey};
 use serde::Deserialize;
 
-use super::{HookDaemon, Outcome, connect, emit, notice, post_tool::skipped, read_stdin, setup};
+use super::{
+    HookDaemon, Outcome, connect, emit, ended, notice, post_tool::skipped, read_stdin, setup,
+};
 
 const EVENT: &str = "UserPromptSubmit";
 
@@ -47,6 +54,10 @@ fn respond<D: HookDaemon>(
         Ok(input) => input,
         Err(error) => return skipped(format_args!("unexpected hook input: {error}")),
     };
+    // The end signals of automatic leases come through this hook too, see `ended`.
+    if ended::handles(&input.hook_event_name) {
+        return ended::respond(&input.hook_event_name, stdin, config, connect);
+    }
     if input.hook_event_name != EVENT {
         return Outcome::Pass;
     }

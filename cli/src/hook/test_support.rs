@@ -4,7 +4,10 @@ use std::cell::RefCell;
 
 use allot_client::ClientError;
 use allot_shared::{
-    api::{AcquireRequest, AcquireResponse, BindRequest, CallEndedRequest, Verdict},
+    api::{
+        AcquireRequest, AcquireResponse, BindRequest, CallEndedRequest, CallNotStartedRequest,
+        StopRequest, Verdict,
+    },
     types::{
         EndCause, Holder, JobProfile, Lease, LeaseId, LeaseKind, LeaseResize, LeaseState, NoticeId,
         ResizeCause, SessionKey,
@@ -54,6 +57,8 @@ pub struct FakeDaemon {
     pub(in crate::hook) asked: RefCell<Vec<String>>,
     pub(in crate::hook) binds: RefCell<Vec<(LeaseId, BindRequest)>>,
     pub(in crate::hook) ends: RefCell<Vec<CallEndedRequest>>,
+    pub(in crate::hook) not_starts: RefCell<Vec<CallNotStartedRequest>>,
+    pub(in crate::hook) stops: RefCell<Vec<StopRequest>>,
     pub(in crate::hook) delivered: RefCell<Vec<NoticeId>>,
 }
 
@@ -75,6 +80,16 @@ impl FakeDaemon {
     /// The leases released, in order.
     pub fn releases(&self) -> Vec<LeaseId> {
         self.releases.borrow().clone()
+    }
+
+    /// The calls reported as never started, in order.
+    pub fn not_starts(&self) -> Vec<CallNotStartedRequest> {
+        self.not_starts.borrow().clone()
+    }
+
+    /// The turn ends reported, in order.
+    pub fn stops(&self) -> Vec<StopRequest> {
+        self.stops.borrow().clone()
     }
 
     /// The notices marked delivered, in order.
@@ -174,6 +189,18 @@ impl HookDaemon for FakeDaemon {
         Ok(())
     }
 
+    fn not_started(&self, request: &CallNotStartedRequest) -> allot_client::Result<()> {
+        self.up()?;
+        self.not_starts.borrow_mut().push(request.clone());
+        Ok(())
+    }
+
+    fn stopped(&self, request: &StopRequest) -> allot_client::Result<()> {
+        self.up()?;
+        self.stops.borrow_mut().push(request.clone());
+        Ok(())
+    }
+
     fn notices(&self, _session: &SessionKey) -> allot_client::Result<Vec<SessionNotice>> {
         self.up()?;
         let delivered = self.delivered.borrow();
@@ -219,6 +246,14 @@ impl HookDaemon for &FakeDaemon {
 
     fn end_call(&self, request: &CallEndedRequest) -> allot_client::Result<()> {
         (*self).end_call(request)
+    }
+
+    fn not_started(&self, request: &CallNotStartedRequest) -> allot_client::Result<()> {
+        (*self).not_started(request)
+    }
+
+    fn stopped(&self, request: &StopRequest) -> allot_client::Result<()> {
+        (*self).stopped(request)
     }
 
     fn notices(&self, session: &SessionKey) -> allot_client::Result<Vec<SessionNotice>> {

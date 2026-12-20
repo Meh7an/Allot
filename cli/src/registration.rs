@@ -1244,7 +1244,7 @@ mod tests {
     }
 
     #[test]
-    fn test_hooks_cover_both_post_tool_events_and_the_prompt() {
+    fn test_hooks_cover_both_post_tool_events_the_prompt_and_the_end_signals() {
         let events: Vec<_> = HOOKS
             .iter()
             .map(|hook| (hook.event, hook.args[1]))
@@ -1256,6 +1256,11 @@ mod tests {
                 ("PostToolUse", "post-tool"),
                 ("PostToolUseFailure", "post-tool"),
                 ("UserPromptSubmit", "prompt"),
+                ("PostToolBatch", "prompt"),
+                ("PermissionDenied", "prompt"),
+                ("Interrupt", "prompt"),
+                ("Stop", "prompt"),
+                ("SubagentStop", "prompt"),
             ]
         );
     }

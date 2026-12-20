@@ -10,12 +10,14 @@
 //! call and ended with it. The hook waits for room for `hook.wait_secs`, and never past its own
 //! timeout (`--timeout`, as registered; 10 s without it). When there is still none, the command is
 //! denied and the request keeps its place: Claude waits for it with `acquire_lease`, and the
-//! command's rerun claims the lease. A background command or a subagent's is denied as with the
-//! setting off. `post-tool`
+//! command's rerun, of the same agent, claims the lease. Background commands and subagents' calls
+//! get a lease like any other. `post-tool`
 //! (PostToolUse and PostToolUseFailure) tells allotd the call ended, tells Claude once when the
 //! user stopped one of its jobs or removed a queued request, or when the session ran heavy work
-//! with no lease, and after a heavy command that its explicit lease is still held. `prompt` (UserPromptSubmit) tells the same
-//! notices with the next turn, for a session that runs no Bash or PowerShell call meanwhile.
+//! with no lease, and after a heavy command that its explicit lease is still held. `prompt`
+//! (UserPromptSubmit) tells the same notices with the next turn, for a session that runs no Bash
+//! or PowerShell call meanwhile. It also takes the end signals (PostToolBatch, PermissionDenied,
+//! Interrupt, Stop and SubagentStop; see [`ended`]), which hooks.json registers under it.
 //!
 //! Exit code 2 from a hook blocks the tool call, and clap uses 2 for argument errors, so the
 //! hooks always exit 0 and deny only through their JSON output. Light commands are never
@@ -23,6 +25,7 @@
 //! [`LIGHT_REQUEST_TIMEOUT`] for each of their two requests.
 
 mod automatic;
+mod ended;
 mod notice;
 mod post_tool;
 mod prompt;
@@ -41,7 +44,10 @@ use std::{
 use allot_client::{BlockingClient, ClientError, ClientOptions};
 use allot_core::classifier::{Classification, Classifier, Shell, SimpleCommand, describe_rule};
 use allot_shared::{
-    api::{AcquireRequest, AcquireResponse, BindRequest, CallEndedRequest, LeaseQuery},
+    api::{
+        AcquireRequest, AcquireResponse, BindRequest, CallEndedRequest, CallNotStartedRequest,
+        LeaseQuery, StopRequest,
+    },
     config::Config,
     paths::Paths,
     types::{Holder, JobClass, Lease, LeaseId, LeaseKind, LeaseState, NoticeId, SessionKey},
@@ -80,7 +86,8 @@ struct HookInput {
     /// The session's working directory when the command runs.
     #[serde(default)]
     cwd: Option<String>,
-    /// Set for a subagent's call, whose lease M2.3 takes care of.
+    /// Set for a subagent's call. Subagents share their parent's session, so this alone tells
+    /// whose turn a call, and the automatic lease taken for it, belongs to.
     #[serde(default)]
     agent_id: Option<String>,
 }
@@ -245,6 +252,10 @@ trait HookDaemon {
     ) -> allot_client::Result<()>;
     /// See [`BlockingClient::end_call`].
     fn end_call(&self, request: &CallEndedRequest) -> allot_client::Result<()>;
+    /// See [`BlockingClient::call_not_started`].
+    fn not_started(&self, request: &CallNotStartedRequest) -> allot_client::Result<()>;
+    /// See [`BlockingClient::calls_stopped`].
+    fn stopped(&self, request: &StopRequest) -> allot_client::Result<()>;
     /// See [`BlockingClient::session_notices`].
     fn notices(&self, session: &SessionKey) -> allot_client::Result<Vec<SessionNotice>>;
     /// See [`BlockingClient::mark_session_notice_delivered`].
@@ -281,6 +292,14 @@ impl HookDaemon for BlockingClient {
 
     fn end_call(&self, request: &CallEndedRequest) -> allot_client::Result<()> {
         BlockingClient::end_call(self, request)
+    }
+
+    fn not_started(&self, request: &CallNotStartedRequest) -> allot_client::Result<()> {
+        BlockingClient::call_not_started(self, request)
+    }
+
+    fn stopped(&self, request: &StopRequest) -> allot_client::Result<()> {
+        BlockingClient::calls_stopped(self, request)
     }
 
     fn notices(&self, session: &SessionKey) -> allot_client::Result<Vec<SessionNotice>> {
@@ -448,7 +467,8 @@ fn evaluate<D: HookDaemon>(
         Err(error) => return unavailable(config, &command, class, error),
     };
     let tool_use_id = reported_call(input.tool_use_id);
-    let mut judgement = judge(class, &rule, &command, &leases);
+    let agent = reported_call(input.agent_id);
+    let mut judgement = judge(class, &rule, &command, &leases, agent.as_deref());
     // A lease the hook took for a call it had to block is the session's own to claim: the rerun
     // takes it over. One that cannot be claimed is as good as absent.
     while let Judgement::Claim(id) = judgement {
@@ -463,29 +483,32 @@ fn evaluate<D: HookDaemon>(
             break;
         }
         leases.retain(|lease| lease.id != id);
-        judgement = judge(class, &rule, &command, &leases);
+        judgement = judge(class, &rule, &command, &leases, agent.as_deref());
     }
     // Only a command that nothing covers gets an automatic lease; a covering queued lease of the
-    // session's own is waited for, as without the setting.
+    // agent's own is waited for, as without the setting. A background command and a subagent's
+    // get one like any other.
     if let Judgement::Uncovered(_) = judgement
         && config.hook.automatic_leases
-        && let Some(tool_use_id) = tool_use_id.clone().filter(|_| {
-            input.tool_input.run_in_background != Some(true)
-                && input
-                    .agent_id
-                    .as_deref()
-                    .is_none_or(|id| id.trim().is_empty())
-        })
+        && let Some(tool_use_id) = tool_use_id.clone()
         && let Some(holder) = holder(&session)
     {
         let call = automatic::Call {
             holder,
             tool_use_id,
+            agent_id: agent.clone(),
             cwd: input.cwd,
             class,
             command: command.clone(),
         };
-        let wait_secs = automatic::wait_secs(config.hook.wait_secs, time_left());
+        // While this hook waits, the rest of its reply waits too. A lease of the same agent that
+        // is waiting for its rerun cannot move before the reply ends, so waiting for room that
+        // it holds, or queues behind it, only wastes the wait.
+        let wait_secs = if automatic::unclaimed(&leases, agent.as_deref()) {
+            0
+        } else {
+            automatic::wait_secs(config.hook.wait_secs, time_left())
+        };
         match automatic::take(&daemon, call, wait_secs) {
             Ok(automatic::Taken::Active) => judgement = Judgement::Automatic,
             Ok(automatic::Taken::Blocked(reason)) => judgement = Judgement::Queued(reason),
@@ -610,11 +633,18 @@ enum Judgement {
     Uncovered(String),
 }
 
-/// The judgement of a heavy `command` of `class`, given every lease of its session. An automatic
-/// lease belongs to its own call, so it covers no other command and is not named in the reason;
-/// only one whose call the hook blocked is claimed, or waited for while it is queued, by the next
-/// command it reserves for.
-fn judge(class: JobClass, rule: &str, command: &str, leases: &[Lease]) -> Judgement {
+/// The judgement of a heavy `command` of `class` run by `agent` (`None` for the session's own
+/// turn), given every lease of its session. An automatic lease belongs to its own call, so it
+/// covers no other command and is not named in the reason; only one whose call the hook blocked
+/// is claimed, or waited for while it is queued, by the next command of the same agent that it
+/// reserves for. A lease of another agent, or of the session's own turn, is never taken over.
+fn judge(
+    class: JobClass,
+    rule: &str,
+    command: &str,
+    leases: &[Lease],
+    agent: Option<&str>,
+) -> Judgement {
     let own = || leases.iter().filter(|lease| lease.automatic.is_none());
     let in_state = |state| own().filter(move |lease| lease.state == state);
     if let Some(lease) = newest_active(own().filter(|lease| covers(lease, class))) {
@@ -624,11 +654,12 @@ fn judge(class: JobClass, rule: &str, command: &str, leases: &[Lease]) -> Judgem
         leases
             .iter()
             .filter(|lease| reserves(lease, class))
-            .filter(|lease| lease.automatic.is_some())
+            .filter(|lease| automatic::is_of_agent(lease, agent))
     };
+    // Among the agent's blocked calls, the one whose command this is, then the newest.
     if let Some(lease) = handed_over()
         .filter(|lease| automatic::claimable(lease))
-        .max_by_key(|lease| (lease.granted_at_ms, lease.id.0))
+        .max_by_key(|lease| (lease.label == command, lease.granted_at_ms, lease.id.0))
     {
         return Judgement::Claim(lease.id);
     }
@@ -1643,31 +1674,168 @@ mod tests {
     }
 
     #[test]
-    fn test_evaluate_automatic_leaves_background_and_subagent_calls_to_the_deny() {
+    fn test_evaluate_automatic_a_call_without_an_id_is_denied_as_before() {
+        let no_call = edited(BASH_CARGO_BUILD, |payload| {
+            payload["tool_use_id"] = " ".into();
+        });
+        let daemon = FakeDaemon::default();
+        let outcome = evaluate(&no_call, &automatic_on(), || Ok(&daemon));
+        assert!(denial(outcome).contains("Call acquire_lease"));
+        assert!(daemon.acquires().is_empty());
+    }
+
+    #[test]
+    fn test_evaluate_automatic_background_and_subagent_calls_get_a_lease_like_any_other() {
         let background = edited(BASH_CARGO_BUILD, |payload| {
             payload["tool_input"]["run_in_background"] = true.into();
         });
         let subagent = edited(BASH_CARGO_BUILD, |payload| {
             payload["agent_id"] = "agent_1".into();
         });
-        let no_call = edited(BASH_CARGO_BUILD, |payload| {
-            payload["tool_use_id"] = " ".into();
-        });
-        for payload in [background, subagent, no_call] {
-            let daemon = FakeDaemon::default();
-            let outcome = evaluate(&payload, &automatic_on(), || Ok(&daemon));
-            assert!(denial(outcome).contains("Call acquire_lease"), "{payload}");
-            assert!(daemon.acquires().is_empty(), "{payload}");
-        }
-        // A foreground call that says so is not a background one.
         let foreground = edited(BASH_CARGO_BUILD, |payload| {
             payload["tool_input"]["run_in_background"] = false.into();
         });
-        let daemon = FakeDaemon::default();
+        for (payload, agent) in [
+            (background, None),
+            (subagent, Some("agent_1")),
+            (foreground, None),
+        ] {
+            let daemon = FakeDaemon::default();
+            assert_eq!(
+                evaluate(&payload, &automatic_on(), || Ok(&daemon)),
+                Outcome::Pass,
+                "{payload}"
+            );
+            let asked = daemon.acquires();
+            assert_eq!(asked.len(), 1, "{payload}");
+            let call = asked[0].automatic.as_ref().unwrap();
+            assert_eq!(call.tool_use_id, FIXTURE_TOOL_USE);
+            assert_eq!(call.agent_id.as_deref(), agent, "{payload}");
+        }
+    }
+
+    /// A call of `agent` in the fixture session.
+    fn of_agent(agent: &str) -> String {
+        edited(BASH_CARGO_BUILD, |payload| {
+            payload["agent_id"] = agent.into();
+        })
+    }
+
+    /// `lease` as taken for a call of `agent`.
+    fn for_agent(lease: Lease, agent: Option<&str>) -> Lease {
+        let mut call = lease.automatic.clone().unwrap();
+        call.agent_id = agent.map(str::to_owned);
+        Lease {
+            automatic: Some(call),
+            ..lease
+        }
+    }
+
+    #[test]
+    fn test_evaluate_a_rerun_claims_only_a_lease_of_its_own_agent() {
+        let daemon = FakeDaemon {
+            leases: vec![
+                // The session's own blocked call, and another subagent's.
+                handed_over(9, LeaseState::Active),
+                for_agent(handed_over(8, LeaseState::Active), Some("agent_2")),
+                for_agent(handed_over(7, LeaseState::Active), Some("agent_1")),
+            ],
+            ..FakeDaemon::default()
+        };
         assert_eq!(
-            evaluate(&foreground, &automatic_on(), || Ok(&daemon)),
+            evaluate(&of_agent("agent_1"), &automatic_on(), || Ok(&daemon)),
             Outcome::Pass
         );
+        assert_eq!(daemon.binds()[0].0, LeaseId(7));
+        // The session's own turn takes its own, and never a subagent's.
+        evaluate(BASH_CARGO_BUILD, &automatic_on(), || Ok(&daemon));
+        assert_eq!(daemon.binds()[1].0, LeaseId(9));
+        assert!(daemon.acquires().is_empty());
+    }
+
+    #[test]
+    fn test_evaluate_a_lease_of_another_agent_is_not_claimed_and_gets_its_own_request() {
+        let daemon = FakeDaemon {
+            leases: vec![handed_over(9, LeaseState::Active)],
+            next_id: 10,
+            ..FakeDaemon::default()
+        };
+        assert_eq!(
+            evaluate(&of_agent("agent_1"), &automatic_on(), || Ok(&daemon)),
+            Outcome::Pass
+        );
+        assert!(daemon.binds().is_empty());
+        let asked = daemon.acquires();
+        assert_eq!(asked.len(), 1);
+        // The session's own lease waits for its own rerun, which does not stop a subagent's wait.
+        assert_eq!(asked[0].wait_timeout_secs, 60);
+    }
+
+    #[test]
+    fn test_evaluate_a_queued_lease_of_another_agent_is_not_waited_for() {
+        let daemon = FakeDaemon {
+            leases: vec![handed_over(9, LeaseState::Queued)],
+            ..FakeDaemon::default()
+        };
+        assert_eq!(
+            evaluate(&of_agent("agent_1"), &automatic_on(), || Ok(&daemon)),
+            Outcome::Pass
+        );
+        assert_eq!(daemon.acquires().len(), 1);
+        // The session's own turn still waits for it.
+        let reason = denial(evaluate(BASH_CARGO_BUILD, &automatic_on(), || Ok(&daemon)));
+        assert!(reason.contains("lease 9"), "{reason}");
+        assert_eq!(daemon.acquires().len(), 1);
+    }
+
+    #[test]
+    fn test_evaluate_a_rerun_prefers_the_lease_for_its_own_command() {
+        let other = Lease {
+            label: "cargo test --workspace".into(),
+            ..granted(9, LeaseState::Active, cpu(), 5_000)
+        };
+        let other = Lease {
+            automatic: Some(AutomaticCall::new("toolu_other_block")),
+            ..other
+        };
+        let same = Lease {
+            label: "cargo build --release".into(),
+            ..handed_over(8, LeaseState::Active)
+        };
+        let daemon = FakeDaemon {
+            leases: vec![other, same],
+            ..FakeDaemon::default()
+        };
+        evaluate(BASH_CARGO_BUILD, &automatic_on(), || Ok(&daemon));
+        assert_eq!(daemon.binds()[0].0, LeaseId(8));
+    }
+
+    #[test]
+    fn test_evaluate_a_call_does_not_wait_while_its_agent_has_a_lease_that_waits_for_a_rerun() {
+        // Queued or granted, of another class than the command, so that nothing claims it here.
+        for state in [LeaseState::Queued, LeaseState::Active] {
+            let daemon = FakeDaemon {
+                leases: vec![Lease {
+                    profile: gpu(),
+                    ..handed_over(9, state)
+                }],
+                acquire: Acquire::Queues,
+                next_id: 10,
+                ..FakeDaemon::default()
+            };
+            let reason = denial(evaluate(BASH_CARGO_BUILD, &automatic_on(), || Ok(&daemon)));
+            assert!(reason.contains("lease 10"), "{reason}");
+            let asked = daemon.acquires();
+            assert_eq!(asked.len(), 1, "{state:?}");
+            assert_eq!(asked[0].wait_timeout_secs, 0, "{state:?}");
+        }
+        // A lease that is running does not stop the wait.
+        let daemon = FakeDaemon {
+            leases: vec![automatic_lease(9)],
+            ..FakeDaemon::default()
+        };
+        evaluate(BASH_CARGO_BUILD, &automatic_on(), || Ok(&daemon));
+        assert_eq!(daemon.acquires()[0].wait_timeout_secs, 60);
     }
 
     #[test]

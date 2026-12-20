@@ -48,6 +48,8 @@ pub(super) fn wait_secs(configured: u64, time_left: Duration) -> u64 {
 pub(super) struct Call {
     pub holder: Holder,
     pub tool_use_id: String,
+    /// The subagent that makes the call; `None` for the session's own turn.
+    pub agent_id: Option<String>,
     pub cwd: Option<String>,
     pub class: JobClass,
     pub command: String,
@@ -76,7 +78,10 @@ pub(super) fn take<D: HookDaemon>(
         label: call.command,
         cwd: call.cwd,
         wait_timeout_secs: wait_secs,
-        automatic: Some(AutomaticCall::new(&call.tool_use_id)),
+        automatic: Some(AutomaticCall {
+            agent_id: call.agent_id.clone(),
+            ..AutomaticCall::new(&call.tool_use_id)
+        }),
     };
     let (lease, verdict) = match daemon.acquire(&request) {
         Ok(answer) => (answer.lease, answer.verdict),
@@ -176,6 +181,26 @@ pub(super) fn claimable(lease: &Lease) -> bool {
         && lease.state == LeaseState::Active
         && lease.kind == LeaseKind::Normal
         && lease.bindings.is_empty()
+}
+
+/// Whether `lease` is an automatic lease taken for a call of `agent` (`None`: the session's own
+/// turn). allotd keeps the agent of the call a lease was taken for, also after a rerun claimed
+/// it, so this is the one test of whose lease it is.
+pub(super) fn is_of_agent(lease: &Lease, agent: Option<&str>) -> bool {
+    lease
+        .automatic
+        .as_ref()
+        .is_some_and(|call| call.agent_id.as_deref() == agent)
+}
+
+/// Whether `agent` holds a lease that waits for its call to run again: queued, or granted and
+/// not claimed yet. Neither moves before the agent's reply ends.
+pub(super) fn unclaimed(leases: &[Lease], agent: Option<&str>) -> bool {
+    leases.iter().any(|lease| {
+        is_of_agent(lease, agent)
+            && (claimable(lease)
+                || (lease.state == LeaseState::Queued && lease.kind == LeaseKind::Normal))
+    })
 }
 
 /// The holder of a session's leases: the nearest ancestor of the hook that is Claude Code,
