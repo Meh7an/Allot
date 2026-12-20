@@ -240,7 +240,7 @@ private func queued(
 
     // MARK: - Automatic leases
 
-    private static let call: Edit.Object = ["tool_use_id": "toolu_01"]
+    private static var call: Edit.Object { ["tool_use_id": "toolu_01"] }
 
     @Test func explicitLeaseHasNoAutoMarkWithOrWithoutTheKey() throws {
         let plain = try cargo()
