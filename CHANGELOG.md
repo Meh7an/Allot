@@ -8,6 +8,28 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- Automatic leases, off by default (`hook.automatic_leases`; Settings > Service > Automatic
+  leases). The PreToolUse hook takes a `normal` lease for a heavy Bash or PowerShell command itself
+  and Allot ends it with the command, so Claude no longer calls `acquire_lease` and
+  `release_lease` for it. It covers foreground, background and subagent commands, one lease per
+  command. With no room the hook waits `hook.wait_secs` (60, up to 120), then blocks the command
+  and hands the queued request to Claude, which waits with `acquire_lease` and only its
+  `lease_id`, runs the same command again, and does not release it. Benchmarks, custom sizes,
+  presets, pins and scripts the rules do not recognize still need a lease Claude asks for. allotd
+  ends the lease from what the hooks report (the command ended, went to the background or never
+  started; a turn is over) and from the command's process, and after 30 minutes with no command
+  at all. New hook events: PostToolBatch, PermissionDenied, Stop and SubagentStop in the plugin
+  and `allot install`, and Interrupt through `allot install` on Claude Code 2.1.335 and newer.
+  `allot hook pre-tool --timeout <secs>` tells the hook how long it may wait. The Settings
+  window has a switch and a wait, `allot doctor` checks the wait and the end signals,
+  `allot leases` marks `[auto]`, and all four panels show an Auto chip. An older allotd does not
+  start on a `config.toml` with the keys: turn the setting off before going back (runbook,
+  Going back to an older version).
+- The MCP server tells Claude when automatic leases are on (its instructions), and the rule, the
+  skill and the tool descriptions explain what to do then: run recognized heavy commands, ask for a
+  lease for the rest, and after a hand-over wait with only the `lease_id`, run the command again
+  and not release it. With the setting off or an Allot without the feature they change nothing.
+
 - RAM minimums: `min_ram_mb` in `acquire_lease`, `can_fit` and their HTTP requests, and per class
   and preset in `config.toml` or in Settings > Sizes ("Minimum memory"). A normal lease with one
   that does not find all its RAM free starts on the free RAM instead of waiting, rounded down to

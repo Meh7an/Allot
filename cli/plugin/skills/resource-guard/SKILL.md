@@ -137,7 +137,29 @@ short grant, after a wait too; a smaller `profile.ram_mb` alone can be history's
 - **If it cannot be narrowed,** release the lease and acquire a custom profile with `ram_mb`
   and `min_ram_mb` both at the reason's Y, to wait for all of it.
 
+## Automatic leases
+
+Only when Allot's MCP instructions say "Automatic leases are on". Otherwise skip this section:
+every heavy command takes a lease by the loop below. When they are on, the hook takes the lease
+itself for a heavy command the rules above recognise, waits for room, and ends the lease with
+the command.
+
+- **Just run it**, with no `acquire_lease` and no `release_lease`: foreground, background and
+  subagent commands alike. A lease of your own that already covers the command is used first.
+- **Still explicit**, by the loop below and before the command: a benchmark; a custom size,
+  a preset, a pin or a `min_ram_mb`; a script or tool the rules above do not recognise; and any
+  block that tells you to call `acquire_lease`.
+- **Handed over.** When the hook found no room in time, it blocks the command and names a queued
+  `lease_id`. Tell the user in one line (see "Reporting to the user"), call `acquire_lease` with
+  only that `lease_id` until it is `active` ("Waiting on a queued lease"), then run the same
+  command again. That run takes the lease over and Allot ends it with the command: do not call
+  `release_lease`, except to give up. Never request a second lease for the same command.
+- A handed-over lease that ends unused says to run the command again: do so. One the user
+  removed means the command was cancelled: do not run it.
+
 ## The loop: check, lease, run, release
+
+This is the explicit lease, for everything above that is not automatic.
 
 1. **Classify** the command (above). Light: just run it.
 2. **Check** with `can_fit` (same profile, `kind`, `cwd`, and the command as `label`) when the
@@ -177,8 +199,9 @@ released automatically when the session ends; you never send heartbeats.
 
 ### When the hook blocks a command
 
-A deny starting "Blocked by allot" names the class to acquire, or says that your queued lease
-has not started yet. Follow it: acquire (or wait), then retry the same command.
+A deny starting "Blocked by allot" names the class to acquire, says that your queued lease
+has not started yet, or names a lease Allot took for the command ("Automatic leases"). Follow
+it: acquire (or wait), then retry the same command.
 Never work around the hook by renaming, wrapping, splitting, or moving the command into a
 script; the policy applies to the work, not the wording.
 

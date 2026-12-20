@@ -125,6 +125,12 @@ every command it runs is tied to the lease, so a script the rules do not recogni
 as long as it runs and can be stopped from the panel. A session that keeps the machine busy with no
 lease is told so once, and the panels show it.
 
+With Automatic leases on (the `hook.automatic_leases` setting, off by default) the hook takes the
+lease itself for a heavy command it recognizes, waits for room, and ends the lease with the
+command, so Claude no longer asks for it. Benchmarks, custom sizes and scripts the rules do not
+recognize still get a lease Claude asks for. The runbook's
+[Automatic leases](docs/runbook.md#automatic-leases) section has the details.
+
 This is a real run of 0.5.0 on a 16-core Windows PC with the default settings. Two sessions, each
 with its own `allot-mcp`, ran `cargo build --release` in their own project, and a build script kept
 four threads busy for 45 seconds. `cpu_heavy` asks for 8 cores and can start on 4.

@@ -1203,4 +1203,25 @@ mod tests {
         assert!(!lease.bindings[0].ended);
         assert_eq!(lease.bindings[0].root, None);
     }
+
+    #[test]
+    fn test_runbook_states_the_limits_and_reasons_of_automatic_leases() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/runbook.md");
+        let text = std::fs::read_to_string(path).unwrap();
+        let (_, after) = text.split_once("\n## Automatic leases\n").unwrap();
+        let section = after.split("\n## ").next().unwrap().replace('\n', " ");
+        let section = section.split_whitespace().collect::<Vec<_>>().join(" ");
+        let facts = [
+            format!("{} minutes", WAIT_LIMIT_MS / 60_000),
+            format!("at most {}", allot_shared::config::MAX_HOOK_WAIT_SECS),
+            format!(
+                "({}, at most",
+                allot_shared::config::Config::default().hook.wait_secs
+            ),
+            format!("\"{}\"", CallEnd::NotStarted.reason()),
+        ];
+        for fact in facts {
+            assert!(section.contains(&fact), "the runbook lacks `{fact}`");
+        }
+    }
 }

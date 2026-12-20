@@ -29,9 +29,9 @@ flowchart LR
 |------|--------------|
 | `allotd` | The daemon: samples the machine every second, keeps the lease ledger in SQLite, and serves an HTTP API on `127.0.0.1` with a bearer token; on Linux also a D-Bus interface on the session bus (`tech.mehran.Allot`), which the GNOME extension uses. No window; it logs to a file. Once a day it asks github.com whether a newer release exists (the `update.check` setting turns that off) and starts `allot update` when a panel asks; see the runbook's [Updates](runbook.md#updates). |
 | `allot-mcp` | The MCP server each session starts (`allot`): `system_snapshot`, `can_fit`, `acquire_lease`, `release_lease`, `list_leases`, `answer_resize`. It heartbeats its leases and releases them when the session ends. |
-| `allot hook pre-tool` | A PreToolUse hook for the Bash and PowerShell tools. It denies a heavy command when the session holds no covering lease, and lets it through with a warning when allotd is down. While the session holds an active lease it ties every call to it, heavy or not, so the lease lasts as long as the command runs. |
+| `allot hook pre-tool` | A PreToolUse hook for the Bash and PowerShell tools. It denies a heavy command when the session holds no covering lease, and lets it through with a warning when allotd is down. With `hook.automatic_leases` on it takes the lease itself instead (see Automatic leases below). While the session holds an active lease it ties every call to it, heavy or not, so the lease lasts as long as the command runs. |
 | `allot hook post-tool` | A PostToolUse and PostToolUseFailure hook that tells the session, once, when you stopped its job or removed its request, or when it kept the machine busy with no lease, and tells allotd that the call ended. |
-| `allot hook prompt` | A UserPromptSubmit hook that tells the session the same notices with its next turn, such as the one a finished background command starts. |
+| `allot hook prompt` | A UserPromptSubmit hook that tells the session the same notices with its next turn, such as the one a finished background command starts. The same subcommand answers the PostToolBatch, PermissionDenied, Stop, SubagentStop and Interrupt hooks, which tell allotd that a command never started or that a turn is over; with automatic leases off it does nothing for them. |
 | `allot-tray` | The Windows tray app: an icon that shows how busy the machine is, and a flyout with every session's jobs, Kill and Remove, resource meters, and notifications. Only a client of allotd. |
 | Menu bar app, GNOME extension, KDE widget | The same for macOS and Linux desktops, also only clients of allotd. |
 | `resource-guard` skill | Tells Claude when and how to lease. A CLAUDE.md rule points sessions to it. |
@@ -67,6 +67,15 @@ flowchart LR
   started, or an `allot guard`'s own process. The lease stays active while any of them runs,
   and ends by itself once none does and the session has been idle for 3 minutes, for sessions
   that forget to release.
+- **Automatic leases.** With `hook.automatic_leases` on, the PreToolUse hook asks allotd for a
+  `normal` lease for the heavy command in front of it, tied to that one tool call. It waits up to
+  `hook.wait_secs` for room; if there is none it blocks the command and leaves the queued request
+  to Claude, which waits for it and runs the command again, and that run takes the lease over.
+  There are no heartbeats and nobody releases the lease: the hooks tell allotd when the call ended,
+  went to the background or never started, and allotd watches the command's process only for a
+  background command or one no hook reported on. Benchmarks, custom sizes and scripts the rules do
+  not recognize stay explicit leases. Claude learns the setting is on from the MCP server's
+  instructions. The runbook's [Automatic leases](runbook.md#automatic-leases) section has the rest.
 - **Counting a session.** A session's load is its processes, including what a command moved
   out of the process tree: on Windows each Claude Code process runs in a job object its
   children cannot leave; on Linux and macOS a call's Unix session ID, plus the lease's scope on

@@ -117,8 +117,9 @@ The setup:
 - where `claude plugin` is missing or fails (no `claude` on `PATH`, or one too old), writes that
   setup instead: copies the skill to `~/.claude/skills/resource-guard/`, registers the MCP
   server at user scope (with `claude mcp add`, or in `~/.claude.json` directly), adds the
-  PreToolUse, PostToolUse, PostToolUseFailure, and UserPromptSubmit hooks to
-  `~/.claude/settings.json`, and writes the rule to `~/.claude/allot.md`, imported into
+  PreToolUse, PostToolUse, PostToolUseFailure, UserPromptSubmit, PostToolBatch,
+  PermissionDenied, Stop, and SubagentStop hooks (and Interrupt, when `claude --version` is
+  2.1.335 or newer) to `~/.claude/settings.json`, and writes the rule to `~/.claude/allot.md`, imported into
   `~/.claude/CLAUDE.md` with the line `@allot.md` (a copy of the rule pasted by hand before is
   replaced by that line);
 - puts `%USERPROFILE%\.allot\bin` on your user `PATH` (setups after 0.3.0), so `allot` runs in
@@ -317,7 +318,9 @@ Claude Code gets Allot through the plugin `allot@allot`, from the marketplace in
 It carries the `resource-guard` skill, the `allot` MCP server, the hooks for the Bash and
 PowerShell tools, and a SessionStart hook that prints the rule into each session. It carries no
 binaries: its hooks and MCP server run the programs in the folder its `bin` option names, so
-Allot has to be installed first. `allot install` installs the plugin and sets `bin`; to do it
+Allot has to be installed first. The rule it prints comes from the installed `allot`, so it always
+matches that version; the skill comes from the repository and works with any Allot: it tells
+Claude to take a lease before a heavy command unless the MCP server says that automatic leases are on. `allot install` installs the plugin and sets `bin`; to do it
 by hand:
 
 ```bash

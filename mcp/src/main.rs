@@ -14,6 +14,7 @@ mod test_support;
 use std::sync::Arc;
 
 use allot_client::Client;
+use allot_shared::{config::Config, paths::Paths};
 use clap::Parser;
 use rmcp::{ServiceExt, transport::stdio};
 
@@ -48,7 +49,8 @@ async fn main() -> anyhow::Result<()> {
     let cwd = std::env::current_dir()
         .map(|dir| dir.display().to_string())
         .unwrap_or_default();
-    let server = AllotServer::new(client.clone(), holder.clone(), held.clone(), cwd);
+    let server = AllotServer::new(client.clone(), holder.clone(), held.clone(), cwd)
+        .with_automatic_leases(automatic_leases());
     let outcome = match server.serve(stdio()).await {
         Ok(service) => service
             .waiting()
@@ -62,4 +64,13 @@ async fn main() -> anyhow::Result<()> {
     registering.abort();
     release_all(&*client, &holder.session, &held).await;
     outcome
+}
+
+/// Whether `hook.automatic_leases` is on. A config that is missing or cannot be read counts as
+/// off: the session is then told nothing new and leases as before.
+fn automatic_leases() -> bool {
+    Paths::from_env()
+        .ok()
+        .and_then(|paths| Config::load(&paths.config_file()).ok())
+        .is_some_and(|config| config.hook.automatic_leases)
 }

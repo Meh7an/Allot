@@ -266,6 +266,43 @@ stops without `allot daemon stop` or a panel's Stop service, such as a crash or 
 Manager, it is down only for a while: a session holding a lease starts it again on its next heartbeat (within about 20 s),
 and any session does on its next tool call. After `allot daemon stop` no session starts it.
 
+## Automatic leases
+
+With `hook.automatic_leases` on (off by default; Settings, Service, Automatic leases), the
+PreToolUse hook takes the lease for a heavy command itself, so Claude does not call
+`acquire_lease` for it, and Allot ends the lease with the command.
+
+- **What gets one.** Every Bash and PowerShell command the classifier calls heavy, in the
+  foreground, in the background and from a subagent: one `normal` lease per command, sized by its
+  class, history and pins, with no grace time before the next command. A covering lease the
+  session asked for itself is used first.
+- **What stays explicit.** Benchmarks (`benchmark_exclusive`), custom sizes, presets, pins, and
+  scripts or tools the rules do not recognize: Claude still calls `acquire_lease` for those before
+  the command, and `release_lease` after it.
+- **How Claude knows.** `allot-mcp` reads the setting when the session starts and, while it is on,
+  adds "Automatic leases are on" and what it means to the MCP server's instructions. Without that
+  line Claude leases first, as an Allot without the feature needs, so a session started before you
+  changed the setting keeps the old behavior. That is safe: with the setting off the hook blocks the
+  command and says what to do, and with it on a lease Claude took first is used first.
+- **No room.** The hook waits up to `hook.wait_secs` (60, at most 120) with the status "Allot:
+  checking this command (may wait for room)". Then it blocks the command and names the queued
+  request's lease ID. Claude says in one line what it waits for, waits with `acquire_lease` and
+  only that ID, and runs the same command again; that run takes the lease, and Allot ends it with
+  the command. If you remove the request, Claude does not run the command and says it was
+  cancelled. A request nobody takes up expires like any queued lease.
+- **How it ends.** With the command: the hooks tell allotd when a call ended, went to the
+  background, was denied, or when a turn (Stop, SubagentStop, Interrupt) is over, and allotd
+  watches the command's process only for a background command and one no hook reported. A lease
+  that sees no command within 30 minutes of its tool call, for example behind a permission prompt
+  left open, ends as expired. If only `claude.exe` is killed the lease follows its holder and the
+  command runs on without one. On Linux automatic leases get no systemd scope yet.
+- **Where you see it.** `allot leases` marks it `[auto]`, the panels show an Auto chip, and a
+  lease that ended without its command running holds as "Ended by allotd" with the reason, for
+  example "its command never started". `allot doctor` shows the setting, the hook's wait and which
+  end-signal hooks are registered.
+
+Going back to an older Allot needs the setting off first: see Going back to an older version.
+
 ## Fail-open behavior
 
 For a heavy command, the hook asks allotd for the session's leases with a 1 s budget (300 ms to

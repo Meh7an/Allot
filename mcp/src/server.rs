@@ -39,6 +39,26 @@ the lease is active, then call release_lease. Use system_snapshot and can_fit to
 machine, and kind benchmark_exclusive when measurements must not be disturbed. Leases are \
 kept alive automatically and released when the session ends.";
 
+/// Added to the instructions while `hook.automatic_leases` is on. The rule and the skill stay
+/// explicit-first unless this paragraph is there, so an Allot without the feature, or with the
+/// setting off, behaves as it always did.
+const AUTOMATIC_INSTRUCTIONS: &str = " Automatic leases are on, which changes the first rule: \
+do not call acquire_lease for a heavy command the hook recognises; run it, and Allot takes the \
+lease and ends it with the command. Call acquire_lease first for benchmarks, a custom size, a \
+preset or a pin, and for heavy work the rules do not recognise (scripts, ninja, make -j, docker \
+build). If the hook blocks a command and names a queued lease_id, tell the user in one line, \
+wait with acquire_lease and only that lease_id, then run the same command again. Never call \
+release_lease for it. If the request was removed, do not run the command; say it was cancelled.";
+
+/// The server instructions, for a session whose `hook.automatic_leases` is `automatic`.
+fn instructions(automatic: bool) -> String {
+    if automatic {
+        format!("{INSTRUCTIONS}{AUTOMATIC_INSTRUCTIONS}")
+    } else {
+        INSTRUCTIONS.to_owned()
+    }
+}
+
 /// The tools of one Claude session, backed by the daemon through `C`.
 pub struct AllotServer<C: DaemonApi> {
     client: Arc<C>,
@@ -46,6 +66,8 @@ pub struct AllotServer<C: DaemonApi> {
     held: Arc<HeldLeases>,
     /// The session's working directory, for requests that name none.
     cwd: String,
+    /// Whether `hook.automatic_leases` was on when the server started.
+    automatic_leases: bool,
     tool_router: ToolRouter<Self>,
 }
 
@@ -216,8 +238,17 @@ impl<C: DaemonApi> AllotServer<C> {
             holder,
             held,
             cwd,
+            automatic_leases: false,
             tool_router: Self::tool_router(),
         }
+    }
+
+    /// Tells the session in the server instructions that automatic leases are on, or leaves
+    /// them as they are.
+    #[must_use]
+    pub fn with_automatic_leases(mut self, on: bool) -> Self {
+        self.automatic_leases = on;
+        self
     }
 
     #[tool(
@@ -269,7 +300,12 @@ impl<C: DaemonApi> AllotServer<C> {
                           to wait_secs for the lease to start; if it is still queued it keeps \
                           its place, and calling again with its lease_id keeps waiting. Run \
                           the command only when state is active, then call release_lease. \
-                          The reserved profile follows what earlier runs of the same command \
+                          Exception: a lease Allot took for a command it blocked (a handed-over \
+                          lease_id) is waited for with only lease_id, and the blocked command \
+                          then runs again without release_lease. With automatic leases on (the \
+                          server instructions say so), a recognised heavy command needs no call \
+                          here; benchmarks, custom sizes, presets, pins and heavy work the rules \
+                          do not recognise still do. The reserved profile follows what earlier runs of the same command \
                           used: raised above the class, or lowered after a few runs, never \
                           below a min_cores or min_ram_mb you give. A normal lease may start with \
                           fewer cores than \
@@ -401,7 +437,8 @@ impl<C: DaemonApi> AllotServer<C> {
                           and VRAM, run time in est_secs) and what the next run of the same \
                           request would reserve (next.profile, with reasons). Ending a \
                           benchmark lease also returns its noise report: load from outside \
-                          this session while it ran."
+                          this session while it ran. A lease with an automatic field ends with \
+                          its command by itself: do not release it."
     )]
     async fn release_lease(
         &self,
@@ -545,7 +582,7 @@ impl<C: DaemonApi> ServerHandler for AllotServer<C> {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("allot-mcp", env!("CARGO_PKG_VERSION")))
-            .with_instructions(INSTRUCTIONS)
+            .with_instructions(instructions(self.automatic_leases))
     }
 }
 
@@ -1265,6 +1302,50 @@ mod tests {
         assert!(info.capabilities.tools.is_some());
         assert!(info.instructions.unwrap().contains("acquire_lease"));
         assert_eq!(info.server_info.name, "allot-mcp");
+    }
+
+    #[test]
+    fn test_instructions_name_automatic_leases_only_while_the_setting_is_on() {
+        let off = AllotServer::new(
+            Arc::new(MockDaemon::default()),
+            holder("me"),
+            Arc::default(),
+            String::new(),
+        );
+        let text = off.get_info().instructions.unwrap();
+        assert_eq!(text, INSTRUCTIONS);
+        assert!(!text.contains("Automatic leases are on"), "{text}");
+        let text = off
+            .with_automatic_leases(true)
+            .get_info()
+            .instructions
+            .unwrap();
+        assert!(text.starts_with(INSTRUCTIONS), "{text}");
+        // The names and rules the skill and the hook's block texts use.
+        for needle in [
+            "Automatic leases are on",
+            "do not call acquire_lease for a heavy command the hook recognises",
+            "benchmarks, a custom size, a preset or a pin",
+            "acquire_lease and only that lease_id",
+            "run the same command again",
+            "Never call release_lease",
+            "say it was cancelled",
+        ] {
+            assert!(text.contains(needle), "{needle}: {text}");
+        }
+    }
+
+    #[test]
+    fn test_acquire_and_release_descriptions_tell_about_automatic_leases() {
+        let tools = AllotServer::<MockDaemon>::tool_router().list_all();
+        let description = |name: &str| {
+            let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+            tool.description.as_deref().unwrap().to_owned()
+        };
+        let acquire = description("acquire_lease");
+        assert!(acquire.contains("handed-over"), "{acquire}");
+        assert!(acquire.contains("without release_lease"), "{acquire}");
+        assert!(description("release_lease").contains("do not release it"));
     }
 
     #[test]
