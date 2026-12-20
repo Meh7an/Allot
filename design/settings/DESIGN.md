@@ -351,8 +351,8 @@ buttons **Stop service** and **Cancel**. (M2.1 keeps it stopped.)
 
 | Key | Label | Help | Control, range | Default |
 |-----|-------|------|----------------|---------|
-| `hook.automatic_leases` | Take a lease for heavy commands automatically | Allot takes the lease for a recognised heavy command itself and ends it with the command, so Claude needs no extra calls. Benchmarks and commands Allot does not recognise still need Claude to ask. An older Allot cannot read this setting: turn it off before going back to one. | On/off | Off |
-| `hook.wait_secs` (Advanced; used only while the switch is on) | Wait for room | How long the hook waits for room before it blocks the command and hands the queued request to Claude; 0 blocks at once. Once changed, an older Allot cannot read the key either: Reset removes it. | Seconds, 0 to 120 | 60 |
+| `hook.automatic_leases` | Take a lease for heavy commands automatically | Allot takes the lease for a recognised heavy command itself and ends it with the command, so Claude needs no extra calls. Benchmarks and commands Allot does not recognise still need Claude to ask. An older Allot cannot read this setting or Wait for room: reset the wait, then turn this off, before going back to one. | On/off | Off |
+| `hook.wait_secs` (Advanced; used only while the switch is on) | Wait for room | How long the hook waits for room before it blocks the command and hands the queued request to Claude; 0 blocks at once. Once changed, an older Allot cannot read this key: Reset it before going back to one. | Seconds, 0 to 120 | 60 |
 
 **Linux** (GNOME and KDE only)
 

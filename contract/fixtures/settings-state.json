@@ -1225,7 +1225,7 @@
               {
                 "key": "hook.automatic_leases",
                 "label": "Take a lease for heavy commands automatically",
-                "help": "Allot takes the lease for a recognised heavy command itself and ends it with the command, so Claude needs no extra calls. Benchmarks and commands Allot does not recognise still need Claude to ask. An older Allot cannot read this setting: turn it off before going back to one.",
+                "help": "Allot takes the lease for a recognised heavy command itself and ends it with the command, so Claude needs no extra calls. Benchmarks and commands Allot does not recognise still need Claude to ask. An older Allot cannot read this setting or Wait for room: reset the wait, then turn this off, before going back to one.",
                 "control": {
                   "kind": "switch",
                   "default": false
@@ -1237,7 +1237,7 @@
               {
                 "key": "hook.wait_secs",
                 "label": "Wait for room",
-                "help": "How long the hook waits for room before it blocks the command and hands the queued request to Claude; 0 blocks at once. Once changed, an older Allot cannot read the key either: Reset removes it.",
+                "help": "How long the hook waits for room before it blocks the command and hands the queued request to Claude; 0 blocks at once. Once changed, an older Allot cannot read this key: Reset it before going back to one.",
                 "control": {
                   "kind": "number",
                   "quantity": "seconds",

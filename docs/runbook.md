@@ -721,7 +721,7 @@ are rejected. `allot classes` prints the classifier rules and class profiles in 
 | `retention.lease_days`, `history_days` | 30, 90 | Age at which ended leases and job runs are pruned (hourly). |
 | `retention.keep_runs_per_job`, `max_job_runs` | 20, 5000 | Runs kept per job regardless of age, and in total. |
 | `hook.fail_open` | true | See Fail-open behavior. |
-| `hook.automatic_leases` | false | Whether the hook takes a lease for a heavy command itself and ends it with the command, instead of denying the command until Claude has asked for one. With no room, a background command or a benchmark it denies as before. In the Settings window (Service, Automatic leases). The Settings window writes the key only while it is on, and an older allotd rejects it: see Going back to an older version. `allot doctor` shows whether it is on. |
+| `hook.automatic_leases` | false | Whether the hook takes a lease for a heavy command itself and ends it with the command, instead of denying the command until Claude has asked for one. Foreground, background and subagent commands get one each, unless a lease of the session already covers them. With no room the hook waits up to `hook.wait_secs`, then blocks the command and hands its queued request to Claude, which waits for it and runs the command again. It takes only `normal` leases: a measurement that needs a quiet machine still needs Claude to ask for a `benchmark_exclusive` lease itself. In the Settings window (Service, Automatic leases). The Settings window writes the key only while it is on, and an older allotd rejects it: see Going back to an older version. `allot doctor` shows whether it is on. |
 | `hook.wait_secs` | 60 | How many seconds the hook waits for room before it blocks the command and leaves the queued request to Claude. 0 to 120; 0 blocks at once. Used only while `hook.automatic_leases` is on, and in the Settings window under Advanced. The hook also never waits past the timeout it was registered with: without `--timeout` it assumes 10 s and waits at most 5 s, and with it at most `--timeout` minus 5 s (see `allot doctor`). The Settings window writes the key as soon as it is changed, so Reset removes it again. |
 | `update.check` | true | Ask github.com once a day whether a newer release exists: one `GET` of `https://github.com/meh7an/allot/releases/latest` with the User-Agent `allot-updater/<version>`, no cookies and no machine identifiers. Off means allotd never contacts it. The Settings window writes the key only while it is off, so an older allotd, which rejects keys it does not know, still reads the file. See Updates. |
 | `update.beta` | false | Count published pre-releases (betas) as releases, for the daily check and for `allot update`. The check then asks `https://api.github.com/repos/meh7an/allot/releases?per_page=20` instead. Turning it off keeps an installed beta until a newer stable release is out. Written only while it is on, since an allotd before 0.11.0-beta.1 rejects the key. See Beta releases. |
@@ -784,10 +784,11 @@ An allotd that predates automatic leases does not start on a `config.toml` that 
 a warning, and heavy commands run with no lease. A running older allotd keeps its config and
 reports it as rejected in `allot status`.
 
-Before you install an older version, in the Settings window (Service, Automatic leases) turn
-Take a lease for heavy commands automatically off, which removes its key, and press Reset on Wait
-for room if you changed it (Advanced). Or delete the `automatic_leases` and `wait_secs` lines under
-`[hook]` in `config.toml`. If you went back first, do the same by hand, then `allot daemon start`.
+Before you install an older version, in the Settings window (Service, Automatic leases) press
+Reset on Wait for room if you changed it (Advanced; it is greyed out once the switch is off, so do
+this first), then turn Take a lease for heavy commands automatically off, which removes its key.
+Or delete the `automatic_leases` and `wait_secs` lines under `[hook]` in `config.toml`. If you went
+back first, do the same by hand, then `allot daemon start`.
 
 ## Resetting the database
 

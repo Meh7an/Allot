@@ -1005,7 +1005,8 @@ fn service(config: &Config) -> SettingsPageSpec {
                         "Allot takes the lease for a recognised heavy command itself and ends it \
                          with the command, so Claude needs no extra calls. Benchmarks and \
                          commands Allot does not recognise still need Claude to ask. An older \
-                         Allot cannot read this setting: turn it off before going back to one.",
+                         Allot cannot read this setting or Wait for room: reset the wait, then \
+                         turn this off, before going back to one.",
                         switch(config.hook.automatic_leases),
                     ),
                     setting(
@@ -1013,7 +1014,7 @@ fn service(config: &Config) -> SettingsPageSpec {
                         "Wait for room",
                         "How long the hook waits for room before it blocks the command and hands \
                          the queued request to Claude; 0 blocks at once. Once changed, an older \
-                         Allot cannot read the key either: Reset removes it.",
+                         Allot cannot read this key: Reset it before going back to one.",
                         number(
                             Quantity::Seconds,
                             whole(config.hook.wait_secs),
