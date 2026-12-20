@@ -118,8 +118,12 @@ impl Home {
 
     /// Takes the room a lease of [`COMMAND`] needs, as another session's own lease: all but about a
     /// gigabyte of the free RAM, with [`TIGHT`]'s class asking for two.
+    ///
+    /// Free is what admission counts: macOS reports memory it can reclaim as used, and a lease
+    /// may have that too.
     fn occupy(&self) -> Lease {
-        let free = self.client().snapshot().unwrap().memory.available_mb;
+        let memory = self.client().snapshot().unwrap().memory;
+        let free = memory.available_mb + memory.reclaimable_mb;
         assert!(free > 3_072, "the machine has no RAM to spare: {free} MB");
         let request = AcquireRequest {
             holder: other_session(),
@@ -231,7 +235,7 @@ const ROOMY: &str = "[admission]\nheadroom_pct = 0.0\n\n[classes.cpu_heavy]\ncor
 /// A `cpu_heavy` class that needs 2 GB, with a short wait, so [`Home::occupy`] leaves no room for
 /// it.
 const TIGHT: &str = "[admission]\nheadroom_pct = 0.0\n\n[classes.cpu_heavy]\ncores = 0.01\nmin_cores = 0.01\nram_mb = 2048\n";
-/// The hook's registered timeout, as `hooks.json` has it.
+/// The hook's registered timeout, as `hooks.json` has it and will pass once released.
 const REGISTERED: &str = "330";
 
 /// The PreToolUse payload of the fixture call, for [`COMMAND`].

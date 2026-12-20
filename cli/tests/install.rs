@@ -347,10 +347,7 @@ fn test_install_copies_binaries_and_skill_and_registers_hooks_and_rule() {
         .to_string_lossy()
         .replace('\\', "/");
     for (event, args) in [
-        (
-            "PreToolUse",
-            serde_json::json!(["hook", "pre-tool", "--timeout", "330"]),
-        ),
+        ("PreToolUse", serde_json::json!(["hook", "pre-tool"])),
         ("PostToolUse", serde_json::json!(["hook", "post-tool"])),
         (
             "PostToolUseFailure",

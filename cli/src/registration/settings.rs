@@ -188,7 +188,11 @@ mod tests {
 
     #[test]
     fn test_add_hooks_writes_the_timeout_arguments_and_status_message_of_pre_tool() {
-        let added = add_hooks("", &HOOKS, COMMAND).unwrap();
+        let mut hooks = HOOKS.clone();
+        for hook in hooks.iter_mut().filter(|hook| hook.event == "PreToolUse") {
+            hook.extra_args = &["--timeout", "330"];
+        }
+        let added = add_hooks("", &hooks, COMMAND).unwrap();
         let tree: serde_json::Value = serde_json::from_str(&added).unwrap();
         let pre_tool = &tree["hooks"]["PreToolUse"][0]["hooks"][0];
         assert_eq!(

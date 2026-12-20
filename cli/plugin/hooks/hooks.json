@@ -19,7 +19,7 @@
           {
             "type": "command",
             "command": "${user_config.bin}/allot",
-            "args": ["hook", "pre-tool", "--timeout", "330"],
+            "args": ["hook", "pre-tool"],
             "timeout": 330,
             "statusMessage": "Allot: checking this command (may wait for room)"
           }
