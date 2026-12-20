@@ -66,6 +66,7 @@ lists all have exactly one home:
 | `leases.unleased_cores`, `unleased_secs` | Leases | Work with no lease |
 | `retention.lease_days`, `history_days`, `keep_runs_per_job`, `max_job_runs` | Leases | History (Advanced) |
 | `daemon.port`, `hook.fail_open` | Service | Connection (port under Advanced) |
+| `hook.automatic_leases`, `hook.wait_secs` | Service | Automatic leases (the wait under Advanced) |
 | `linux.scopes`, `enforce_cpu`, `enforce_memory` | Service | Linux |
 | `windows.strict_jobs` | Service | Windows |
 
@@ -345,6 +346,13 @@ buttons **Stop service** and **Cancel**. (M2.1 keeps it stopped.)
 |-----|-------|------|----------------|---------|
 | `hook.fail_open` | Let heavy commands run while the service is down | When off, every heavy command is blocked until the service answers again. | On/off | On |
 | `daemon.port` (Advanced) | Port | The service listens on this port on 127.0.0.1. Change it only if another app needs the port. | Port, 1 to 65535 | 47823 |
+
+**Automatic leases**
+
+| Key | Label | Help | Control, range | Default |
+|-----|-------|------|----------------|---------|
+| `hook.automatic_leases` | Take a lease for heavy commands automatically | Allot takes the lease for a recognised heavy command itself and ends it with the command, so Claude needs no extra calls. Benchmarks and commands Allot does not recognise still need Claude to ask. An older Allot cannot read this setting: turn it off before going back to one. | On/off | Off |
+| `hook.wait_secs` (Advanced; used only while the switch is on) | Wait for room | How long the hook waits for room before it blocks the command and hands the queued request to Claude; 0 blocks at once. Once changed, an older Allot cannot read the key either: Reset removes it. | Seconds, 0 to 120 | 60 |
 
 **Linux** (GNOME and KDE only)
 

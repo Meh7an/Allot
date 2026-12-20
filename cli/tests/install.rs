@@ -23,12 +23,18 @@ const OLD_RULE_FILE: &str = "claude-md-rule.md";
 /// A stand-in for `claude`, run through `claude.cmd`: logs each call to `claude.log` beside
 /// it, and acts out what Claude Code would write: `plugin configure` enables the plugin in
 /// `~/.claude/settings.json` with the `bin` it reads from stdin, `plugin uninstall` removes it
-/// there, and `mcp remove` drops the server from `~/.claude.json`. Every other call only
-/// succeeds.
+/// there, and `mcp remove` drops the server from `~/.claude.json`. `--version` prints the text of
+/// `claude-version.txt` beside it, when there is one. Every other call only succeeds, or exits 1
+/// when `fail.txt` is beside it.
 const FAKE_CLAUDE: &str = r#"
 $call = "$($args[0]) $($args[1])"
 $values = if ($call -eq 'plugin configure') { [Console]::In.ReadToEnd().Trim() } else { '' }
 Add-Content -Path (Join-Path $PSScriptRoot 'claude.log') -Value ("$args $values".TrimEnd())
+if ($args[0] -eq '--version') {
+    $version = Join-Path $PSScriptRoot 'claude-version.txt'
+    if (Test-Path $version) { Get-Content $version }
+    exit 0
+}
 function Edit-Json($path, $change) {
     if (Test-Path $path) {
         $tree = Get-Content $path -Raw | ConvertFrom-Json
@@ -63,6 +69,7 @@ switch ($call) {
         }
     }
 }
+if (Test-Path (Join-Path $PSScriptRoot 'fail.txt')) { exit 1 }
 "#;
 
 /// A home directory with a build output to install from and a config that points at a port
@@ -145,21 +152,26 @@ impl Home {
         self.command(args).output().unwrap()
     }
 
-    /// Writes [`FAKE_CLAUDE`] and its `claude.cmd`, which exits 1 after each call with `fail`,
-    /// and returns the `.cmd`.
+    /// Writes [`FAKE_CLAUDE`] and its `claude.cmd`, which exits 1 after each call but `--version`
+    /// with `fail`, and returns the `.cmd`.
     fn fake_claude(&self, fail: bool) -> PathBuf {
         fs::write(self.0.join("fake-claude.ps1"), FAKE_CLAUDE).unwrap();
         let cmd = self.0.join("claude.cmd");
-        let exit = if fail { "1" } else { "%ERRORLEVEL%" };
         fs::write(
             &cmd,
-            format!(
-                "@powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0fake-claude.ps1\" \
-                 %*\r\n@exit /b {exit}\r\n"
-            ),
+            "@powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0fake-claude.ps1\" \
+             %*\r\n@exit /b %ERRORLEVEL%\r\n",
         )
         .unwrap();
+        if fail {
+            fs::write(self.0.join("fail.txt"), "").unwrap();
+        }
         cmd
+    }
+
+    /// Makes `claude --version` of the stand-in print `version`.
+    fn claude_version(&self, version: &str) {
+        fs::write(self.0.join("claude-version.txt"), version).unwrap();
     }
 
     /// The calls [`FAKE_CLAUDE`] logged, one per line.
@@ -379,6 +391,14 @@ fn test_install_copies_binaries_and_skill_and_registers_hooks_and_rule() {
     );
     assert!(!stdout.contains("scheduled task"), "{stdout}");
     assert!(stdout.contains("restart them"), "{stdout}");
+    // No claude to read the version from: the Interrupt hook, which an older Claude Code does not
+    // know, is left out.
+    assert!(
+        stdout.contains("[done] Interrupt hook in")
+            && stdout.contains("left out, the Claude Code version could not be read"),
+        "{stdout}"
+    );
+    assert!(settings["hooks"].get("Interrupt").is_none(), "{settings}");
 
     let stdout = home.install();
     assert!(stdout.contains("2. [done] Hooks in"), "{stdout}");
@@ -962,4 +982,137 @@ fn test_install_without_claude_keeps_a_plugin_in_place_and_adds_no_hooks() {
     assert!(!home.skill().exists());
     assert!(!home.claude("allot.md").exists());
     assert!(!home.0.join(".claude.json").exists());
+}
+
+/// The step line of the Interrupt hook in an install's output.
+fn interrupt_step(stdout: &str) -> &str {
+    stdout
+        .lines()
+        .find(|line| line.contains("Interrupt hook in"))
+        .unwrap_or_else(|| panic!("no Interrupt step in {stdout}"))
+}
+
+fn installed_interrupt(home: &Home) -> serde_json::Value {
+    let settings: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(home.claude("settings.json")).unwrap()).unwrap();
+    settings["hooks"]["Interrupt"].clone()
+}
+
+#[test]
+fn test_install_adds_the_interrupt_hook_beside_the_plugin_and_uninstall_removes_it() {
+    let home = Home::new("interrupt-plugin");
+    let claude = home.fake_claude(false);
+    home.claude_version("2.1.353 (Claude Code)\n");
+    // Another tool's hook on the same event stays through both.
+    fs::create_dir_all(home.claude("")).unwrap();
+    fs::write(
+        home.claude("settings.json"),
+        r#"{ "hooks": { "Interrupt": [ { "hooks": [ { "command": "other-tool" } ] } ] } }"#,
+    )
+    .unwrap();
+    let build = home.build();
+    let install = [
+        "install",
+        "--from",
+        build.to_str().unwrap(),
+        "--no-logon-task",
+    ];
+
+    let output = home.allot_with(&claude, &install);
+
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        interrupt_step(&stdout).contains("[done]") && interrupt_step(&stdout).contains("(added"),
+        "{stdout}"
+    );
+    let interrupt = installed_interrupt(&home);
+    assert_eq!(interrupt.as_array().unwrap().len(), 2, "{interrupt}");
+    assert_eq!(interrupt[0]["hooks"][0]["command"], "other-tool");
+    assert_eq!(
+        interrupt[1]["hooks"][0]["args"],
+        serde_json::json!(["hook", "prompt"])
+    );
+    // The plugin provides the other hooks, so settings.json holds only this one.
+    let settings = fs::read_to_string(home.claude("settings.json")).unwrap();
+    assert!(!settings.contains("PreToolUse"), "{settings}");
+    assert!(settings.contains("allot@allot"), "{settings}");
+
+    // A second install has nothing to add, and a later one still keeps it.
+    let stdout = String::from_utf8_lossy(&home.allot_with(&claude, &install).stdout).into_owned();
+    assert!(!interrupt_step(&stdout).contains("(added"), "{stdout}");
+    assert_eq!(installed_interrupt(&home).as_array().unwrap().len(), 2);
+
+    let output = home.allot_with(&claude, &["uninstall"]);
+    assert!(output.status.success(), "{output:?}");
+    let interrupt = installed_interrupt(&home);
+    assert_eq!(
+        interrupt,
+        serde_json::json!([{ "hooks": [{ "command": "other-tool" }] }])
+    );
+}
+
+#[test]
+fn test_install_without_the_plugin_adds_the_interrupt_hook_and_uninstall_removes_every_hook() {
+    let home = Home::new("interrupt-setup");
+    let claude = home.fake_claude(true);
+    home.claude_version("2.1.335");
+    let build = home.build();
+
+    let output = home.allot_with(
+        &claude,
+        &[
+            "install",
+            "--from",
+            build.to_str().unwrap(),
+            "--no-logon-task",
+        ],
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(interrupt_step(&stdout).contains("(added"), "{stdout}");
+    assert!(stdout.contains("[done] Hooks in"), "{stdout}");
+    let settings: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(home.claude("settings.json")).unwrap()).unwrap();
+    assert_eq!(settings["hooks"]["Interrupt"].as_array().unwrap().len(), 1);
+    assert!(settings["hooks"]["PreToolUse"].is_array());
+
+    let output = home.allot_with(&claude, &["uninstall"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(home.claude("settings.json")).unwrap(),
+        "{\n  \"hooks\": {}\n}\n"
+    );
+}
+
+#[test]
+fn test_install_leaves_the_interrupt_hook_out_for_a_claude_code_that_predates_it() {
+    for version in ["2.1.334 (Claude Code)", "2.1.331", "1.0.0", "not a version"] {
+        let home = Home::new("interrupt-old");
+        let claude = home.fake_claude(true);
+        home.claude_version(version);
+        let build = home.build();
+
+        let output = home.allot_with(
+            &claude,
+            &[
+                "install",
+                "--from",
+                build.to_str().unwrap(),
+                "--no-logon-task",
+            ],
+        );
+
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            interrupt_step(&stdout).contains("[done]")
+                && interrupt_step(&stdout).contains("left out"),
+            "{version}: {stdout}"
+        );
+        let settings = fs::read_to_string(home.claude("settings.json")).unwrap();
+        assert!(!settings.contains("Interrupt"), "{version}: {settings}");
+        assert!(settings.contains("PreToolUse"), "{version}: {settings}");
+    }
 }

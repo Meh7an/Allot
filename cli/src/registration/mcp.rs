@@ -67,6 +67,19 @@ pub(super) fn remove(name: &str) -> anyhow::Result<bool> {
 ///
 /// Fails when the command cannot run or exits with an error.
 pub(super) fn claude(args: &[&OsStr], input: Option<&str>) -> anyhow::Result<bool> {
+    Ok(claude_output(args, input)?.is_some())
+}
+
+/// What `claude --version` prints, such as `2.1.353 (Claude Code)`; `None` when `claude` cannot
+/// be found, cannot run or prints nothing.
+pub(super) fn claude_version() -> Option<String> {
+    let output = claude_output(&["--version".as_ref()], None).ok()??;
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (!text.is_empty()).then_some(text)
+}
+
+/// [`claude`], with what the command printed; `None` when none is found.
+fn claude_output(args: &[&OsStr], input: Option<&str>) -> anyhow::Result<Option<Output>> {
     let programs: Vec<OsString> = match env::var_os(CLAUDE_VAR) {
         Some(program) => vec![program],
         None => vec!["claude".into(), "claude.cmd".into()],
@@ -91,9 +104,9 @@ pub(super) fn claude(args: &[&OsStr], input: Option<&str>) -> anyhow::Result<boo
             };
             bail!("claude {shown} failed: {}", reason.trim());
         }
-        return Ok(true);
+        return Ok(Some(output));
     }
-    Ok(false)
+    Ok(None)
 }
 
 /// `program` with `args`, writing `input` to its stdin (closed at once without one), and its

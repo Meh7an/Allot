@@ -10,6 +10,8 @@ same files are in `~/.allot`; the Linux and macOS sections cover what differs.
 |-------|----------------|
 | `allot daemon status` | `allotd <version> running at http://127.0.0.1:47823 (pid ..., up ... s)` |
 | `allot status` | Machine usage and one block per session. A `config REJECTED` line means allotd kept its previous config (see below). |
+| `allot doctor` | Every line `ok`. With `hook.automatic_leases` on it also shows `hook wait` (how long the hook can wait for room, and why it is cut short: a registration without `--timeout` waits 5 s at most, which is not a warning until a release registers the argument) and `end signals` (PostToolBatch, PermissionDenied, Stop, SubagentStop and Interrupt as registered or missing; `allot install` adds a missing one). Interrupt is written to `~/.claude/settings.json` only when `claude --version` is 2.1.335 or newer, since older Claude Code versions open a dialog at start over an event they do not know, and is left out when the version cannot be read. |
+| `allot leases` | One line per lease. A lease Allot's hook took for one command is marked `[auto]` before its command, and `--json` has an `automatic` object on it. |
 | `claude mcp get allot` | `Connected`, command `...\.allot\bin\allot-mcp.exe` |
 | `Get-ScheduledTask allot` | State `Ready` (allotd already started) or `Running` |
 | `Get-ScheduledTaskInfo allot` | `LastTaskResult` 267009 (still running). 1 means allotd exited at once: usually another allotd was already running, which is not logged (it fails before logging starts, so two daemons never share the log); other startup errors are in `logs\allotd.log`. |
@@ -719,8 +721,8 @@ are rejected. `allot classes` prints the classifier rules and class profiles in 
 | `retention.lease_days`, `history_days` | 30, 90 | Age at which ended leases and job runs are pruned (hourly). |
 | `retention.keep_runs_per_job`, `max_job_runs` | 20, 5000 | Runs kept per job regardless of age, and in total. |
 | `hook.fail_open` | true | See Fail-open behavior. |
-| `hook.automatic_leases` | false | Not used yet, and not in the Settings window: whether the hook will take a lease for a heavy command itself and end it with the command. |
-| `hook.wait_secs` | 60 | Not used yet, and not in the Settings window: how many seconds the hook will wait for room before it blocks the command and leaves the queued request to Claude. 0 to 120; 0 blocks at once. |
+| `hook.automatic_leases` | false | Whether the hook takes a lease for a heavy command itself and ends it with the command, instead of denying the command until Claude has asked for one. With no room, a background command or a benchmark it denies as before. In the Settings window (Service, Automatic leases). The Settings window writes the key only while it is on, and an older allotd rejects it: see Going back to an older version. `allot doctor` shows whether it is on. |
+| `hook.wait_secs` | 60 | How many seconds the hook waits for room before it blocks the command and leaves the queued request to Claude. 0 to 120; 0 blocks at once. Used only while `hook.automatic_leases` is on, and in the Settings window under Advanced. The hook also never waits past the timeout it was registered with: without `--timeout` it assumes 10 s and waits at most 5 s, and with it at most `--timeout` minus 5 s (see `allot doctor`). The Settings window writes the key as soon as it is changed, so Reset removes it again. |
 | `update.check` | true | Ask github.com once a day whether a newer release exists: one `GET` of `https://github.com/meh7an/allot/releases/latest` with the User-Agent `allot-updater/<version>`, no cookies and no machine identifiers. Off means allotd never contacts it. The Settings window writes the key only while it is off, so an older allotd, which rejects keys it does not know, still reads the file. See Updates. |
 | `update.beta` | false | Count published pre-releases (betas) as releases, for the daily check and for `allot update`. The check then asks `https://api.github.com/repos/meh7an/allot/releases?per_page=20` instead. Turning it off keeps an installed beta until a newer stable release is out. Written only while it is on, since an allotd before 0.11.0-beta.1 rejects the key. See Beta releases. |
 | `linux.scopes` | true | Linux: run each lease's command in a systemd scope of its own (`allot-<id>-<grant time>-<tag>.scope`), which gives its exact CPU time and memory and a kill that ends it at once. Needs cgroup v2 and a systemd user session; without them leases follow their process tree. |
@@ -774,6 +776,18 @@ help line ends with its key.
   All changes saved after a save, the result of Test a command, and notices such as a reset with
   Undo. Live sentences, such as the headroom sentence, are read where they stand. Rules move with
   Alt+Up and Alt+Down (Option on macOS) as well as their menu.
+
+### Going back to an older version
+
+An allotd that predates automatic leases does not start on a `config.toml` that names
+`hook.automatic_leases` or `hook.wait_secs` (unknown key). Its hook then skips the lease check with
+a warning, and heavy commands run with no lease. A running older allotd keeps its config and
+reports it as rejected in `allot status`.
+
+Before you install an older version, in the Settings window (Service, Automatic leases) turn
+Take a lease for heavy commands automatically off, which removes its key, and press Reset on Wait
+for room if you changed it (Advanced). Or delete the `automatic_leases` and `wait_secs` lines under
+`[hook]` in `config.toml`. If you went back first, do the same by hand, then `allot daemon start`.
 
 ## Resetting the database
 

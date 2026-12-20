@@ -110,8 +110,8 @@ test("the Linux and Windows groups show only on their platform", async () => {
 
   const groups = (/** @type {SettingsSession} */ session) =>
     session.pages.find((page) => page.spec.id === "service")?.groups.map((group) => group.spec.id);
-  assert.deepEqual(groups(linux.session), ["connection", "updates", "linux"]);
-  assert.deepEqual(groups(windows.session), ["connection", "updates", "windows"]);
+  assert.deepEqual(groups(linux.session), ["connection", "automatic_leases", "updates", "linux"]);
+  assert.deepEqual(groups(windows.session), ["connection", "automatic_leases", "updates", "windows"]);
   assert.equal(windows.session.setting("linux.scopes"), undefined);
   assert.equal(linux.session.setting("windows.strict_jobs"), undefined);
 });

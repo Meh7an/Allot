@@ -1219,6 +1219,50 @@
             ]
           },
           {
+            "id": "automatic_leases",
+            "label": "Automatic leases",
+            "settings": [
+              {
+                "key": "hook.automatic_leases",
+                "label": "Take a lease for heavy commands automatically",
+                "help": "Allot takes the lease for a recognised heavy command itself and ends it with the command, so Claude needs no extra calls. Benchmarks and commands Allot does not recognise still need Claude to ask. An older Allot cannot read this setting: turn it off before going back to one.",
+                "control": {
+                  "kind": "switch",
+                  "default": false
+                },
+                "advanced": false,
+                "needs_restart": false,
+                "platforms": []
+              },
+              {
+                "key": "hook.wait_secs",
+                "label": "Wait for room",
+                "help": "How long the hook waits for room before it blocks the command and hands the queued request to Claude; 0 blocks at once. Once changed, an older Allot cannot read the key either: Reset removes it.",
+                "control": {
+                  "kind": "number",
+                  "quantity": "seconds",
+                  "integer": true,
+                  "default": 60.0,
+                  "min": {
+                    "value": 0.0,
+                    "exclusive": false
+                  },
+                  "max": {
+                    "value": 120.0,
+                    "exclusive": false
+                  }
+                },
+                "advanced": true,
+                "needs_restart": false,
+                "platforms": [],
+                "requires": {
+                  "key": "hook.automatic_leases",
+                  "note": "Used only while automatic leases are on."
+                }
+              }
+            ]
+          },
+          {
             "id": "updates",
             "label": "Updates",
             "settings": [
@@ -1633,6 +1677,16 @@
       "kind": "number_value",
       "key": "daemon.port",
       "value": 47999.0
+    },
+    {
+      "kind": "switch_value",
+      "key": "hook.automatic_leases",
+      "value": false
+    },
+    {
+      "kind": "number_value",
+      "key": "hook.wait_secs",
+      "value": 60.0
     },
     {
       "kind": "switch_value",

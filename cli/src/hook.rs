@@ -326,6 +326,16 @@ pub fn argument_error(error: &clap::Error) -> ExitCode {
     )))
 }
 
+/// The seconds `pre-tool` waits for room at most, for a hook registered with `timeout_secs` as
+/// its `--timeout` (`None`: no argument) when `hook.wait_secs` is `configured`; what `allot
+/// doctor` reports.
+pub fn longest_wait_secs(configured: u64, timeout_secs: Option<u64>) -> u64 {
+    automatic::wait_secs(
+        configured,
+        timeout_secs.map_or(DEFAULT_HOOK_TIMEOUT, Duration::from_secs),
+    )
+}
+
 /// Runs the PreToolUse check on the payload from stdin. `timeout_secs` is the timeout the hook
 /// was registered with, which it must stay within.
 pub fn pre_tool(timeout_secs: Option<u64>) -> ExitCode {
@@ -1448,6 +1458,17 @@ mod tests {
         assert_eq!(daemon.acquires().len(), 1);
         // The request keeps its place for the call that claims it.
         assert!(daemon.releases().is_empty() && daemon.binds().is_empty());
+    }
+
+    #[test]
+    fn test_longest_wait_secs_is_five_seconds_less_than_the_timeout_it_plans_for() {
+        // No `--timeout`: the hook plans for 10 s.
+        assert_eq!(longest_wait_secs(60, None), 5);
+        assert_eq!(longest_wait_secs(3, None), 3);
+        assert_eq!(longest_wait_secs(0, None), 0);
+        assert_eq!(longest_wait_secs(60, Some(330)), 60);
+        assert_eq!(longest_wait_secs(60, Some(40)), 35);
+        assert_eq!(longest_wait_secs(60, Some(5)), 0);
     }
 
     #[test]

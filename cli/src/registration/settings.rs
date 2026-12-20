@@ -6,7 +6,7 @@ use std::path::Path;
 use anyhow::Context;
 
 use super::{
-    HOOKS, HookSpec, is_allot_hook,
+    HookSpec, is_allot_hook,
     json::{Json, parse, text},
 };
 
@@ -72,19 +72,23 @@ pub(super) fn add_hooks(
     text(&tree, settings)
 }
 
-/// `settings` without the hooks that run `exe` with allot's arguments, dropping entries and
-/// events left empty by that; `None` when it has none.
+/// `settings` without the `remove`d hooks that run `exe` with allot's arguments, dropping entries
+/// and events left empty by that; `None` when it has none.
 ///
 /// # Errors
 ///
 /// Fails when the text is not JSON.
-pub(super) fn remove_hooks(settings: &str, exe: &Path) -> anyhow::Result<Option<String>> {
+pub(super) fn remove_hooks(
+    settings: &str,
+    exe: &Path,
+    remove: &[HookSpec],
+) -> anyhow::Result<Option<String>> {
     let mut tree = parse(settings)?;
     let Some(hooks) = tree.field_mut("hooks").and_then(Json::object_mut) else {
         return Ok(None);
     };
     let mut changed = false;
-    for &HookSpec { event, args, .. } in HOOKS.iter() {
+    for &HookSpec { event, args, .. } in remove {
         let Some(index) = hooks.iter().position(|(name, _)| name == event) else {
             continue;
         };
@@ -121,6 +125,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::registered::HOOKS;
 
     #[cfg(windows)]
     const COMMAND: &str = "C:/Users/someone/.allot/bin/allot.exe";
@@ -210,9 +215,9 @@ mod tests {
         let older = r#"{ "hooks": { "PreToolUse": [ { "hooks": [
             { "command": "SPELLED", "args": ["hook", "pre-tool"], "timeout": 10 } ] } ] } }"#
             .replace("SPELLED", SPELLED);
-        let removed = remove_hooks(&older, &exe()).unwrap().unwrap();
+        let removed = remove_hooks(&older, &exe(), &HOOKS).unwrap().unwrap();
         assert_eq!(removed.trim_end(), "{\n  \"hooks\": {}\n}");
-        assert!(remove_hooks(&added, &exe()).unwrap().is_some());
+        assert!(remove_hooks(&added, &exe(), &HOOKS).unwrap().is_some());
     }
 
     #[test]
@@ -232,9 +237,9 @@ mod tests {
             serde_json::json!(["hook", "prompt"])
         );
 
-        let removed = remove_hooks(&added, &exe()).unwrap().unwrap();
+        let removed = remove_hooks(&added, &exe(), &HOOKS).unwrap().unwrap();
         assert_eq!(removed, "{\n  \"hooks\": {}\n}\n");
-        assert_eq!(remove_hooks(&removed, &exe()).unwrap(), None);
+        assert_eq!(remove_hooks(&removed, &exe(), &HOOKS).unwrap(), None);
     }
 
     #[test]
@@ -247,7 +252,7 @@ mod tests {
             .replace("SPELLED", SPELLED);
         let settings = settings.as_str();
 
-        let removed = remove_hooks(settings, &exe()).unwrap().unwrap();
+        let removed = remove_hooks(settings, &exe(), &HOOKS).unwrap().unwrap();
 
         let tree: serde_json::Value = serde_json::from_str(&removed).unwrap();
         assert_eq!(

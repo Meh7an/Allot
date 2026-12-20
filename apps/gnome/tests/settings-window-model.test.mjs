@@ -205,11 +205,13 @@ test("pages list their parts in the design's order, advanced keys last", async (
     service: [
       "service_status",
       "Connection",
+      "Automatic leases",
       "Updates (updates)",
       "update_card",
       "Linux (linux)",
       "files",
       "Advanced: Connection (connection)",
+      "Advanced: Automatic leases (automatic_leases)",
       "reset all",
     ],
   });

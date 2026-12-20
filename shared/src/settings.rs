@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 pub use self::values::{SettingValue, SizeRow};
 use crate::{
     config::{
-        Config, HeavyRule, MIN_HEARTBEAT_TTL_SECS, MIN_RESIZE_STEP_SECS, PRESET_EST_SECS,
-        ResizeConfig, Sizing,
+        Config, HeavyRule, MAX_HOOK_WAIT_SECS, MIN_HEARTBEAT_TTL_SECS, MIN_RESIZE_STEP_SECS,
+        PRESET_EST_SECS, ResizeConfig, Sizing,
     },
     types::{JobClass, JobProfile, MAX_CORES, QUICK_MAX_SECS},
 };
@@ -338,6 +338,8 @@ pub fn class_label(class: JobClass) -> &'static str {
 
 const LOWERING_KEY: &str = "estimates.lower";
 const LOWERING_NOTE: &str = "Used only while lowering is on.";
+const AUTOMATIC_KEY: &str = "hook.automatic_leases";
+const AUTOMATIC_NOTE: &str = "Used only while automatic leases are on.";
 const SCOPES_KEY: &str = "linux.scopes";
 const SCOPES_NOTE: &str = "Needs systemd scopes.";
 
@@ -994,6 +996,37 @@ fn service(config: &Config) -> SettingsPageSpec {
                 ],
             ),
             group(
+                "automatic_leases",
+                "Automatic leases",
+                vec![
+                    setting(
+                        AUTOMATIC_KEY,
+                        "Take a lease for heavy commands automatically",
+                        "Allot takes the lease for a recognised heavy command itself and ends it \
+                         with the command, so Claude needs no extra calls. Benchmarks and \
+                         commands Allot does not recognise still need Claude to ask. An older \
+                         Allot cannot read this setting: turn it off before going back to one.",
+                        switch(config.hook.automatic_leases),
+                    ),
+                    setting(
+                        "hook.wait_secs",
+                        "Wait for room",
+                        "How long the hook waits for room before it blocks the command and hands \
+                         the queued request to Claude; 0 blocks at once. Once changed, an older \
+                         Allot cannot read the key either: Reset removes it.",
+                        number(
+                            Quantity::Seconds,
+                            whole(config.hook.wait_secs),
+                            Limits::default()
+                                .at_least(0.0)
+                                .at_most(whole(MAX_HOOK_WAIT_SECS)),
+                        ),
+                    )
+                    .advanced()
+                    .requires(AUTOMATIC_KEY, AUTOMATIC_NOTE),
+                ],
+            ),
+            group(
                 "updates",
                 "Updates",
                 vec![
@@ -1290,10 +1323,6 @@ mod tests {
     /// Off by default and on no page until RAM resizing uses the peaks it measures.
     const UNSHOWN_WINDOWS_KEY: &str = "windows.lease_peaks";
 
-    /// Keys of automatic leases, which nothing reads until the hook takes them, and which get
-    /// their Settings rows with the switch in M3.1.
-    const UNSHOWN_HOOK_KEYS: [&str; 2] = ["hook.automatic_leases", "hook.wait_secs"];
-
     /// Every field of a size table's rows.
     fn row_fields<'a>(
         fields: &'a [SettingSpec],
@@ -1365,7 +1394,6 @@ mod tests {
     fn unshown_keys() -> BTreeSet<String> {
         [UNSHOWN_RESIZE_KEY, UNSHOWN_WINDOWS_KEY]
             .into_iter()
-            .chain(UNSHOWN_HOOK_KEYS)
             .map(str::to_owned)
             .collect()
     }

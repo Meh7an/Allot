@@ -458,9 +458,10 @@ impl<C: DaemonApi> AllotServer<C> {
 
     #[tool(
         description = "Active and queued leases: this session's by default, or every \
-                       session's with all_sessions. stopped_by_user lists this session's \
-                       leases the user stopped or removed in Allot since it was \
-                       last told.",
+                       session's with all_sessions. A lease with an automatic field is one \
+                       Allot's hook took for a single command; it ends with the command. \
+                       stopped_by_user lists this session's leases the user stopped or \
+                       removed in Allot since it was last told.",
         annotations(read_only_hint = true)
     )]
     async fn list_leases(
@@ -1200,6 +1201,35 @@ mod tests {
         let everyone = ListLeasesParams { all_sessions: true };
         let all = json(server.list_leases(Parameters(everyone)).await);
         assert_eq!(all["leases"].as_array().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn test_list_leases_marks_an_automatic_lease_by_its_call() {
+        let (server, daemon) = server_with(MockDaemon::default());
+        let mut automatic = lease(1, holder("me"), LeaseState::Active);
+        automatic.automatic = Some(AutomaticCall::new("toolu_a"));
+        daemon.add_lease(automatic);
+        daemon.add_lease(lease(2, holder("me"), LeaseState::Active));
+
+        let mine = json(
+            server
+                .list_leases(Parameters(ListLeasesParams::default()))
+                .await,
+        );
+
+        assert_eq!(mine["leases"][0]["automatic"]["tool_use_id"], "toolu_a");
+        assert!(mine["leases"][1].get("automatic").is_none(), "{mine}");
+    }
+
+    #[test]
+    fn test_list_leases_description_names_the_automatic_field() {
+        let tool = AllotServer::<MockDaemon>::tool_router()
+            .list_all()
+            .into_iter()
+            .find(|tool| tool.name == "list_leases")
+            .unwrap();
+        let description = tool.description.unwrap();
+        assert!(description.contains("automatic field"), "{description}");
     }
 
     #[tokio::test]

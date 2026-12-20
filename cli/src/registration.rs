@@ -33,7 +33,11 @@ use anyhow::{Context, bail};
 use serde_json::Value;
 
 use self::{claude_md::Added, plugin::PluginState};
-use crate::registered::{HOOKS, HookSpec, MCP_NAME, is_allot_hook, mcp_registered, missing_hooks};
+use crate::registered::{
+    ClaudeVersion, END_SIGNAL_EVENTS, HOOKS, HookSpec, INTERRUPT, INTERRUPT_EVENT,
+    InterruptSupport, MCP_NAME, PreTool, hook_registered, is_allot_hook, mcp_registered,
+    missing_hooks, missing_of, pre_tool_registered,
+};
 #[cfg(windows)]
 use crate::{legacy, registered::same_path};
 
@@ -378,6 +382,7 @@ pub fn register(paths: &Paths, setup: Setup) -> bool {
     let mut steps = Vec::new();
     if setup.claude {
         steps.extend(register_claude(paths));
+        steps.push(register_interrupt(paths));
     }
     let claude_changed = steps
         .iter()
@@ -495,7 +500,7 @@ fn setup_without_plugin(paths: &Paths, error: Option<anyhow::Error>) -> Vec<Step
 /// Removes the setup without the plugin, which the plugin replaces; `None` when there was none.
 fn remove_setup_without_plugin(paths: &Paths) -> Option<Step> {
     let mut undone = Undone::default();
-    undone.setup_without_plugin(paths);
+    undone.setup_without_plugin(paths, false);
     let title = "Setup from before the plugin".to_owned();
     let done = (!undone.done.is_empty()).then(|| undone.done.join("; "));
     match (done, undone.manual.is_empty()) {
@@ -649,6 +654,139 @@ fn manual_hooks(paths: &Paths, missing: &[HookSpec]) -> Vec<String> {
     lines
 }
 
+/// The Claude Code version, read with `claude --version`.
+fn claude_version() -> Option<ClaudeVersion> {
+    mcp::claude_version().and_then(|text| ClaudeVersion::parse(&text))
+}
+
+/// Adds the Interrupt hook to `settings.json` when Claude Code knows the event, with or without
+/// the plugin (which does not provide it): a settings file that names an event an older Claude
+/// Code does not know opens a dialog there. Left out when the version cannot be read.
+fn register_interrupt(paths: &Paths) -> Step {
+    let path = settings_json(paths);
+    let title = format!("Interrupt hook in {}", path.display());
+    if let Some(reason) = InterruptSupport::of(claude_version()).left_out() {
+        return Step::done(format!("{title}: left out, {reason}"));
+    }
+    let exe = allot_exe(paths);
+    let wanted = [INTERRUPT];
+    let unreadable = |error: anyhow::Error| {
+        Step::manual(
+            State::Unknown,
+            title.clone(),
+            Some(format!("{error:#}")),
+            manual_hooks(paths, &wanted),
+        )
+    };
+    let text = match read_text(&path) {
+        Ok(text) => text,
+        Err(error) => return unreadable(error),
+    };
+    let missing = match missing_of(text.as_deref(), &exe, &wanted) {
+        Ok(missing) => missing,
+        Err(error) => return unreadable(error),
+    };
+    if missing.is_empty() {
+        return Step::done(title);
+    }
+    let old = text.as_deref().unwrap_or_default();
+    match settings::add_hooks(old, &missing, &hook_command(paths))
+        .and_then(|new| rewrite(&path, text.as_deref(), &new))
+    {
+        Ok(backup) => Step::changed(title, format!("added{}", backup_note(backup))),
+        Err(error) => Step::manual(
+            State::Missing,
+            title.clone(),
+            Some(format!("{error:#}")),
+            manual_hooks(paths, &missing),
+        ),
+    }
+}
+
+/// How the lease-check hook is registered, for `allot doctor`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreToolHook {
+    /// The plugin provides it, as this build ships it.
+    Plugin(PreTool),
+    /// An entry of `settings.json`, from the setup without the plugin.
+    Entry(PreTool),
+    /// `settings.json` has no entry.
+    Missing,
+}
+
+/// The lease-check hook as Claude Code runs it; `None` when the plugin is turned off or set up for
+/// another folder, or `settings.json` cannot be read, which the plugin and hooks checks report.
+pub fn pre_tool_hook(paths: &Paths) -> Option<PreToolHook> {
+    let settings = read_json(&settings_json(paths))?.unwrap_or_default();
+    match plugin::state(&settings, &paths.bin_dir()) {
+        PluginState::Ready => Some(PreToolHook::Plugin(PreTool::shipped())),
+        PluginState::Missing => Some(
+            pre_tool_registered(&settings, &allot_exe(paths))
+                .map_or(PreToolHook::Missing, PreToolHook::Entry),
+        ),
+        PluginState::Disabled | PluginState::OtherBin(_) => None,
+    }
+}
+
+/// One end-signal event of automatic leases, as `allot doctor` sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Signal {
+    Registered,
+    Missing,
+    /// The plugin's hooks file provides it, which doctor does not read.
+    FromPlugin,
+    /// Not registered on purpose, and why.
+    LeftOut(String),
+    /// Registered, but this Claude Code does not know the event.
+    TooOld(ClaudeVersion),
+}
+
+/// The events that end an automatic lease whose command never started, besides the end of the
+/// command itself, each with how it is registered; `None` when `pre_tool_hook` would be.
+pub fn end_signals(paths: &Paths) -> Option<Vec<(&'static str, Signal)>> {
+    end_signals_for(paths, claude_version())
+}
+
+/// [`end_signals`] for the Claude Code `version`.
+fn end_signals_for(
+    paths: &Paths,
+    version: Option<ClaudeVersion>,
+) -> Option<Vec<(&'static str, Signal)>> {
+    let settings = read_json(&settings_json(paths))?.unwrap_or_default();
+    let exe = allot_exe(paths);
+    let state = plugin::state(&settings, &paths.bin_dir());
+    let mut signals: Vec<(&'static str, Signal)> = match state {
+        PluginState::Ready => END_SIGNAL_EVENTS
+            .map(|event| (event, Signal::FromPlugin))
+            .into(),
+        PluginState::Missing => END_SIGNAL_EVENTS
+            .into_iter()
+            .map(|event| {
+                let spec = HOOKS.iter().find(|hook| hook.event == event);
+                let found =
+                    spec.is_some_and(|hook| hook_registered(&settings, event, hook.args, &exe));
+                (
+                    event,
+                    if found {
+                        Signal::Registered
+                    } else {
+                        Signal::Missing
+                    },
+                )
+            })
+            .collect(),
+        PluginState::Disabled | PluginState::OtherBin(_) => return None,
+    };
+    let found = hook_registered(&settings, INTERRUPT_EVENT, INTERRUPT.args, &exe);
+    let interrupt = match (InterruptSupport::of(version), found) {
+        (InterruptSupport::TooOld(version), true) => Signal::TooOld(version),
+        (support, false) => support.left_out().map_or(Signal::Missing, Signal::LeftOut),
+        (_, true) => Signal::Registered,
+    };
+    signals.push((INTERRUPT_EVENT, interrupt));
+    Some(signals)
+}
+
 fn import_rule(paths: &Paths) -> Step {
     let rule = rule_file(paths);
     let path = claude_md(paths);
@@ -737,7 +875,7 @@ fn register_autostart(paths: &Paths) -> Step {
 pub fn unregister(paths: &Paths) -> Vec<String> {
     let mut undone = Undone::default();
     undone.plugin(paths);
-    undone.setup_without_plugin(paths);
+    undone.setup_without_plugin(paths, true);
     match autostart::remove(paths, &allotd_exe(paths)) {
         Ok(Some(line)) => undone.done.push(line),
         Ok(None) => {}
@@ -777,10 +915,15 @@ impl Undone {
     }
 
     /// Removes the MCP server, the hooks, the CLAUDE.md import with its rule file, and the
-    /// skill copy.
-    fn setup_without_plugin(&mut self, paths: &Paths) {
+    /// skill copy. The Interrupt hook goes only with `interrupt`: an install with the plugin
+    /// keeps it, since the plugin does not provide it.
+    fn setup_without_plugin(&mut self, paths: &Paths, interrupt: bool) {
         self.mcp_server(paths);
-        self.hooks(paths);
+        let mut hooks = HOOKS.clone();
+        if interrupt {
+            hooks.push(INTERRUPT);
+        }
+        self.hooks(paths, &hooks);
         self.rule(paths);
         self.skill(paths);
     }
@@ -833,13 +976,14 @@ impl Undone {
         }
     }
 
-    fn hooks(&mut self, paths: &Paths) {
+    /// Removes the hook entries in `remove`.
+    fn hooks(&mut self, paths: &Paths, remove: &[HookSpec]) {
         let path = settings_json(paths);
         let removed = read_text(&path).and_then(|text| {
             let Some(text) = text else {
                 return Ok(false);
             };
-            let Some(new) = settings::remove_hooks(&text, &allot_exe(paths))? else {
+            let Some(new) = settings::remove_hooks(&text, &allot_exe(paths), remove)? else {
                 return Ok(false);
             };
             rewrite(&path, Some(&text), &new).map(|_| true)
@@ -940,7 +1084,7 @@ pub fn unregister_legacy(paths: &Paths) -> Vec<String> {
         let Some(text) = text else {
             return Ok(false);
         };
-        let Some(new) = settings::remove_hooks(&text, &old_cli)? else {
+        let Some(new) = settings::remove_hooks(&text, &old_cli, &HOOKS)? else {
             return Ok(false);
         };
         rewrite(&path, Some(&text), &new).map(|_| true)
@@ -1143,6 +1287,161 @@ mod tests {
         fs::write(claude_json(&paths), config.to_string()).unwrap();
 
         assert!(current_setup(&paths).claude);
+    }
+
+    /// A home whose settings.json is `settings`, and its paths.
+    fn home_with_settings(settings: &Value) -> (crate::test_support::TempDir, Paths) {
+        let home = crate::test_support::TempDir::new();
+        let paths = Paths::under(home.path());
+        fs::create_dir_all(claude_dir(&paths)).unwrap();
+        fs::write(settings_json(&paths), settings.to_string()).unwrap();
+        (home, paths)
+    }
+
+    fn allot_entry(paths: &Paths, args: &[&str], timeout: u64) -> Value {
+        json!({ "hooks": [{
+            "type": "command", "command": allot_exe(paths), "args": args, "timeout": timeout,
+        }] })
+    }
+
+    fn plugin_settings(paths: &Paths) -> Value {
+        json!({
+            "enabledPlugins": { crate::plugin::ID: true },
+            "pluginConfigs": { crate::plugin::ID: { "options": { "bin": paths.bin_dir() } } },
+        })
+    }
+
+    #[test]
+    fn test_end_signals_without_the_plugin_list_each_event_as_registered_or_missing() {
+        let (_home, paths) = home_with_settings(&json!({}));
+        let settings = json!({ "hooks": {
+            "Stop": [allot_entry(&paths, &["hook", "prompt"], 10)],
+            "Interrupt": [allot_entry(&paths, &["hook", "prompt"], 10)],
+        } });
+        fs::write(settings_json(&paths), settings.to_string()).unwrap();
+        let version = Some(ClaudeVersion(2, 1, 353));
+
+        let signals = end_signals_for(&paths, version).unwrap();
+
+        assert_eq!(
+            signals,
+            [
+                ("PostToolBatch", Signal::Missing),
+                ("PermissionDenied", Signal::Missing),
+                ("Stop", Signal::Registered),
+                ("SubagentStop", Signal::Missing),
+                ("Interrupt", Signal::Registered),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_end_signals_say_why_interrupt_is_left_out() {
+        let (_home, paths) = home_with_settings(&json!({}));
+        let interrupt = |version| {
+            end_signals_for(&paths, version)
+                .unwrap()
+                .pop()
+                .expect("Interrupt comes last")
+        };
+
+        assert_eq!(
+            interrupt(Some(ClaudeVersion(2, 1, 335))),
+            ("Interrupt", Signal::Missing)
+        );
+        let (_, old) = interrupt(Some(ClaudeVersion(2, 1, 331)));
+        assert!(
+            matches!(&old, Signal::LeftOut(why) if why.contains("2.1.331")),
+            "{old:?}"
+        );
+        let (_, unknown) = interrupt(None);
+        assert!(
+            matches!(&unknown, Signal::LeftOut(why) if why.contains("could not be read")),
+            "{unknown:?}"
+        );
+    }
+
+    #[test]
+    fn test_end_signals_flag_an_interrupt_entry_that_claude_code_does_not_know() {
+        let (_home, paths) = home_with_settings(&json!({}));
+        let settings =
+            json!({ "hooks": { "Interrupt": [allot_entry(&paths, &["hook", "prompt"], 10)] } });
+        fs::write(settings_json(&paths), settings.to_string()).unwrap();
+
+        let signals = end_signals_for(&paths, Some(ClaudeVersion(2, 1, 331))).unwrap();
+
+        assert_eq!(
+            signals.last().unwrap(),
+            &("Interrupt", Signal::TooOld(ClaudeVersion(2, 1, 331)))
+        );
+        // An unreadable version keeps what is there.
+        let signals = end_signals_for(&paths, None).unwrap();
+        assert_eq!(signals.last().unwrap(), &("Interrupt", Signal::Registered));
+    }
+
+    #[test]
+    fn test_end_signals_with_the_plugin_leave_the_four_to_it_and_read_interrupt() {
+        let (_home, paths) = home_with_settings(&json!({}));
+        let mut settings = plugin_settings(&paths);
+        fs::write(settings_json(&paths), settings.to_string()).unwrap();
+
+        let signals = end_signals_for(&paths, Some(ClaudeVersion(2, 1, 353))).unwrap();
+
+        assert!(
+            signals[..4]
+                .iter()
+                .all(|(_, signal)| *signal == Signal::FromPlugin)
+        );
+        assert_eq!(signals[4], ("Interrupt", Signal::Missing));
+
+        settings["hooks"] = json!({ "Interrupt": [allot_entry(&paths, &["hook", "prompt"], 10)] });
+        fs::write(settings_json(&paths), settings.to_string()).unwrap();
+        let signals = end_signals_for(&paths, Some(ClaudeVersion(2, 1, 353))).unwrap();
+        assert_eq!(signals[4], ("Interrupt", Signal::Registered));
+    }
+
+    #[test]
+    fn test_end_signals_and_pre_tool_hook_say_nothing_for_a_plugin_that_is_not_set_up() {
+        let (_home, paths) = home_with_settings(&json!({
+            "enabledPlugins": { crate::plugin::ID: false },
+        }));
+        assert_eq!(end_signals_for(&paths, None), None);
+        assert_eq!(pre_tool_hook(&paths), None);
+    }
+
+    #[test]
+    fn test_pre_tool_hook_reads_the_entry_or_what_the_plugin_ships() {
+        let (_home, paths) = home_with_settings(&json!({}));
+        assert_eq!(pre_tool_hook(&paths), Some(PreToolHook::Missing));
+
+        let older =
+            json!({ "hooks": { "PreToolUse": [allot_entry(&paths, &["hook", "pre-tool"], 10)] } });
+        fs::write(settings_json(&paths), older.to_string()).unwrap();
+        assert_eq!(
+            pre_tool_hook(&paths),
+            Some(PreToolHook::Entry(PreTool {
+                timeout: 10,
+                timeout_arg: None
+            }))
+        );
+
+        let newer = json!({ "hooks": { "PreToolUse": [allot_entry(
+            &paths, &["hook", "pre-tool", "--timeout", "330"], 330
+        )] } });
+        fs::write(settings_json(&paths), newer.to_string()).unwrap();
+        assert_eq!(
+            pre_tool_hook(&paths),
+            Some(PreToolHook::Entry(PreTool {
+                timeout: 330,
+                timeout_arg: Some(330)
+            }))
+        );
+
+        fs::write(settings_json(&paths), plugin_settings(&paths).to_string()).unwrap();
+        assert_eq!(
+            pre_tool_hook(&paths),
+            Some(PreToolHook::Plugin(PreTool::shipped()))
+        );
     }
 
     #[cfg(windows)]

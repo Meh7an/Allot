@@ -47,6 +47,137 @@ pub static HOOKS: LazyLock<Vec<HookSpec>> = LazyLock::new(|| {
         .collect()
 });
 
+/// The event that ends the leases of a turn the user cut short with Esc.
+pub const INTERRUPT_EVENT: &str = "Interrupt";
+
+/// The first Claude Code that knows [`INTERRUPT_EVENT`]. A settings file that names an event an
+/// older one does not know opens a dialog when it starts.
+pub const INTERRUPT_SINCE: ClaudeVersion = ClaudeVersion(2, 1, 335);
+
+/// The Interrupt hook. It is in no hooks file, because only a setup that has read the Claude Code
+/// version may name it: `allot install` writes it to `settings.json` for a Claude Code that knows
+/// the event, whether or not the plugin provides the other hooks.
+pub const INTERRUPT: HookSpec = HookSpec {
+    event: INTERRUPT_EVENT,
+    matcher: None,
+    args: ["hook", "prompt"],
+    extra_args: &[],
+    timeout: 10,
+    status_message: None,
+};
+
+/// The events that end a lease whose command never started or went to the background, besides
+/// [`INTERRUPT_EVENT`]. The plugin and the setup without it both register them.
+pub const END_SIGNAL_EVENTS: [&str; 4] =
+    ["PostToolBatch", "PermissionDenied", "Stop", "SubagentStop"];
+
+/// A Claude Code version, as `claude --version` prints it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ClaudeVersion(pub u64, pub u64, pub u64);
+
+impl ClaudeVersion {
+    /// The version at the start of `text`, such as `2.1.353 (Claude Code)`; `None` when it does
+    /// not start with three numbers.
+    pub fn parse(text: &str) -> Option<Self> {
+        let token = text.split_whitespace().next()?;
+        let mut parts = token.splitn(3, '.');
+        let mut number = || {
+            let part = parts.next()?;
+            let digits = part.split(['-', '+']).next()?;
+            digits.parse().ok()
+        };
+        Some(Self(number()?, number()?, number()?))
+    }
+}
+
+impl fmt::Display for ClaudeVersion {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        write!(formatter, "{}.{}.{}", self.0, self.1, self.2)
+    }
+}
+
+/// How the Interrupt hook stands for the Claude Code `version` that `claude --version` printed
+/// (`None` when it could not be read).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InterruptSupport {
+    /// Claude Code knows the event.
+    Known,
+    /// Claude Code is older than [`INTERRUPT_SINCE`]: naming the event would open a dialog.
+    TooOld(ClaudeVersion),
+    /// The version could not be read; the safe answer is to leave the event out.
+    Unknown,
+}
+
+impl InterruptSupport {
+    pub fn of(version: Option<ClaudeVersion>) -> Self {
+        match version {
+            Some(version) if version >= INTERRUPT_SINCE => Self::Known,
+            Some(version) => Self::TooOld(version),
+            None => Self::Unknown,
+        }
+    }
+
+    /// Why the event is left out, `None` when it is not.
+    pub fn left_out(self) -> Option<String> {
+        match self {
+            Self::Known => None,
+            Self::TooOld(version) => Some(format!(
+                "Claude Code {version} is older than {INTERRUPT_SINCE}, which first knows the event"
+            )),
+            Self::Unknown => Some("the Claude Code version could not be read".to_owned()),
+        }
+    }
+}
+
+/// The lease-check hook as a registration has it: its `timeout` in seconds, and the `--timeout`
+/// argument it was told it has, if any.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PreTool {
+    pub timeout: u64,
+    pub timeout_arg: Option<u64>,
+}
+
+/// What Claude Code uses for a command hook that names no `timeout`, in seconds.
+const CLAUDE_DEFAULT_TIMEOUT: u64 = 600;
+
+impl PreTool {
+    /// What the plugin's file registers (the setup without the plugin writes the same).
+    pub fn shipped() -> Self {
+        let hook = HOOKS
+            .iter()
+            .find(|hook| hook.event == PRE_TOOL_EVENT)
+            .expect("a test checks cli/plugin/hooks/hooks.json");
+        Self {
+            timeout: hook.timeout,
+            timeout_arg: timeout_arg(hook.extra_args.iter().copied()),
+        }
+    }
+}
+
+const PRE_TOOL_EVENT: &str = "PreToolUse";
+
+/// The seconds after `--timeout` in a hook's arguments.
+fn timeout_arg<'a>(args: impl IntoIterator<Item = &'a str>) -> Option<u64> {
+    let mut args = args.into_iter();
+    args.find(|arg| *arg == "--timeout")?;
+    args.next()?.parse().ok()
+}
+
+/// The first PreToolUse hook of `settings` that runs `exe` as allot's lease check.
+pub fn pre_tool_registered(settings: &Value, exe: &Path) -> Option<PreTool> {
+    let hook = settings["hooks"][PRE_TOOL_EVENT]
+        .as_array()?
+        .iter()
+        .filter_map(|entry| entry["hooks"].as_array())
+        .flatten()
+        .find(|hook| is_allot_hook(hook, exe, ["hook", "pre-tool"]))?;
+    let args = hook["args"].as_array()?;
+    Some(PreTool {
+        timeout: hook["timeout"].as_u64().unwrap_or(CLAUDE_DEFAULT_TIMEOUT),
+        timeout_arg: timeout_arg(args.iter().filter_map(Value::as_str)),
+    })
+}
+
 /// The plugin's hooks file, in its shape.
 #[derive(Deserialize)]
 struct HooksFile<'a> {
@@ -169,13 +300,26 @@ pub fn is_allot_hook(hook: &Value, exe: &Path, args: [&str; 2]) -> bool {
 ///
 /// Fails when the text is not JSON.
 pub fn missing_hooks(settings: Option<&str>, exe: &Path) -> anyhow::Result<Vec<HookSpec>> {
+    missing_of(settings, exe, &HOOKS)
+}
+
+/// The `wanted` hook entries `settings` lacks, in their order.
+///
+/// # Errors
+///
+/// Fails when the text is not JSON.
+pub fn missing_of(
+    settings: Option<&str>,
+    exe: &Path,
+    wanted: &[HookSpec],
+) -> anyhow::Result<Vec<HookSpec>> {
     let settings: Value = match settings {
         Some(text) if !text.trim().is_empty() => {
             serde_json::from_str(text).context("the file is not valid JSON")?
         }
         _ => Value::Null,
     };
-    Ok(HOOKS
+    Ok(wanted
         .iter()
         .filter(|hook| !hook_registered(&settings, hook.event, hook.args, exe))
         .copied()
@@ -415,6 +559,103 @@ mod tests {
             ["hook", "pre-tool"],
             &exe
         ));
+    }
+
+    #[test]
+    fn test_claude_version_parses_what_claude_prints() {
+        assert_eq!(
+            ClaudeVersion::parse("2.1.353 (Claude Code)\n"),
+            Some(ClaudeVersion(2, 1, 353))
+        );
+        assert_eq!(
+            ClaudeVersion::parse("2.2.0-beta.1"),
+            Some(ClaudeVersion(2, 2, 0))
+        );
+        assert_eq!(ClaudeVersion::parse("2.1"), None);
+        assert_eq!(ClaudeVersion::parse("claude 2.1.353"), None);
+        assert_eq!(ClaudeVersion::parse(""), None);
+        assert!(ClaudeVersion(2, 1, 335) > ClaudeVersion(2, 1, 99));
+        assert_eq!(ClaudeVersion(2, 1, 335).to_string(), "2.1.335");
+    }
+
+    #[test]
+    fn test_interrupt_is_for_claude_code_2_1_335_and_never_for_an_unreadable_version() {
+        let of = |version| InterruptSupport::of(version);
+        assert_eq!(of(Some(ClaudeVersion(2, 1, 335))), InterruptSupport::Known);
+        assert_eq!(of(Some(ClaudeVersion(3, 0, 0))), InterruptSupport::Known);
+        assert_eq!(
+            of(Some(ClaudeVersion(2, 1, 334))),
+            InterruptSupport::TooOld(ClaudeVersion(2, 1, 334))
+        );
+        assert_eq!(of(None), InterruptSupport::Unknown);
+        assert_eq!(InterruptSupport::Known.left_out(), None);
+        assert!(InterruptSupport::Unknown.left_out().is_some());
+        let old = of(Some(ClaudeVersion(2, 1, 331))).left_out().unwrap();
+        assert!(old.contains("2.1.331") && old.contains("2.1.335"), "{old}");
+    }
+
+    #[test]
+    fn test_interrupt_is_the_one_hook_no_hooks_file_names() {
+        assert_eq!(INTERRUPT.event, "Interrupt");
+        assert_eq!(INTERRUPT.args, ["hook", "prompt"]);
+        assert!(INTERRUPT.extra_args.is_empty());
+        assert!(HOOKS.iter().all(|hook| hook.event != INTERRUPT.event));
+        for event in END_SIGNAL_EVENTS {
+            assert!(HOOKS.iter().any(|hook| hook.event == event), "{event}");
+        }
+    }
+
+    #[test]
+    fn test_pre_tool_registered_reads_the_timeout_and_its_argument() {
+        let exe = bin().join(CLI_EXE);
+        let settings = |hook: Value| {
+            json!({ "hooks": { "PreToolUse": [
+            { "hooks": [{ "command": "rtk hook" }] },
+            { "hooks": [hook] },
+        ] } })
+        };
+        let older =
+            settings(json!({ "command": exe, "args": ["hook", "pre-tool"], "timeout": 10 }));
+        assert_eq!(
+            pre_tool_registered(&older, &exe),
+            Some(PreTool {
+                timeout: 10,
+                timeout_arg: None
+            })
+        );
+        let newer = settings(json!({
+            "command": exe, "args": ["hook", "pre-tool", "--timeout", "330"], "timeout": 330,
+        }));
+        assert_eq!(
+            pre_tool_registered(&newer, &exe),
+            Some(PreTool {
+                timeout: 330,
+                timeout_arg: Some(330)
+            })
+        );
+        // Claude Code gives a hook with no timeout 600 s.
+        let none = settings(json!({ "command": exe, "args": ["hook", "pre-tool"] }));
+        assert_eq!(
+            pre_tool_registered(&none, &exe),
+            Some(PreTool {
+                timeout: 600,
+                timeout_arg: None
+            })
+        );
+        let other = settings(json!({ "command": exe, "args": ["hook", "prompt"] }));
+        assert_eq!(pre_tool_registered(&other, &exe), None);
+        assert_eq!(pre_tool_registered(&json!({}), &exe), None);
+    }
+
+    #[test]
+    fn test_the_shipped_pre_tool_hook_has_330_seconds_and_no_timeout_argument() {
+        assert_eq!(
+            PreTool::shipped(),
+            PreTool {
+                timeout: 330,
+                timeout_arg: None
+            }
+        );
     }
 
     #[test]

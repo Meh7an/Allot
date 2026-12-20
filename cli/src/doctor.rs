@@ -11,7 +11,7 @@ use std::{
 use allot_client::{BlockingClient, ClientOptions};
 use allot_shared::{
     api::HealthResponse,
-    config::Config,
+    config::{Config, HookConfig},
     paths::Paths,
     platform::{ALLOT_BINARIES, CLI_EXE},
     stop::StopRecord,
@@ -26,8 +26,10 @@ use crate::{
     channel::{self, NPM_LAUNCHER_ENV, first_on_path, is_this_install},
     daemon::describe_stop,
     guard::{self, Installed},
+    hook::longest_wait_secs,
     output::{BAD, GOOD, WAIT, paint, print_json},
-    registration::{self, State},
+    registered::PreTool,
+    registration::{self, PreToolHook, Signal, State},
     status::now_ms,
 };
 
@@ -109,6 +111,7 @@ pub fn doctor(json: bool) -> anyhow::Result<()> {
             }
         },
     ));
+    checks.extend(check_automatic_leases(&paths));
     if json {
         print_json(&checks)?;
     } else {
@@ -332,6 +335,146 @@ fn check_config_and_daemon(paths: &Paths) -> Vec<Check> {
     checks
 }
 
+/// Whether automatic leases are on, what the registered lease check hook leaves of the wait, and
+/// the events that end an automatic lease. Nothing when the config cannot be read, which the
+/// config check reports.
+fn check_automatic_leases(paths: &Paths) -> Vec<Check> {
+    let Ok(config) = Config::load(&paths.config_file()) else {
+        return Vec::new();
+    };
+    let hook = config.hook;
+    let mut checks = vec![check_automatic_setting(&hook)];
+    if hook.automatic_leases {
+        checks.extend(
+            registration::pre_tool_hook(paths)
+                .and_then(|registered| check_hook_wait(hook.wait_secs, registered)),
+        );
+    }
+    checks.extend(
+        registration::end_signals(paths)
+            .map(|signals| check_end_signals(hook.automatic_leases, &signals)),
+    );
+    checks
+}
+
+fn check_automatic_setting(hook: &HookConfig) -> Check {
+    let detail = if hook.automatic_leases {
+        format!(
+            "on: the hook takes a lease for a heavy command itself and waits up to {} s for room              (hook.wait_secs)",
+            hook.wait_secs
+        )
+    } else {
+        "off: a heavy command is blocked until Claude asks for a lease (hook.automatic_leases, \
+         or Settings > Service)"
+            .to_owned()
+    };
+    Check::ok("automatic leases", detail)
+}
+
+/// What the lease check hook's registration leaves of `wait_secs`. The shipped registration passes
+/// no `--timeout`, so the hook plans for 10 s and waits 5 s at most: that is reported, but it is
+/// no warning, since nothing in the setup can change it until a release registers the argument.
+/// A warning is for a registration someone can fix: a `timeout` shorter than the hook plans for,
+/// or a `--timeout` shorter than the wait and its 5 s. `None` when there is no entry, which the
+/// hooks check reports.
+fn check_hook_wait(wait_secs: u64, registered: PreToolHook) -> Option<Check> {
+    const NAME: &str = "hook wait";
+    let (PreToolHook::Plugin(hook) | PreToolHook::Entry(hook)) = registered else {
+        return None;
+    };
+    let PreTool {
+        timeout,
+        timeout_arg,
+    } = hook;
+    let planned = timeout_arg.unwrap_or(10);
+    let waits = longest_wait_secs(wait_secs, timeout_arg);
+    if timeout < planned {
+        return Some(Check::problem(
+            NAME,
+            Outcome::Warn,
+            format!(
+                "Claude Code cuts the lease check hook off after {timeout} s, but it plans for \
+                 {planned} s: a command it is still checking then runs with no lease"
+            ),
+            &format!(
+                "raise `timeout` of the allot PreToolUse hook in ~/.claude/settings.json to at \
+                 least {planned}"
+            ),
+        ));
+    }
+    if waits < wait_secs && timeout_arg.is_some() {
+        return Some(Check::problem(
+            NAME,
+            Outcome::Warn,
+            format!("the hook waits at most {waits} s of the {wait_secs} s hook.wait_secs allows"),
+            &format!(
+                "set `--timeout` and `timeout` of the allot PreToolUse hook in \
+                 ~/.claude/settings.json to {}, or lower hook.wait_secs to {waits}",
+                wait_secs + 5
+            ),
+        ));
+    }
+    let detail = if waits < wait_secs {
+        format!(
+            "the hook waits at most {waits} s of the {wait_secs} s hook.wait_secs allows: its \
+             registration passes no --timeout, so it plans for {planned} s, until a release that \
+             registers it; a command that still has no room is blocked, and Claude waits for its \
+             lease"
+        )
+    } else {
+        format!("the hook waits up to {waits} s for room; its timeout is {timeout} s")
+    };
+    Some(Check::ok(NAME, detail))
+}
+
+/// The events that end an automatic lease whose command never started. A missing one only
+/// matters while automatic leases are on.
+fn check_end_signals(on: bool, signals: &[(&'static str, Signal)]) -> Check {
+    const NAME: &str = "end signals";
+    let describe = |signal: &Signal| match signal {
+        Signal::Registered => "registered".to_owned(),
+        Signal::Missing => "missing".to_owned(),
+        Signal::FromPlugin => "from the plugin".to_owned(),
+        Signal::LeftOut(reason) => format!("left out, {reason}"),
+        Signal::TooOld(version) => {
+            format!("registered, but Claude Code {version} does not know it")
+        }
+    };
+    let mut detail = signals
+        .iter()
+        .map(|(event, signal)| format!("{event} {}", describe(signal)))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let missing = signals.iter().any(|(_, signal)| *signal == Signal::Missing);
+    let too_old = signals
+        .iter()
+        .any(|(_, signal)| matches!(signal, Signal::TooOld(_)));
+    if !on {
+        if missing || too_old {
+            detail.push_str("; not needed while automatic leases are off");
+        }
+        return Check::ok(NAME, detail);
+    }
+    if missing {
+        return Check::problem(
+            NAME,
+            Outcome::Warn,
+            format!("{detail}: a lease whose command never started stays until the next stop"),
+            REINSTALL,
+        );
+    }
+    if too_old {
+        return Check::problem(
+            NAME,
+            Outcome::Warn,
+            detail,
+            "update Claude Code, or remove the Interrupt hook that runs allot from \
+             ~/.claude/settings.json",
+        );
+    }
+    Check::ok(NAME, detail)
+}
+
 /// What allotd knows about newer releases: a warning when one is out or the last check or
 /// install failed, and what to do about it.
 fn check_update(update: &UpdateStatus) -> Check {
@@ -423,7 +566,7 @@ mod tests {
     use std::{fs, process};
 
     use super::*;
-    use crate::{output::plain, test_support::TempDir};
+    use crate::{output::plain, registered::ClaudeVersion, test_support::TempDir};
 
     fn health(version: &str, config_error: Option<&str>) -> HealthResponse {
         HealthResponse {
@@ -628,6 +771,205 @@ mod tests {
             "{}",
             newer.detail
         );
+    }
+
+    fn hook(timeout: u64, timeout_arg: Option<u64>) -> PreToolHook {
+        PreToolHook::Entry(PreTool {
+            timeout,
+            timeout_arg,
+        })
+    }
+
+    #[test]
+    fn test_check_automatic_setting_says_whether_the_switch_is_on() {
+        let off = check_automatic_setting(&HookConfig::default());
+        assert_eq!(off.outcome, Outcome::Ok);
+        assert!(off.detail.starts_with("off:"), "{}", off.detail);
+        let on = check_automatic_setting(&HookConfig {
+            automatic_leases: true,
+            wait_secs: 45,
+            ..HookConfig::default()
+        });
+        assert_eq!(on.outcome, Outcome::Ok);
+        assert!(
+            on.detail.contains("on:") && on.detail.contains("45 s"),
+            "{}",
+            on.detail
+        );
+    }
+
+    #[test]
+    fn test_check_hook_wait_reports_the_shipped_registrations_limit_without_a_warning() {
+        // 330 s registered, no `--timeout`: the hook plans for 10 s and waits 5. Nobody can fix
+        // that before a release registers the argument, so it is no warning and has no fix.
+        let check = check_hook_wait(60, PreToolHook::Plugin(PreTool::shipped())).unwrap();
+        assert_eq!(check.outcome, Outcome::Ok);
+        assert_eq!(check.fix, None);
+        assert!(
+            check.detail.contains("at most 5 s of the 60 s"),
+            "{}",
+            check.detail
+        );
+        assert!(check.detail.contains("no --timeout"), "{}", check.detail);
+        // Also for an entry an older allot wrote, which has 10 s.
+        let older = check_hook_wait(60, hook(10, None)).unwrap();
+        assert_eq!((older.outcome, older.fix), (Outcome::Ok, None));
+    }
+
+    #[test]
+    fn test_check_hook_wait_is_plain_when_the_registration_leaves_room() {
+        let check = check_hook_wait(60, hook(330, Some(330))).unwrap();
+        assert_eq!((check.outcome, check.fix), (Outcome::Ok, None));
+        assert!(check.detail.contains("up to 60 s"), "{}", check.detail);
+        // A short wait fits the 10 s a hook plans for without the argument.
+        let short = check_hook_wait(5, hook(10, None)).unwrap();
+        assert!(short.detail.contains("up to 5 s"), "{}", short.detail);
+        let none = check_hook_wait(0, hook(10, None)).unwrap();
+        assert!(none.detail.contains("up to 0 s"), "{}", none.detail);
+    }
+
+    #[test]
+    fn test_check_hook_wait_warns_when_a_timeout_argument_leaves_too_little() {
+        let check = check_hook_wait(60, hook(40, Some(40))).unwrap();
+        assert_eq!(check.outcome, Outcome::Warn);
+        assert!(
+            check.detail.contains("at most 35 s of the 60 s"),
+            "{}",
+            check.detail
+        );
+        let fix = check.fix.unwrap();
+        assert!(
+            fix.contains("to 65") && fix.contains("hook.wait_secs to 35"),
+            "{fix}"
+        );
+    }
+
+    #[test]
+    fn test_check_hook_wait_warns_when_claude_code_cuts_the_hook_off_early() {
+        for registered in [hook(10, Some(330)), hook(5, None)] {
+            let check = check_hook_wait(60, registered).unwrap();
+            assert_eq!(check.outcome, Outcome::Warn, "{registered:?}");
+            assert!(
+                check.detail.contains("runs with no lease"),
+                "{}",
+                check.detail
+            );
+            assert!(check.fix.is_some());
+        }
+    }
+
+    #[test]
+    fn test_check_hook_wait_leaves_a_missing_entry_to_the_hooks_check() {
+        assert_eq!(check_hook_wait(60, PreToolHook::Missing), None);
+    }
+
+    fn signals(interrupt: Signal) -> Vec<(&'static str, Signal)> {
+        vec![
+            ("PostToolBatch", Signal::Registered),
+            ("PermissionDenied", Signal::Registered),
+            ("Stop", Signal::Missing),
+            ("SubagentStop", Signal::Registered),
+            ("Interrupt", interrupt),
+        ]
+    }
+
+    #[test]
+    fn test_check_end_signals_lists_each_event_and_warns_on_a_missing_one_when_on() {
+        let check = check_end_signals(true, &signals(Signal::Registered));
+        assert_eq!(check.outcome, Outcome::Warn);
+        assert!(
+            check.detail.starts_with("PostToolBatch registered; PermissionDenied registered; Stop missing; SubagentStop registered; Interrupt registered"),
+            "{}",
+            check.detail
+        );
+        assert_eq!(check.fix.as_deref(), Some(REINSTALL));
+    }
+
+    #[test]
+    fn test_check_end_signals_need_nothing_while_the_switch_is_off() {
+        let check = check_end_signals(false, &signals(Signal::Missing));
+        assert_eq!((check.outcome, check.fix), (Outcome::Ok, None));
+        assert!(check.detail.contains("Stop missing"), "{}", check.detail);
+        assert!(
+            check
+                .detail
+                .ends_with("not needed while automatic leases are off")
+        );
+    }
+
+    #[test]
+    fn test_check_end_signals_accept_an_interrupt_left_out_and_name_why() {
+        let mut all = signals(Signal::LeftOut(
+            "Claude Code 2.1.331 is older than 2.1.335".into(),
+        ));
+        all[2].1 = Signal::Registered;
+        let check = check_end_signals(true, &all);
+        assert_eq!((check.outcome, check.fix), (Outcome::Ok, None));
+        assert!(
+            check
+                .detail
+                .contains("Interrupt left out, Claude Code 2.1.331 is older"),
+            "{}",
+            check.detail
+        );
+    }
+
+    #[test]
+    fn test_check_end_signals_warn_about_an_interrupt_entry_the_claude_code_does_not_know() {
+        let mut all = signals(Signal::TooOld(ClaudeVersion(2, 1, 331)));
+        all[2].1 = Signal::FromPlugin;
+        let check = check_end_signals(true, &all);
+        assert_eq!(check.outcome, Outcome::Warn);
+        assert!(
+            check
+                .detail
+                .contains("Claude Code 2.1.331 does not know it"),
+            "{}",
+            check.detail
+        );
+        assert!(check.fix.unwrap().contains("update Claude Code"));
+    }
+
+    #[test]
+    fn test_check_automatic_leases_reads_the_config_and_the_registered_hooks() {
+        let home = TempDir::new();
+        let paths = Paths::under(home.path());
+        fs::create_dir_all(paths.config_file().parent().unwrap()).unwrap();
+        fs::create_dir_all(home.path().join(".claude")).unwrap();
+        let exe = paths.bin_dir().join(CLI_EXE);
+        let settings = serde_json::json!({ "hooks": { "PreToolUse": [{ "hooks": [{
+            "command": exe, "args": ["hook", "pre-tool"], "timeout": 10,
+        }] }] } });
+        fs::write(
+            home.path().join(".claude/settings.json"),
+            settings.to_string(),
+        )
+        .unwrap();
+        let names = |checks: &[Check]| checks.iter().map(|check| check.name).collect::<Vec<_>>();
+
+        // Off: the setting and the events, and no wait to check.
+        let off = check_automatic_leases(&paths);
+        assert_eq!(names(&off), ["automatic leases", "end signals"]);
+        assert!(off[0].detail.starts_with("off:"), "{}", off[0].detail);
+
+        fs::write(
+            paths.config_file(),
+            "[hook]\nautomatic_leases = true\nwait_secs = 30\n",
+        )
+        .unwrap();
+        let on = check_automatic_leases(&paths);
+        assert_eq!(names(&on), ["automatic leases", "hook wait", "end signals"]);
+        assert!(on[0].detail.contains("30 s"), "{}", on[0].detail);
+        assert!(
+            on[1].detail.contains("at most 5 s of the 30 s"),
+            "{}",
+            on[1].detail
+        );
+        assert_eq!(on[2].outcome, Outcome::Warn, "{}", on[2].detail);
+
+        // A config that cannot be read is the config check's to report.
+        fs::write(paths.config_file(), "[hook]\nautomatic_leases = 3\n").unwrap();
+        assert!(check_automatic_leases(&paths).is_empty());
     }
 
     #[test]

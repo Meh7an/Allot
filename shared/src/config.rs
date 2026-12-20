@@ -544,7 +544,7 @@ pub struct HookConfig {
     /// subagent command, it denies as before.
     pub automatic_leases: bool,
     /// Seconds the hook waits for room before it blocks the command and leaves the queued
-    /// request to Claude; 0 blocks at once. Nothing reads it yet.
+    /// request to Claude; 0 blocks at once.
     pub wait_secs: u64,
 }
 

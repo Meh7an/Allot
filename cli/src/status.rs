@@ -437,7 +437,13 @@ fn format_lease(lease: &Lease, now_ms: i64) -> String {
             gb(profile.vram_mb)
         ));
     }
-    text.push_str(&format!("{age}  {}", lease.label));
+    // Allot took this lease itself for one command, and ends it with the command.
+    let mark = if lease.automatic.is_some() {
+        "[auto] "
+    } else {
+        ""
+    };
+    text.push_str(&format!("{age}  {mark}{}", lease.label));
     text
 }
 
@@ -838,6 +844,26 @@ mod tests {
         let text = plain(format_lease(&gpu_lease, 31_000));
         assert!(text.contains(", gpu 80%, vram 4.0 GB for 30s"), "{text}");
         assert!(!plain(format_lease(&lease(2, "s", LeaseState::Active), 0)).contains("gpu"));
+    }
+
+    #[test]
+    fn test_format_lease_marks_an_automatic_lease_before_its_label() {
+        let mut automatic = lease(1, "s", LeaseState::Active);
+        automatic.automatic = Some(allot_shared::types::AutomaticCall::new("toolu_a"));
+        let text = plain(format_lease(&automatic, 31_000));
+        assert!(text.ends_with("for 29s  [auto] cargo build"), "{text}");
+        let explicit = plain(format_lease(&lease(2, "s", LeaseState::Active), 31_000));
+        assert!(explicit.ends_with("for 29s  cargo build"), "{explicit}");
+        assert!(!explicit.contains("auto"), "{explicit}");
+    }
+
+    #[test]
+    fn test_leases_json_names_the_automatic_call_only_for_an_automatic_lease() {
+        let mut automatic = lease(1, "s", LeaseState::Active);
+        automatic.automatic = Some(allot_shared::types::AutomaticCall::new("toolu_a"));
+        let json = serde_json::to_value([automatic, lease(2, "s", LeaseState::Active)]).unwrap();
+        assert_eq!(json[0]["automatic"]["tool_use_id"], "toolu_a");
+        assert!(json[1].get("automatic").is_none(), "{json}");
     }
 
     #[test]
