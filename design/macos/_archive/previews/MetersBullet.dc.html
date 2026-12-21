@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Meters A: bullet bars</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0066cc}a:hover{color:#004c99}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace}
+.fr{flex:1;display:flex;flex-direction:column;gap:5px}
+.fr small{font-size:10px;color:#636366;font-variant-numeric:tabular-nums}
+.hd{height:40px;border-radius:14px;background:rgba(246,246,248,.75);box-shadow:0 0 0 .5px rgba(0,0,0,.12);display:flex;align-items:center;justify-content:flex-end;gap:4px;padding:0 6px}
+.g{width:26px;height:26px;border-radius:13px;flex:none}
+.on{background:#0066cc;box-shadow:inset 0 1px 0 rgba(255,255,255,.45)}
+.off{background:rgba(255,255,255,.6);box-shadow:inset 0 1px 0 #fff,inset 0 0 0 .5px rgba(0,0,0,.14)}
+.cd{height:34px;border-radius:10px;background:#ececee;display:flex;align-items:center;padding:0 10px;font-size:11px;overflow:hidden}
+h3{margin:0;font-size:12px;font-weight:600;color:#3a3a3c}
+.mt{display:grid;grid-template-columns:40px 1fr 104px;align-items:center;row-gap:12px;font-size:11px;font-variant-numeric:tabular-nums}
+.v{text-align:right;color:#636366}
+</style>
+</helmet>
+<div style="width:440px;height:330px;box-sizing:border-box;padding:24px;font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#1d1d1f;background:#e8eaee;display:flex;flex-direction:column;gap:12px">
+<h3>Resources</h3><div class="mt"><span>CPU</span><div style="position:relative;height:6px;border-radius:3px;background:rgba(0,0,0,.08)"><div style="position:absolute;left:85%;right:0;top:0;bottom:0;border-radius:0 3px 3px 0;background:repeating-linear-gradient(135deg,rgba(0,0,0,.22) 0 1.5px,rgba(0,0,0,.05) 1.5px 4px)"></div><div style="position:absolute;left:0;width:62%;top:0;bottom:0;border-radius:3px 0 0 3px;background:#1d1d1f"></div><div style="position:absolute;left:75%;top:-4px;width:2px;height:14px;border-radius:1px;background:#1d1d1f;box-shadow:0 0 0 1.5px #fff"></div></div><span class="v">62% · 12 of 16</span><span>RAM</span><div style="position:relative;height:6px;border-radius:3px;background:rgba(0,0,0,.08)"><div style="position:absolute;left:85%;right:0;top:0;bottom:0;border-radius:0 3px 3px 0;background:repeating-linear-gradient(135deg,rgba(0,0,0,.22) 0 1.5px,rgba(0,0,0,.05) 1.5px 4px)"></div><div style="position:absolute;left:0;width:48%;top:0;bottom:0;border-radius:3px 0 0 3px;background:#1d1d1f"></div><div style="position:absolute;left:48%;width:9%;top:0;bottom:0;background:#1d1d1f;opacity:.45;border-radius:0 3px 3px 0"></div><div style="position:absolute;left:70%;top:-4px;width:2px;height:14px;border-radius:1px;background:#1d1d1f;box-shadow:0 0 0 1.5px #fff"></div></div><span class="v">18.4 of 32 GB</span><span>GPU</span><div style="position:relative;height:6px;border-radius:3px;background:rgba(0,0,0,.08)"><div style="position:absolute;left:85%;right:0;top:0;bottom:0;border-radius:0 3px 3px 0;background:repeating-linear-gradient(135deg,rgba(0,0,0,.22) 0 1.5px,rgba(0,0,0,.05) 1.5px 4px)"></div><div style="position:absolute;left:0;width:12%;top:0;bottom:0;border-radius:3px 0 0 3px;background:#1d1d1f"></div><div style="position:absolute;left:80%;top:-4px;width:2px;height:14px;border-radius:1px;background:#1d1d1f;box-shadow:0 0 0 1.5px #fff"></div></div><span class="v">12%</span></div><div style="display:flex;align-items:center;gap:8px;font-size:10px;color:#636366"><svg width="44" height="16" viewBox="0 0 44 16" aria-hidden="true"><polyline points="0,12 4,11 8,12 12,9 16,8 20,9 24,6 28,7 32,5 36,6 40,4 44,5" fill="none" stroke="#1d1d1f" stroke-width="1.3"/></svg><span>CPU, last 2 min</span><span style="flex:1"></span><span>▮ used</span><span>| reserved</span><span>▨ headroom</span></div>
+  <p style="margin:0;font-size:12px;line-height:17px"><strong>A · Today's bullet bars, restyled.</strong> Used fill (GPU share lighter), a reserved tick, hatched headroom, CPU sparkline and legend; 6 pt capsules on the new card. Same reading as Windows. Weakness: the densest custom drawing to maintain.</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":440,"height":330}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

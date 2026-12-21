@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flyout host C: NSPopover that detaches</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0066cc}a:hover{color:#004c99}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace}
+.pn{position:absolute;width:250px;border-radius:16px;background:rgba(246,246,248,.7);backdrop-filter:blur(28px) saturate(1.8);-webkit-backdrop-filter:blur(28px) saturate(1.8);box-shadow:0 0 0 .5px rgba(0,0,0,.14),inset 0 0 0 .5px rgba(255,255,255,.7),0 14px 34px rgba(0,0,0,.22);padding:8px;font-size:11px}
+.cd{border-radius:10px;background:rgba(0,0,0,.045);padding:6px 8px 8px;margin-top:5px}
+.tr{height:3px;border-radius:2px;background:rgba(0,0,0,.08);margin-top:5px}
+</style>
+</helmet>
+<div style="width:600px;height:560px;position:relative;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#1d1d1f;background:#a7b8c9">
+  <div aria-hidden="true" style="position:absolute;left:-60px;top:140px;width:320px;height:320px;border-radius:50%;background:#e8a87c;filter:blur(60px);opacity:.8"></div>
+  <div aria-hidden="true" style="position:absolute;right:-40px;top:300px;width:300px;height:300px;border-radius:50%;background:#5f8fb8;filter:blur(60px);opacity:.9"></div>
+  <div style="position:relative;height:24px;display:flex;align-items:center;justify-content:flex-end;gap:16px;padding:0 14px;font-size:13px;font-weight:500;color:#fff">
+    <span style="padding:1px 6px;border-radius:6px;background:rgba(255,255,255,.28);font-size:11px">Allot</span><span>Mon 21 Dec 14:32</span>
+  </div>
+  <div aria-hidden="true" style="position:absolute;right:240px;top:30px;width:16px;height:16px;transform:rotate(45deg);background:rgba(246,246,248,.86);box-shadow:-.5px -.5px 0 rgba(0,0,0,.12)"></div>
+  <div class="pn" style="right:110px;top:37px">
+    <div style="padding:0 0 2px 4px"><strong style="font-size:12px">2 running · 1 waiting</strong></div>
+    <div class="cd"><div class="mono">cargo build --release</div><div class="tr"><div style="width:62%;height:3px;border-radius:2px;background:#0f7b0f"></div></div></div>
+    <div class="cd"><div class="mono">pnpm test</div><div class="tr"><div style="width:60%;height:3px;border-radius:2px;background:#0f7b0f"></div></div></div>
+  </div>
+  <p style="position:absolute;right:110px;top:158px;width:250px;margin:0;font-size:11px;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.4)">An arrow points at the icon. Drag the popover away and it becomes a floating window.</p>
+  <div style="position:absolute;left:40px;top:240px;width:260px;border-radius:14px;background:rgba(246,246,248,.86);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);box-shadow:0 0 0 .5px rgba(0,0,0,.18),0 16px 40px rgba(0,0,0,.25);overflow:hidden;font-size:11px">
+    <div style="height:22px;display:flex;align-items:center;gap:5px;padding:0 8px"><span style="width:9px;height:9px;border-radius:5px;background:#ff5f57"></span><span style="flex:1;text-align:center;font-size:11px;color:rgba(0,0,0,.6);margin-right:14px">Detached</span></div>
+    <div style="padding:0 8px 8px">
+      <div class="cd" style="margin-top:0"><div class="mono">cargo build --release</div><div class="tr"><div style="width:70%;height:3px;border-radius:2px;background:#0f7b0f"></div></div></div>
+    </div>
+  </div>
+  <div style="position:absolute;left:24px;right:24px;bottom:16px;background:rgba(255,255,255,.88);border-radius:12px;padding:10px 14px;font-size:12px;line-height:17px">
+    <strong>C · NSPopover with detaching</strong><br>The system draws the glass and the arrow; dragging it off gives a floating window, which replaces Pin. Stay open maps to the popover's semitransient behavior. The arrow breaks parity with the Windows flyout's look.
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":600,"height":560}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

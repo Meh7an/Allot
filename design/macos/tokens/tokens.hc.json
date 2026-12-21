@@ -1,0 +1,121 @@
+{
+  "$description": "Increase Contrast (light) overrides; Increase Contrast dark keeps tokens.dark.json values with the border overrides below. Muted text becomes default text, borders solid.",
+  "semantic": {
+    "fg": {
+      "muted": {
+        "$type": "color",
+        "$value": "{color.ink.900}"
+      }
+    },
+    "surface": {
+      "card": {
+        "$type": "color",
+        "$value": "{color.white}"
+      }
+    },
+    "border": {
+      "card": {
+        "$type": "color",
+        "$value": "{color.ink.900}"
+      },
+      "separator": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "alpha": 0.5,
+          "hex": "#000000"
+        }
+      },
+      "queue-tile": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "alpha": 0.7,
+          "hex": "#000000"
+        }
+      }
+    },
+    "track": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "alpha": 0.3,
+        "hex": "#000000"
+      }
+    },
+    "hatch": {
+      "line": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "alpha": 0.6,
+          "hex": "#000000"
+        }
+      }
+    },
+    "status": {
+      "running": {
+        "$type": "color",
+        "$value": "{color.green.800}"
+      },
+      "waiting": {
+        "$type": "color",
+        "$value": "{color.amber.900}"
+      },
+      "benchmark": {
+        "$type": "color",
+        "$value": "{color.purple.800}"
+      },
+      "danger": {
+        "$type": "color",
+        "$value": "{color.red.800}"
+      }
+    },
+    "step": {
+      "upcoming": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "alpha": 0.3,
+          "hex": "#000000"
+        }
+      }
+    }
+  },
+  "size": {
+    "border": {
+      "hc": {
+        "$type": "dimension",
+        "$value": {
+          "value": 1.5,
+          "unit": "px"
+        }
+      }
+    }
+  }
+}

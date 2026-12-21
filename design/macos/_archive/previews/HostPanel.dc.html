@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flyout host A: Allot's own glass panel</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0066cc}a:hover{color:#004c99}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace}
+.pn{position:absolute;width:250px;border-radius:16px;background:rgba(246,246,248,.7);backdrop-filter:blur(28px) saturate(1.8);-webkit-backdrop-filter:blur(28px) saturate(1.8);box-shadow:0 0 0 .5px rgba(0,0,0,.14),inset 0 0 0 .5px rgba(255,255,255,.7),0 14px 34px rgba(0,0,0,.22);padding:8px;font-size:11px}
+.cd{border-radius:10px;background:rgba(0,0,0,.045);padding:6px 8px 8px;margin-top:5px}
+.tr{height:3px;border-radius:2px;background:rgba(0,0,0,.08);margin-top:5px}
+.ib{width:22px;height:22px;border:0;border-radius:11px;background:transparent;display:flex;align-items:center;justify-content:center;padding:0;color:#1d1d1f}
+.ib:focus-visible{outline:3px solid rgba(0,102,204,.5)}
+</style>
+</helmet>
+<div style="width:600px;height:560px;position:relative;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#1d1d1f;background:#a7b8c9">
+  <div aria-hidden="true" style="position:absolute;left:-60px;top:140px;width:320px;height:320px;border-radius:50%;background:#e8a87c;filter:blur(60px);opacity:.8"></div>
+  <div aria-hidden="true" style="position:absolute;right:-40px;top:300px;width:300px;height:300px;border-radius:50%;background:#5f8fb8;filter:blur(60px);opacity:.9"></div>
+  <div style="position:relative;height:24px;display:flex;align-items:center;justify-content:flex-end;gap:16px;padding:0 14px;font-size:13px;font-weight:500;color:#fff">
+    <span style="padding:1px 6px;border-radius:6px;background:rgba(255,255,255,.28);font-size:11px">Allot</span><span>Mon 21 Dec 14:32</span>
+  </div>
+  <div class="pn" style="right:96px;top:30px">
+    <div style="display:flex;align-items:center;gap:6px;padding:0 0 2px 4px"><strong style="flex:1;font-size:12px">2 running · 1 waiting</strong>
+      <button class="ib" aria-label="Unpin" style="background:#0066cc;color:#fff"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15 3l6 6-3 1-4 4 1 5-2 2-4-4-5 5-1-1 5-5-4-4 2-2 5 1 4-4z"/></svg></button>
+      <button class="ib" aria-label="Stay open" style="background:#0066cc;color:#fff"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></button>
+    </div>
+    <div class="cd"><div class="mono">cargo build --release</div><div class="tr"><div style="width:62%;height:3px;border-radius:2px;background:#0f7b0f"></div></div></div>
+    <div class="cd"><div class="mono">pnpm test</div><div class="tr"><div style="width:60%;height:3px;border-radius:2px;background:#0f7b0f"></div></div></div>
+  </div>
+  <p style="position:absolute;right:96px;top:162px;width:250px;margin:0;font-size:11px;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.4)">Opens 6 pt under the icon. Stay open keeps it; Pin lets you drag it anywhere.</p>
+  <div class="pn" style="left:40px;top:250px;opacity:.92">
+    <div style="display:flex;align-items:center;gap:6px;padding:0 0 2px 4px"><strong style="flex:1;font-size:12px">2 running · 1 waiting</strong><span style="font-size:10px;color:rgba(0,0,0,.6)">Pinned</span></div>
+    <div class="cd"><div class="mono">cargo build --release</div><div class="tr"><div style="width:70%;height:3px;border-radius:2px;background:#0f7b0f"></div></div></div>
+  </div>
+  <svg aria-hidden="true" width="200" height="120" style="position:absolute;left:200px;top:150px" viewBox="0 0 200 120"><path d="M190 10 C150 40 90 60 40 105" fill="none" stroke="#fff" stroke-width="1.5" stroke-dasharray="5 4"/><path d="M40 105 l10 -2 -4 -8z" fill="#fff"/></svg>
+  <div style="position:absolute;left:24px;right:24px;bottom:16px;background:rgba(255,255,255,.88);border-radius:12px;padding:10px 14px;font-size:12px;line-height:17px">
+    <strong>A · Allot's own panel, glass from macOS 26 APIs</strong><br>Keeps today's NSPanel: placement, light dismiss, Stay open, Pin and drag, height that follows content, scroll to a notification's row. Glass comes from NSGlassEffectView (fallback: today's popover material).
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":600,"height":560}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

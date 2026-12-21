@@ -1,0 +1,557 @@
+# Decision log for the Allot macOS redesign (design-wizard). Append-only; only "status" may change.
+# Canvas: https://claude.ai/artifact/L1tDAwLhZS9sDwu4GxrZun
+
+project: "Allot for macOS redesign"
+skill_version: 1.0.0
+records:
+  - id: D001
+    stage: S0
+    title: Intake and context scan
+    question: "Brief prefilled from the coordinator's task and a read-only scan of apps/macos, design/settings and plan/design handoff"
+    axis: null
+    options: []
+    recommended: null
+    choice: brief
+    modules: []
+    values: ["stack=SwiftUI views in AppKit hosts (NSPanel, NSWindow, NSTabViewController), AllotKit package, Swift 6.0, xcodegen", "host=claude-code with a Design canvas for previews", "platforms=macos", "min_os_today=14.0", "languages=en (assumed)", "brand_system=Allot tokens (Theme/Tokens.swift, plan/design handoff flyout, design/settings/DESIGN.md); GrouPN DESIGN.md as the method reference", "design_system_artifact=none (Mehran: Allot's own)", "parity=every piece of information and action of today's Mac app stays; Windows, GNOME, KDE out of scope", "current_os=macOS 27 Golden Gate shipped autumn 2026; Liquid Glass since 26"]
+    reason: "Mehran started the run with the brief as given; no correction."
+    decided_by: user
+    door: two-way
+    depends_on: []
+    constrains: [S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15, S16, S17, S18, S19, S20]
+    revisit_if: "The audience, platforms or the parity rule change."
+    status: active
+    supersedes: null
+    date: 2026-12-21
+  - id: D002
+    stage: S1
+    title: Product framing and primary job
+    question: "Fixed by the brief, not asked"
+    axis: scope breadth
+    options: []
+    recommended: null
+    choice: frame.glance-and-stop
+    modules: []
+    values: ["job=When a Claude session runs heavy jobs, I want to see at a glance what runs and waits, so I can stop or remove one", "audience=developers running several Claude sessions on one Mac (expert)", "activation=first session connects and a job appears"]
+    reason: "The brief names one job and one audience; the redesign keeps today's scope."
+    decided_by: auto
+    door: one-way
+    depends_on: [D001]
+    constrains: [S4, S5, S6, S7, S17]
+    revisit_if: "Allot gains a second primary job on the Mac."
+    status: active
+    supersedes: null
+    date: 2026-12-21
+  - id: D003
+    stage: S2
+    title: Platform and surface strategy
+    question: "What does latest Fluent mean for Allot on the Mac?"
+    axis: native fidelity vs brand uniformity
+    options: [platform.desktop-pro+platform.multi-platform, platform.cross-brand-uniform, custom.apple-pure]
+    recommended: platform.desktop-pro+platform.multi-platform
+    choice: platform.desktop-pro+platform.multi-platform
+    modules: [platform.desktop-pro, platform.multi-platform]
+    values: ["approach=GrouPN: Allot's Fluent 2 content layer (state colors, job cards, calm spacing, 4 pt grid) on native macOS controls, window, SF Symbols and system type", "liquid_glass=macOS 26 and 27 APIs behind #available(macOS 26, *)", "min_os=14.0 (unchanged); material and bordered fallback on 14 and 15", "fallback_strategy=custom.apple-pure", "macos27=follow Golden Gate defaults: user glass opacity, consistent radii, menu item symbol images hidden by default", "units=pt", "hit_floor=24pt hit area, 28pt default control"]
+    reason: "Mehran picked A and locked it; keeps the Windows panel's meaning with a native Tahoe and Golden Gate feel, as in GrouPN. Stay on 14 so no user loses updates."
+    decided_by: user
+    door: one-way
+    depends_on: [D001]
+    constrains: [S6, S7, S11, S12, S13, S14, S15, S16, S19]
+    revisit_if: "Allot drops macOS 14 or 15, or Apple changes the Liquid Glass APIs in macOS 28."
+    status: active
+    supersedes: null
+    date: 2026-12-21
+  - id: D004
+    stage: S3
+    title: Accessibility and inclusion level
+    question: "Which accessibility level should every Allot Mac screen meet?"
+    axis: strictness
+    options: [a11y.aa, a11y.aa-plus, a11y.aaa]
+    recommended: a11y.aa-plus
+    choice: a11y.aa-plus
+    modules: [a11y.aa-plus]
+    values: ["level=aa-plus", "apca=advisory", "high_contrast_theme=yes (Increase Contrast light and dark)", "reduce_transparency=glass becomes opaque", "text_on_glass=never; text sits on a card", "reduce_motion=crossfade only", "known_failures=waiting amber #9d5d00 4.45:1 and subtle #8a8a8a 2.93:1 on light card; fix at S10"]
+    reason: "Mehran's pick; macOS 27 lets users make glass fully clear, and the app already ships Increase Contrast colors."
+    decided_by: user
+    door: one-way
+    depends_on: [D001]
+    constrains: [S10, S11, S12, S13, S15, S16, S18]
+    revisit_if: "A regulated market or an older audience is added."
+    status: active
+    supersedes: null
+    date: 2026-12-21
+  - id: D005
+    stage: S4
+    title: Scope and feature layers
+    question: "Fixed by the brief, not asked"
+    axis: null
+    options: []
+    recommended: null
+    choice: scope.parity
+    modules: []
+    values: ["scope=every surface, piece of information and action of today's Mac app; no feature added or removed", "layers=as today: jobs and resources in the panel (L0), More options and right-click menu (L1), Settings pages with Advanced groups (L2)"]
+    reason: "The brief requires feature parity with today and with the other panels."
+    decided_by: auto
+    door: one-way
+    depends_on: [D001, D002]
+    constrains: [S5, S6, S7, S8]
+    revisit_if: "A feature is added to or removed from Allot's panels."
+    status: active
+    supersedes: null
+    date: 2026-12-21
+  - id: D006
+    stage: S5
+    title: Core flow
+    question: "Fixed by the brief, not asked"
+    axis: null
+    options: []
+    recommended: null
+    choice: skipped
+    modules: []
+    values: ["flows=unchanged: open panel, read, Kill with two-step confirm, Remove, Stay open, Pin; first-run card; Settings apply model D2 of design/settings"]
+    reason: "A restyle keeps today's flows; no flow is in question."
+    decided_by: auto
+    door: two-way
+    depends_on: [D001, D002, D005]
+    constrains: [S6, S7]
+    revisit_if: "A flow changes in the core or another panel."
+    status: active
+    supersedes: null
+    date: 2026-12-21
+  - id: D007
+    stage: S6
+    title: Information architecture and navigation
+    question: "Who hosts the flyout, and how does the Settings window navigate its 7 pages?"
+    axis: who owns the window (Allot vs system); tabs vs sidebar
+    options: [custom.own-glass-panel, custom.menubarextra-window, custom.detaching-popover, nav.toolbar-tabs, nav.sidebar]
+    recommended: custom.own-glass-panel
+    choice: custom.own-glass-panel
+    modules: [nav.sidebar]
+    values: ["flyout=keep NSPanel (AllotPanel, PanelController): placement, light dismiss, Stay open, Pin and drag, content height, scroll to row; glass from NSGlassEffectView on 26+, NSVisualEffectView popover material on 14 and 15", "flyout_fallback=custom.detaching-popover", "settings=sidebar with the 7 pages in D3 order (Panel, Admission, Sizes, Commands, Benchmarks, Leases, Service); content is one grouped Form per page", "settings_supersedes=design/settings/DESIGN.md D8 (toolbar tabs) on macOS only", "settings_fallback=nav.toolbar-tabs", "settings_recommended=nav.toolbar-tabs (Mehran chose the sidebar)"]
+    reason: "Mehran picked the own panel (keeps Stay open and Pin without a new dependency) and a sidebar for Settings (room to grow, System Settings feel, edge to edge on macOS 27)."
+    decided_by: user
+    door: one-way
+    depends_on: [D001, D003, D005, D006]
+    constrains: [S7, S8, S16]
+    revisit_if: "Apple adds detach or pin to MenuBarExtra, or Settings drops below 5 pages."
+    status: superseded
+    supersedes: null
+    date: 2026-12-21
+  - id: D008
+    stage: S7
+    title: Key screens and layouts (flyout)
+    question: "How should the flyout lay out jobs?"
+    axis: hierarchy and density
+    options: [custom.card-per-job, custom.list-per-state, custom.card-per-session]
+    recommended: custom.card-per-job
+    choice: custom.card-per-job
+    modules: []
+    values: ["flyout=one card per job grouped by state (Benchmark, Running, Waiting, then Idle line and Recently finished), session strip on each card, Resources docked at the bottom", "settings_page=grouped Form per page inside the S6 sidebar, row anatomy from design/settings/DESIGN.md section 3 (label, help, key, live sentence)", "menus=native NSMenu for the right-click menu and More options"]
+    reason: "Mehran's pick; same grouping as the Windows, GNOME and KDE panels."
+    decided_by: user
+    door: two-way
+    depends_on: [D002, D003, D005, D006, D007]
+    constrains: [S8, S12, S20]
+    revisit_if: "Users routinely run more jobs than fit in 640 pt."
+    status: superseded
+    supersedes: null
+    date: 2026-12-21
+  - id: D009
+    stage: S8
+    title: Disclosure strategy
+    question: "Fixed by the existing design, not asked"
+    axis: minimal vs power-forward
+    options: []
+    recommended: null
+    choice: disclosure.balanced
+    modules: []
+    values: ["L0=jobs, state, Kill and Remove, resources in the flyout", "L1=More options menu (Meters, Notifications, Settings, service, logs) and the right-click menu", "L2=Settings pages; rarely changed keys under an Advanced group last on their page (design/settings D11)"]
+    reason: "Today's layers already match an expert audience; parity keeps them."
+    decided_by: auto
+    door: two-way
+    depends_on: [D005, D007, D008]
+    constrains: [S16, S17]
+    revisit_if: "A new setting or panel action is added."
+    status: superseded
+    supersedes: null
+    date: 2026-12-21
+  - id: D010
+    stage: S9
+    title: Style direction
+    question: "Fixed by S2, not asked"
+    axis: null
+    options: []
+    recommended: null
+    choice: style.fluent-2
+    modules: [style.fluent-2]
+    values: ["base=Fluent 2 content layer per OS (as GrouPN)", "chrome=native macOS 26 and 27; Liquid Glass where the system or S13 puts it", "boldness=low variance, high craft (product surface)", "signature=the job card's state bar and the Allot mark's bars"]
+    reason: "S2 locked the GrouPN approach; Allot's existing tokens are the content layer."
+    decided_by: auto
+    door: two-way
+    depends_on: [D003, D004]
+    constrains: [S10, S11, S12, S13, S14, S15, S17, S18]
+    revisit_if: "S2 changes."
+    status: active
+    supersedes: null
+    date: 2026-12-21
+  - id: D011
+    stage: S10
+    title: Color
+    question: "How should the system accent relate to Allot's colors?"
+    axis: accent ownership (system, neutral, fixed brand)
+    options: [custom.accent-on-controls, custom.neutral-ink, custom.fixed-allot-blue]
+    recommended: custom.accent-on-controls
+    choice: custom.accent-on-controls
+    modules: [color.tonal-brand]
+    values: ["accent=system accent (Color.accentColor) on on-state toggles (Stay open, Pin), the update banner and button, switches, selection, focus", "state_never_accent=yes", "running=#0f7b0f/#6ccb5f/HC #005a00", "waiting=#8a5300 (was #9d5d00, 4.45:1 failed)/#fce100/HC #6b4000", "benchmark=#6f3fb0/#c9a8f0/HC #5a2d96", "danger=#c42b1c/#ff99a4/HC #a01f12", "subtle=#636366 (was #8a8a8a, 2.93:1 failed)/#9a9a9a/HC ink", "theme=light+dark+increase-contrast light and dark"]
+    reason: "Mehran's pick; native, follows the user's accent, while state keeps Allot's hues as in GrouPN."
+    decided_by: user
+    door: two-way
+    depends_on: [D004, D010]
+    constrains: [S13, S18]
+    revisit_if: "Users report a red or orange accent reading as an error."
+    status: active
+    supersedes: null
+    date: 2026-12-21
+  - id: D012
+    stage: S11
+    title: Typography
+    question: "Type roles and the Text Size setting?"
+    axis: native roles vs handoff sizes vs system only
+    options: [custom.apple-styles-scaled, custom.handoff-sizes, custom.apple-styles-only]
+    recommended: custom.apple-styles-scaled
+    choice: custom.apple-styles-scaled
+    modules: []
+    values: ["font=system (SF Pro), SF Mono for commands, IDs and keys", "roles=headline 13 semibold (summary), callout 12 mono (command), subheadline 11 (detail, strip, headings semibold), caption 10 (key names, tile initials fixed 9)", "settings_roles=title 15 semibold, body 13, callout 12, caption 10 (as SettingsFont today)", "scale=Text Size Default 1.0, Large 1.18, Larger 1.35 multiplies every role through one helper for panel and Settings", "numbers=tabular figures for times, sizes and counts"]
+    reason: "Mehran's pick; Mac-native sizes, keeps the Text Size setting for parity."
+    decided_by: user
+    door: two-way
+    depends_on: [D003, D004, D010]
+    constrains: [S12, S14, S18]
+    revisit_if: "macOS gains system text scaling for third-party SwiftUI apps."
+    status: active
+    supersedes: null
+    date: 2026-12-21
+  - id: D013
+    stage: S12
+    title: Spacing and density
+    question: "Fixed by the existing tokens, not asked"
+    axis: null
+    options: []
+    recommended: null
+    choice: layout.calm
+    modules: [layout.calm]
+    values: ["grid=4 pt", "panel_width=360", "panel_max_height=640", "panel_padding=10", "card_padding=8 12 10", "row_gap=6", "header_buttons=28 pt", "settings_window=700 x 470 min, sidebar 180"]
+    reason: "Today's handoff spacing already is calm on a 4 pt grid; S7 kept the card layout."
+    decided_by: auto
+    door: two-way
+    depends_on: [D008, D012]
+    constrains: [S13, S16]
+    revisit_if: "Text Size Larger makes cards overflow."
+    status: superseded
+    supersedes: null
+    date: 2026-12-21
+  - id: D014
+    stage: S13
+    title: Radius and depth (Liquid Glass amount)
+    question: "How much Liquid Glass on macOS 26 and 27?"
+    axis: amount of glass
+    options: [depth.platform-glass, custom.glass-frame-and-controls, custom.no-glass]
+    recommended: depth.platform-glass
+    choice: custom.glass-frame-and-controls
+    modules: [depth.platform-glass]
+    values: ["frame=NSGlassEffectView behind the panel; Settings sidebar and toolbar as the system draws them", "controls=header buttons (Pin, Stay open, More options) .buttonStyle(.glass), on state .glassProminent tinted with the system accent, inside one GlassEffectContainer so they merge and Pin morphs out of Stay open (glassEffectID)", "content=cards, chips, meters and banners never glass; cards near-solid (white 62% light) so text never sits on clear glass", "fallback_14_15=NSVisualEffectView popover material, bordered header buttons, accent fill when on", "reduce_transparency=opaque window and buttons", "radii=panel 18, card 12, chip 9 (capsule), button 14 (circle), banner 12, settings group 10; inner = outer minus padding", "shadows=system only; no custom shadows on content"]
+    reason: "Mehran chose glass buttons too (the GrouPN code look); one container limits glass on glass to a single merged layer."
+    decided_by: user
+    door: two-way
+    depends_on: [D003, D004, D011, D013]
+    constrains: [S16]
+    revisit_if: "Header legibility fails on clear glass in macOS 27, or Apple changes the glass button styles."
+    status: superseded
+    supersedes: null
+    date: 2026-12-21
+  - id: D015
+    stage: S14
+    title: Iconography and the menu bar mark
+    question: "How should the menu bar mark show state?"
+    axis: information in the mark
+    options: [custom.mark-shape, custom.mark-count, custom.mark-load]
+    recommended: custom.mark-shape
+    choice: custom.mark-shape
+    modules: []
+    values: ["icons=SF Symbols everywhere else (no custom icon set)", "mark=template images MenuBarIdle, MenuBarBusy, MenuBarQueued, MenuBarBenchmark, MenuBarDown from assets/brand/build.py; idle 40% alpha, busy solid, queued ring badge, benchmark clock badge, down 40% alpha with cross badge; badges knocked out of the bars", "menus=follow macOS 27: menu item symbol images hidden by default except Settings and system items", "imagery=none"]
+    reason: "Mehran's pick; monochrome template adapts to every menu bar and carries state by shape."
+    decided_by: user
+    door: two-way
+    depends_on: [D003, D010, D012]
+    constrains: [S16]
+    revisit_if: "Users ask for counts in the menu bar."
+    status: active
+    supersedes: null
+    date: 2026-12-21
+  - id: D016
+    stage: S15
+    title: Motion
+    question: "Which motion approach?"
+    axis: amount of motion
+    options: [motion.b-calm, custom.springy, custom.minimal]
+    recommended: motion.b-calm
+    choice: motion.b-calm
+    modules: [motion.b-calm]
+    values: ["pin_reveal=glass morph out of Stay open (glassEffectID in one GlassEffectContainer) on 26+; width 0 to 32 over 200 ms cubic-bezier(.1,.9,.2,1) with 150 ms fade on 14 and 15", "panel_open=167 ms fade with 8 pt rise (today)", "card_leave=hold 4 s, collapse height and opacity over 240 ms cubic-bezier(.4,0,.2,1)", "bars=linear glide 900 ms per tick; benchmark steps 700 ms; resources fill 600 ms", "reduce_motion=no rise, no morph, no glide: instant swap or 150 ms crossfade", "no_motion_on=Kill, Remove, menu actions, keyboard navigation"]
+    reason: "Mehran's pick; motion only on state changes, as in today's handoff and GrouPN."
+    decided_by: user
+    door: two-way
+    depends_on: [D003, D004, D010]
+    constrains: [S16, S18]
+    revisit_if: "Users miss jobs leaving the list."
+    status: active
+    supersedes: null
+    date: 2026-12-21
+  - id: D017
+    stage: S16
+    title: Components and states
+    question: "How should the Resources meters look (everything else native)?"
+    axis: custom vs native
+    options: [custom.bullet-bars, custom.native-gauge, custom.stacked-bars]
+    recommended: custom.bullet-bars
+    choice: custom.bullet-bars
+    modules: [components.native]
+    values: ["native=buttons, toggles, menus (NSMenu), switches, Form(.grouped), List sidebar, Table, sheets, NSAlert, UNUserNotification, text fields, steppers, pickers", "custom_kept=job card, session strip, class chip, Auto chip, Benchmark chip, process tile, Kill two-step confirm, Remove, state edge bar (GlidingFill), benchmark stepper, Resources bullet bars, drive rows, CPU sparkline, legend, menu bar mark, service and update banners, first-run card, undo toast", "meters=6 pt capsule track, hatched headroom, used fill with GPU share at 45%, 2 x 14 reserved tick with a surface ring"]
+    reason: "Mehran's pick; keeps the Windows reading of used against reserved."
+    decided_by: user
+    door: one-way
+    depends_on: [D007, D009, D013, D014, D015, D016]
+    constrains: [S20]
+    revisit_if: "A native control gains a reserved marker, or the meters prove hard to maintain."
+    status: superseded
+    supersedes: null
+    date: 2026-12-21
+  - id: D018
+    stage: S17
+    title: Copy voice
+    question: "Fixed by design/settings/DESIGN.md section 12 and the flyout handoff, not asked"
+    axis: null
+    options: []
+    recommended: null
+    choice: voice.plain
+    modules: [voice.plain]
+    values: ["case=title case for Mac buttons and menu items, sentence case for labels, help and body", "strings=keep today's panel strings (AllotKit view models) word for word unless a rule below changes them", "no_new_copy=a restyle adds no new strings except accessibility labels for glass buttons"]
+    reason: "The copy already follows the approved rules; parity keeps the words."
+    decided_by: auto
+    door: two-way
+    depends_on: [D009, D010]
+    constrains: [S20]
+    revisit_if: "A string changes in another panel."
+    status: superseded
+    supersedes: null
+    date: 2026-12-21
+  - id: D019
+    stage: S18
+    title: Data visualization
+    question: "Fixed by S16, not asked"
+    axis: null
+    options: []
+    recommended: null
+    choice: chart.bullet-and-sparkline
+    modules: []
+    values: ["charts=bullet bars (used, reserved, headroom) and a 24-sample CPU sparkline", "honesty=bars start at zero; sparkline y range fixed 0 to 100%", "alternative=each meter's accessibility value states used, reserved and kept free in words; the header summary repeats the numbers"]
+    reason: "The only charts are the meters chosen at S16."
+    decided_by: auto
+    door: two-way
+    depends_on: [D011, D012, D016]
+    constrains: [S20]
+    revisit_if: "A history chart is added."
+    status: active
+    supersedes: null
+    date: 2026-12-21
+  - id: D020
+    stage: S19
+    title: Handoff format
+    question: "Fixed by the brief, not asked"
+    axis: null
+    options: []
+    recommended: null
+    choice: handoff.code-first
+    modules: []
+    values: ["handoff=design/macos/DESIGN.md with tokens, components, per-screen specs, macOS 26 API mapping with fallbacks and a per-file change list for apps/macos", "screens=Design canvas (claude.ai artifact) plus the .dc.html sources in design/macos/screens", "tokens=design/macos/tokens/tokens.json (DTCG) mapped to Tokens.swift"]
+    reason: "The code session plans milestones from the repository."
+    decided_by: auto
+    door: two-way
+    depends_on: [D003]
+    constrains: [S20]
+    revisit_if: "The code session needs another format."
+    status: active
+    supersedes: null
+    date: 2026-12-21
+  - id: D021
+    stage: S6
+    title: Information architecture and navigation
+    question: "Who hosts the flyout, and how does the Settings window navigate its 7 pages?"
+    axis: who owns the window (Allot vs system); tabs vs sidebar
+    options: [custom.own-glass-panel, custom.menubarextra-window, custom.detaching-popover, nav.toolbar-tabs, nav.sidebar-content]
+    recommended: custom.own-glass-panel
+    choice: custom.own-glass-panel
+    modules: [nav.sidebar-content]
+    values: ["flyout=keep NSPanel (AllotPanel, PanelController): placement, light dismiss, Stay open, Pin and drag, content height, scroll to row; glass from NSGlassEffectView on 26+, NSVisualEffectView popover material on 14 and 15", "flyout_fallback=custom.detaching-popover", "settings=sidebar with the 7 pages in D3 order (Panel, Admission, Sizes, Commands, Benchmarks, Leases, Service); content is one grouped Form per page", "settings_supersedes=design/settings/DESIGN.md D8 (toolbar tabs) on macOS only", "settings_fallback=nav.toolbar-tabs", "settings_recommended=nav.toolbar-tabs (Mehran chose the sidebar)"]
+    reason: "Corrects the module id of D007 (nav.sidebar-content); Mehran picked the own panel (keeps Stay open and Pin without a new dependency) and a sidebar for Settings (room to grow, System Settings feel, edge to edge on macOS 27)."
+    decided_by: user
+    door: one-way
+    depends_on: [D001, D003, D005, D006]
+    constrains: [S7, S8, S16]
+    revisit_if: "Apple adds detach or pin to MenuBarExtra, or Settings drops below 5 pages."
+    status: active
+    supersedes: D007
+    date: 2026-12-21
+  - id: D022
+    stage: S20
+    title: Build, verify and lock
+    question: "No question; fix-or-accept after checks"
+    axis: null
+    options: []
+    recommended: null
+    choice: locked
+    modules: []
+    values: ["checks=contrast (63 pairs, 0 fail after fixes), lint_ui (0 errors, 19 warnings justified), copy_lint on 184 extracted strings (annotation captions fixed; product strings unchanged per D018), render check of all 8 boards in the built-in browser, separate evaluator (Sonnet, rubric), check_spec", "fixes=muted #5c5c60, running #0a700a, danger text #b8281a, dark muted #aeaeb2 for worst-case glass; concentric radii panel 22 and fallback 18; no opacity on ended or last-known text; solid focus ring; legend swatches; process icon instead of initials; 24 pt hit areas; consistent sample data; command text shrinks so actions stay inside cards", "exceptions=10 and 11 pt native macOS text sizes; extra radii and shadows from native chrome stand-ins in mockups", "not_run=screenshots at web widths (fixed-size desktop boards); keyboard and VoiceOver run (static mockups; for the code session)", "evaluator_followups_not_applied=copy changes to existing app strings (unchecked, Show, Idle line wording, percent spacing, mixed time formats), Remove without confirm, missing failed-job and failed-update states: out of scope by the parity and copy rules; listed in DESIGN.md"]
+    reason: "Mehran asked for the design to be finalized, checked against the floor and handed off."
+    decided_by: user
+    door: two-way
+    depends_on: [D008, D017, D018, D019, D020]
+    constrains: []
+    revisit_if: "A later change mode run reopens any stage."
+    status: superseded
+    supersedes: null
+    date: 2026-12-21
+  - id: D023
+    stage: S7
+    title: Key screens and layouts (flyout)
+    question: "How should the flyout lay out jobs?"
+    axis: hierarchy and density
+    options: [custom.card-per-job, custom.list-per-state, custom.card-per-session]
+    recommended: custom.card-per-job
+    choice: custom.card-per-job
+    modules: []
+    values: ["flyout=one card per job grouped by state (Benchmark, Running, Waiting, then Idle line and Recently finished), session strip on each card, Resources docked at the bottom", "settings_page=grouped Form per page inside the S6 sidebar, row anatomy from design/settings/DESIGN.md section 3 (label, help, key, live sentence)", "menus=native NSMenu for the right-click menu and More options"]
+    reason: "Kept after change D021 (module id fix). Mehran's pick; same grouping as the Windows, GNOME and KDE panels."
+    decided_by: auto
+    door: two-way
+    depends_on: [D002, D003, D005, D006, D021]
+    constrains: [S8, S12, S20]
+    revisit_if: "Users routinely run more jobs than fit in 640 pt."
+    status: active
+    supersedes: D008
+    date: 2026-12-21
+  - id: D024
+    stage: S8
+    title: Disclosure strategy
+    question: "Fixed by the existing design, not asked"
+    axis: minimal vs power-forward
+    options: []
+    recommended: null
+    choice: disclosure.balanced
+    modules: []
+    values: ["L0=jobs, state, Kill and Remove, resources in the flyout", "L1=More options menu (Meters, Notifications, Settings, service, logs) and the right-click menu", "L2=Settings pages; rarely changed keys under an Advanced group last on their page (design/settings D11)"]
+    reason: "Kept after change D021 (module id fix). Today's layers already match an expert audience; parity keeps them."
+    decided_by: auto
+    door: two-way
+    depends_on: [D005, D021, D023]
+    constrains: [S16, S17]
+    revisit_if: "A new setting or panel action is added."
+    status: active
+    supersedes: D009
+    date: 2026-12-21
+  - id: D025
+    stage: S12
+    title: Spacing and density
+    question: "Fixed by the existing tokens, not asked"
+    axis: null
+    options: []
+    recommended: null
+    choice: layout.calm
+    modules: [layout.calm]
+    values: ["grid=4 pt", "panel_width=360", "panel_max_height=640", "panel_padding=10", "card_padding=8 12 10", "row_gap=6", "header_buttons=28 pt", "settings_window=700 x 470 min, sidebar 180"]
+    reason: "Kept after change D021 (module id fix). Today's handoff spacing already is calm on a 4 pt grid; S7 kept the card layout."
+    decided_by: auto
+    door: two-way
+    depends_on: [D023, D012]
+    constrains: [S13, S16]
+    revisit_if: "Text Size Larger makes cards overflow."
+    status: active
+    supersedes: D013
+    date: 2026-12-21
+  - id: D026
+    stage: S13
+    title: Radius and depth (Liquid Glass amount)
+    question: "How much Liquid Glass on macOS 26 and 27?"
+    axis: amount of glass
+    options: [depth.platform-glass, custom.glass-frame-and-controls, custom.no-glass]
+    recommended: depth.platform-glass
+    choice: custom.glass-frame-and-controls
+    modules: [depth.platform-glass]
+    values: ["frame=NSGlassEffectView behind the panel; Settings sidebar and toolbar as the system draws them", "controls=header buttons (Pin, Stay open, More options) .buttonStyle(.glass), on state .glassProminent tinted with the system accent, inside one GlassEffectContainer so they merge and Pin morphs out of Stay open (glassEffectID)", "content=cards, chips, meters and banners never glass; cards near-solid (white 62% light) so text never sits on clear glass", "fallback_14_15=NSVisualEffectView popover material, bordered header buttons, accent fill when on", "reduce_transparency=opaque window and buttons", "radii=panel 18, card 12, chip 9 (capsule), button 14 (circle), banner 12, settings group 10; inner = outer minus padding", "shadows=system only; no custom shadows on content"]
+    reason: "Kept after change D021 (module id fix). Mehran chose glass buttons too (the GrouPN code look); one container limits glass on glass to a single merged layer."
+    decided_by: auto
+    door: two-way
+    depends_on: [D003, D004, D011, D025]
+    constrains: [S16]
+    revisit_if: "Header legibility fails on clear glass in macOS 27, or Apple changes the glass button styles."
+    status: active
+    supersedes: D014
+    date: 2026-12-21
+  - id: D027
+    stage: S16
+    title: Components and states
+    question: "How should the Resources meters look (everything else native)?"
+    axis: custom vs native
+    options: [custom.bullet-bars, custom.native-gauge, custom.stacked-bars]
+    recommended: custom.bullet-bars
+    choice: custom.bullet-bars
+    modules: [components.native]
+    values: ["native=buttons, toggles, menus (NSMenu), switches, Form(.grouped), List sidebar, Table, sheets, NSAlert, UNUserNotification, text fields, steppers, pickers", "custom_kept=job card, session strip, class chip, Auto chip, Benchmark chip, process tile, Kill two-step confirm, Remove, state edge bar (GlidingFill), benchmark stepper, Resources bullet bars, drive rows, CPU sparkline, legend, menu bar mark, service and update banners, first-run card, undo toast", "meters=6 pt capsule track, hatched headroom, used fill with GPU share at 45%, 2 x 14 reserved tick with a surface ring"]
+    reason: "Kept after change D021 (module id fix). Mehran's pick; keeps the Windows reading of used against reserved."
+    decided_by: auto
+    door: one-way
+    depends_on: [D021, D024, D025, D026, D015, D016]
+    constrains: [S20]
+    revisit_if: "A native control gains a reserved marker, or the meters prove hard to maintain."
+    status: active
+    supersedes: D017
+    date: 2026-12-21
+  - id: D028
+    stage: S17
+    title: Copy voice
+    question: "Fixed by design/settings/DESIGN.md section 12 and the flyout handoff, not asked"
+    axis: null
+    options: []
+    recommended: null
+    choice: voice.plain
+    modules: [voice.plain]
+    values: ["case=title case for Mac buttons and menu items, sentence case for labels, help and body", "strings=keep today's panel strings (AllotKit view models) word for word unless a rule below changes them", "no_new_copy=a restyle adds no new strings except accessibility labels for glass buttons"]
+    reason: "Kept after change D021 (module id fix). The copy already follows the approved rules; parity keeps the words."
+    decided_by: auto
+    door: two-way
+    depends_on: [D024, D010]
+    constrains: [S20]
+    revisit_if: "A string changes in another panel."
+    status: active
+    supersedes: D018
+    date: 2026-12-21
+  - id: D029
+    stage: S20
+    title: Build, verify and lock
+    question: "No question; fix-or-accept after checks"
+    axis: null
+    options: []
+    recommended: null
+    choice: locked
+    modules: []
+    values: ["checks=contrast (63 pairs, 0 fail after fixes), lint_ui (0 errors, 19 warnings justified), copy_lint on 184 extracted strings (annotation captions fixed; product strings unchanged per D018), render check of all 8 boards in the built-in browser, separate evaluator (Sonnet, rubric), check_spec", "fixes=muted #5c5c60, running #0a700a, danger text #b8281a, dark muted #aeaeb2 for worst-case glass; concentric radii panel 22 and fallback 18; no opacity on ended or last-known text; solid focus ring; legend swatches; process icon instead of initials; 24 pt hit areas; consistent sample data; command text shrinks so actions stay inside cards", "exceptions=10 and 11 pt native macOS text sizes; extra radii and shadows from native chrome stand-ins in mockups", "not_run=screenshots at web widths (fixed-size desktop boards); keyboard and VoiceOver run (static mockups; for the code session)", "evaluator_followups_not_applied=copy changes to existing app strings (unchecked, Show, Idle line wording, percent spacing, mixed time formats), Remove without confirm, missing failed-job and failed-update states: out of scope by the parity and copy rules; listed in DESIGN.md"]
+    reason: "Kept after change D021 (module id fix). Mehran asked for the design to be finalized, checked against the floor and handed off."
+    decided_by: user
+    door: two-way
+    depends_on: [D023, D027, D028, D019, D020]
+    constrains: []
+    revisit_if: "A later change mode run reopens any stage."
+    status: active
+    supersedes: D022
+    date: 2026-12-21

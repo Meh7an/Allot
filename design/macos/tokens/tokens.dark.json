@@ -1,0 +1,317 @@
+{
+  "$description": "Dark overrides at the same paths as tokens.json; only values that differ.",
+  "semantic": {
+    "fg": {
+      "default": {
+        "$type": "color",
+        "$value": "{color.ink.50}"
+      },
+      "muted": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.6824,
+            0.6824,
+            0.698
+          ],
+          "alpha": 1,
+          "hex": "#aeaeb2"
+        }
+      }
+    },
+    "surface": {
+      "card": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "alpha": 0.07,
+          "hex": "#ffffff"
+        }
+      },
+      "card-solid": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.1725,
+            0.1725,
+            0.1804
+          ],
+          "alpha": 1.0,
+          "hex": "#2c2c2e"
+        }
+      },
+      "strip": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "alpha": 0.07,
+          "hex": "#ffffff"
+        }
+      },
+      "chip": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "alpha": 0.1,
+          "hex": "#ffffff"
+        }
+      },
+      "tile": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "alpha": 0.07,
+          "hex": "#ffffff"
+        }
+      },
+      "resources": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "alpha": 0.05,
+          "hex": "#ffffff"
+        }
+      },
+      "settings-group": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.1725,
+            0.1725,
+            0.1804
+          ],
+          "alpha": 1.0,
+          "hex": "#2c2c2e"
+        }
+      },
+      "fallback-panel": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.1725,
+            0.1725,
+            0.1804
+          ],
+          "alpha": 0.92,
+          "hex": "#2c2c2e"
+        }
+      }
+    },
+    "border": {
+      "card": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "alpha": 0.4,
+          "hex": "#000000"
+        }
+      },
+      "separator": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "alpha": 0.08,
+          "hex": "#ffffff"
+        }
+      },
+      "queue-tile": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "alpha": 0.4,
+          "hex": "#ffffff"
+        }
+      },
+      "chip-outline": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "alpha": 0.32,
+          "hex": "#ffffff"
+        }
+      }
+    },
+    "track": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "alpha": 0.08,
+        "hex": "#ffffff"
+      }
+    },
+    "hatch": {
+      "line": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "alpha": 0.22,
+          "hex": "#ffffff"
+        }
+      },
+      "back": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "alpha": 0.05,
+          "hex": "#ffffff"
+        }
+      }
+    },
+    "meter": {
+      "fill": {
+        "$type": "color",
+        "$value": "{color.ink.50}"
+      },
+      "drive": {
+        "$type": "color",
+        "$value": "{color.gray.300}"
+      },
+      "tick-ring": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.1725,
+            0.1725,
+            0.1725
+          ],
+          "alpha": 1.0,
+          "hex": "#2c2c2c"
+        }
+      }
+    },
+    "status": {
+      "running": {
+        "$type": "color",
+        "$value": "{color.green.300}"
+      },
+      "waiting": {
+        "$type": "color",
+        "$value": "{color.amber.200}"
+      },
+      "benchmark": {
+        "$type": "color",
+        "$value": "{color.purple.200}"
+      },
+      "danger": {
+        "$type": "color",
+        "$value": "{color.red.200}"
+      },
+      "on-benchmark": {
+        "$type": "color",
+        "$value": "{color.ink.900}"
+      }
+    },
+    "banner": {
+      "danger-bg": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            1.0,
+            0.6,
+            0.6431
+          ],
+          "alpha": 0.1,
+          "hex": "#ff99a4"
+        }
+      },
+      "danger-border": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            1.0,
+            0.6,
+            0.6431
+          ],
+          "alpha": 0.3,
+          "hex": "#ff99a4"
+        }
+      },
+      "danger-fg": {
+        "$type": "color",
+        "$value": "{color.red.100}"
+      }
+    },
+    "step": {
+      "upcoming": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "alpha": 0.12,
+          "hex": "#ffffff"
+        }
+      }
+    }
+  }
+}

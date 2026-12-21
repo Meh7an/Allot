@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Glass C: no glass</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0066cc}a:hover{color:#004c99}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace}
+.hb{width:28px;height:28px;border:0;border-radius:14px;display:flex;align-items:center;justify-content:center;padding:0;color:#1d1d1f;background:transparent}
+.hb:focus-visible{outline:3px solid rgba(0,102,204,.5)}
+</style>
+</helmet>
+<div style="width:440px;height:400px;box-sizing:border-box;padding:24px;position:relative;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#1d1d1f;background:#9fb3c8;display:flex;flex-direction:column;gap:10px">
+<div aria-hidden="true" style="position:absolute;left:-60px;top:40px;width:300px;height:300px;border-radius:50%;background:#e8a87c;filter:blur(55px);opacity:.85"></div><div aria-hidden="true" style="position:absolute;right:-40px;top:140px;width:280px;height:280px;border-radius:50%;background:#5f8fb8;filter:blur(55px);opacity:.9"></div>  <section aria-label="Allot panel" style="position:relative;border-radius:14px;background:#f4f4f6;box-shadow:0 0 0 .5px rgba(0,0,0,.16),0 12px 32px rgba(0,0,0,.2);padding:10px">
+    <div style="display:flex;align-items:center;gap:6px;padding:0 0 8px 8px"><strong style="flex:1;font-size:13px">2 running · 1 waiting</strong>
+      <button class="hb" aria-label="Stay open" aria-pressed="true" style="background:#0066cc;color:#fff"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></button>
+      <button class="hb" aria-label="More options" style=""><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button></div>
+    <article style="border-radius:12px;background:rgba(0,0,0,.045);padding:8px 12px 10px">
+      <div style="display:flex;gap:8px;font-size:11px;color:#636366"><span class="mono" style="color:#1d1d1f">a3f9c2e1</span><span style="flex:1">~/Projects/allot</span><span>7.8 cores · 2.9 GB</span></div>
+      <div style="display:flex;align-items:center;gap:6px;margin-top:6px"><span class="mono" style="flex:1;font-size:12px">cargo build --release</span><span style="font-size:11px;padding:1px 7px;border-radius:9px;background:rgba(0,0,0,.07)">CPU heavy</span></div>
+      <div style="height:4px;border-radius:2px;background:rgba(0,0,0,.08);margin-top:8px"><div style="width:62%;height:4px;border-radius:2px;background:#0f7b0f"></div></div>
+    </article>
+  </section>
+
+  <p style="position:relative;margin:0;font-size:12px;line-height:17px;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.45)"><strong>C · No glass; opaque material.</strong> Same look on macOS 14 to 27, best legibility. Weakness: looks dated next to Tahoe and Golden Gate menus and Control Center.</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":440,"height":400}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

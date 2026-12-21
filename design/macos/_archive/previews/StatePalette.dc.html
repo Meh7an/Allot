@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>State palette, repaired</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0066cc}a:hover{color:#004c99}
+.col{flex:1;border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.sw{display:flex;align-items:center;gap:10px;font-size:12px;font-variant-numeric:tabular-nums}
+.sw b{width:28px;height:28px;border-radius:8px;flex:none}
+.sw span{flex:1}
+h3{margin:0 0 2px;font-size:13px}
+</style>
+</helmet>
+<div style="width:880px;box-sizing:border-box;padding:24px;font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#1d1d1f;background:#e3e6ea;display:flex;flex-direction:column;gap:14px">
+  <h2 style="margin:0;font-size:15px">State colors, repaired for AA plus (ratios on the card surface, checked)</h2>
+  <div style="display:flex;gap:14px">
+    <section class="col" style="background:#ececee">
+      <h3>Light</h3>
+      <div class="sw"><b style="background:#0f7b0f"></b><span>Running #0f7b0f</span>4.61</div>
+      <div class="sw"><b style="background:#8a5300"></b><span>Waiting #8a5300 (was #9d5d00)</span>5.36</div>
+      <div class="sw"><b style="background:#6f3fb0"></b><span>Benchmark #6f3fb0</span>5.91</div>
+      <div class="sw"><b style="background:#c42b1c"></b><span>Danger #c42b1c</span>4.80</div>
+      <div class="sw"><b style="background:#636366"></b><span>Subtle #636366 (was #8a8a8a)</span>5.08</div>
+    </section>
+    <section class="col" style="background:#2c2c2e;color:#f2f2f2">
+      <h3>Dark</h3>
+      <div class="sw"><b style="background:#6ccb5f"></b><span>Running #6ccb5f</span>6.87</div>
+      <div class="sw"><b style="background:#fce100"></b><span>Waiting #fce100</span>10.56</div>
+      <div class="sw"><b style="background:#c9a8f0"></b><span>Benchmark #c9a8f0</span>6.86</div>
+      <div class="sw"><b style="background:#ff99a4"></b><span>Danger #ff99a4</span>6.87</div>
+      <div class="sw"><b style="background:#9a9a9a"></b><span>Subtle #9a9a9a</span>4.95</div>
+    </section>
+    <section class="col" style="background:#ffffff;box-shadow:inset 0 0 0 1.5px #1d1d1f">
+      <h3>Increase Contrast, light</h3>
+      <div class="sw"><b style="background:#005a00"></b><span>Running #005a00</span>8.53</div>
+      <div class="sw"><b style="background:#6b4000"></b><span>Waiting #6b4000</span>8.90</div>
+      <div class="sw"><b style="background:#5a2d96"></b><span>Benchmark #5a2d96</span>7.91</div>
+      <div class="sw"><b style="background:#a01f12"></b><span>Danger #a01f12 (on #ececee)</span>6.59</div>
+      <div class="sw"><b style="background:#1d1d1f"></b><span>Subtle becomes ink</span>16.8</div>
+    </section>
+  </div>
+  <p style="margin:0;font-size:12px;line-height:17px;color:#3a3a3c">Not a choice: the two failing light pairs are fixed whichever option wins. Increase Contrast, dark keeps the dark values with solid borders. Each state also has its icon and word.</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":380}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

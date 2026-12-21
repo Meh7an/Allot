@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings B: sidebar</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0066cc}a:hover{color:#004c99}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace}
+.si{display:flex;align-items:center;gap:8px;width:100%;height:28px;padding:0 8px;border:0;border-radius:8px;background:transparent;font:13px -apple-system,system-ui,sans-serif;color:#1d1d1f;text-align:left}
+.si:focus-visible{outline:3px solid rgba(0,102,204,.5)}
+.grp{background:#fff;border-radius:10px;box-shadow:0 0 0 .5px rgba(0,0,0,.08);padding:0 12px}
+.row{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:.5px solid rgba(0,0,0,.1)}
+.row:last-child{border-bottom:0}
+.hp{font-size:11px;line-height:15px;color:rgba(0,0,0,.6);margin-top:2px}
+.fld{width:70px;height:22px;border-radius:6px;background:#fff;box-shadow:0 0 0 .5px rgba(0,0,0,.25);display:flex;align-items:center;justify-content:flex-end;padding:0 8px;font-size:13px;font-variant-numeric:tabular-nums}
+h3{margin:14px 0 6px 12px;font-size:12px;font-weight:600;color:rgba(0,0,0,.6)}
+</style>
+</helmet>
+<div style="width:760px;height:600px;position:relative;font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#1d1d1f;background:#c7d0d9;padding:30px;box-sizing:border-box">
+  <section aria-label="Allot Settings" style="width:700px;height:470px;border-radius:16px;background:#f2f2f4;box-shadow:0 0 0 .5px rgba(0,0,0,.2),0 20px 50px rgba(0,0,0,.25);overflow:hidden;display:flex">
+    <nav aria-label="Settings pages" style="width:180px;background:rgba(232,232,236,.95);border-right:.5px solid rgba(0,0,0,.1);padding:10px 8px;box-sizing:border-box">
+      <div style="display:flex;gap:7px;padding:0 4px 14px"><span style="width:12px;height:12px;border-radius:6px;background:#ff5f57"></span><span style="width:12px;height:12px;border-radius:6px;background:#febc2e"></span><span style="width:12px;height:12px;border-radius:6px;background:#d0d0d4"></span></div>
+      <button class="si">Panel</button>
+      <button class="si" aria-current="page" style="background:rgba(0,0,0,.08);font-weight:600">Admission</button>
+      <button class="si">Sizes</button>
+      <button class="si">Commands</button>
+      <button class="si">Benchmarks</button>
+      <button class="si">Leases</button>
+      <button class="si">Service</button>
+    </nav>
+    <div style="flex:1;padding:12px 20px 20px">
+      <h2 style="margin:2px 0 4px 4px;font-size:15px;font-weight:600">Admission</h2>
+      <h3>Keep free for your desktop</h3>
+      <div class="grp">
+        <div class="row"><div style="flex:1"><div style="font-size:13px">Headroom</div><div class="hp">Share of cores, memory, GPU and video memory that jobs never get, so your desktop stays responsive. <span class="mono">admission.headroom_pct</span></div></div><div class="fld">15 %</div></div>
+        <div class="row"><div class="hp" style="margin:0">Keeps 2.4 of 16 cores, 4.8 of 32 GB memory, 15 % of the GPU and 1.2 of 8 GB video memory free.</div></div>
+      </div>
+      <h3>Learn from past runs</h3>
+      <div class="grp">
+        <div class="row"><div style="flex:1"><div style="font-size:13px">Lower requests that past runs show are too big</div><div class="hp">Once a command has used less than it asks for, reserve what it really uses. <span class="mono">estimates.lower</span></div></div><span role="img" aria-label="On" style="width:32px;height:18px;border-radius:9px;background:#0066cc;position:relative;flex:none"><span style="position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:7px;background:#fff"></span></span></div>
+      </div>
+    </div>
+  </section>
+  <p style="margin:14px 0 0;font-size:12px;line-height:17px;color:#1d1d1f"><strong>B · Sidebar, like System Settings.</strong> Room for more pages; on macOS 27 the sidebar runs edge to edge. Narrower content column; replaces the approved D8.</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":760,"height":600}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

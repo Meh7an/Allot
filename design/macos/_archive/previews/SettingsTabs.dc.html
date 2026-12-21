@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings A: toolbar tabs</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0066cc}a:hover{color:#004c99}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace}
+.tab{display:flex;flex-direction:column;align-items:center;gap:2px;width:68px;padding:5px 0;border:0;border-radius:10px;background:transparent;font:11px -apple-system,system-ui,sans-serif;color:#3a3a3c}
+.tab:focus-visible{outline:3px solid rgba(0,102,204,.5)}
+.grp{background:#fff;border-radius:10px;box-shadow:0 0 0 .5px rgba(0,0,0,.08);padding:0 12px}
+.row{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:.5px solid rgba(0,0,0,.1)}
+.row:last-child{border-bottom:0}
+.hp{font-size:11px;line-height:15px;color:rgba(0,0,0,.6);margin-top:2px}
+.fld{width:70px;height:22px;border-radius:6px;background:#fff;box-shadow:0 0 0 .5px rgba(0,0,0,.25),inset 0 1px 1px rgba(0,0,0,.05);display:flex;align-items:center;justify-content:flex-end;padding:0 8px;font-size:13px;font-variant-numeric:tabular-nums}
+h3{margin:14px 0 6px 12px;font-size:12px;font-weight:600;color:rgba(0,0,0,.6)}
+</style>
+</helmet>
+<div style="width:760px;height:600px;position:relative;font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#1d1d1f;background:#c7d0d9;padding:30px;box-sizing:border-box">
+  <section aria-label="Allot Settings" style="width:700px;border-radius:16px;background:#f2f2f4;box-shadow:0 0 0 .5px rgba(0,0,0,.2),0 20px 50px rgba(0,0,0,.25);overflow:hidden">
+    <div style="padding:8px 12px 6px;background:rgba(250,250,252,.9);border-bottom:.5px solid rgba(0,0,0,.1)">
+      <div style="display:flex;align-items:center;gap:7px"><span style="width:12px;height:12px;border-radius:6px;background:#ff5f57"></span><span style="width:12px;height:12px;border-radius:6px;background:#febc2e"></span><span style="width:12px;height:12px;border-radius:6px;background:#d0d0d4"></span><strong style="flex:1;text-align:center;font-size:13px;margin-right:56px">Admission</strong></div>
+      <nav aria-label="Settings pages" style="display:flex;justify-content:center;gap:2px;margin-top:6px">
+        <button class="tab"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/></svg>Panel</button>
+        <button class="tab" aria-current="page" style="background:rgba(0,102,204,.12);color:#0058b0"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 4v16M5 20h14M5 8h14M5 8l-3 6h6zM19 8l-3 6h6z"/></svg>Admission</button>
+        <button class="tab"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 3l8 4-8 4-8-4z M4 12l8 4 8-4 M4 17l8 4 8-4"/></svg>Sizes</button>
+        <button class="tab"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg>Commands</button>
+        <button class="tab"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M10 2h4"/></svg>Benchmarks</button>
+        <button class="tab"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="12" r="4"/><path d="M12 12h9M18 12v3M21 12v2"/></svg>Leases</button>
+        <button class="tab"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="4" y="4" width="16" height="6" rx="1.5"/><rect x="4" y="14" width="16" height="6" rx="1.5"/><path d="M8 7h.01M8 17h.01"/></svg>Service</button>
+      </nav>
+    </div>
+    <div style="padding:6px 20px 20px">
+      <h3>Keep free for your desktop</h3>
+      <div class="grp">
+        <div class="row"><div style="flex:1"><div style="font-size:13px">Headroom</div><div class="hp">Share of cores, memory, GPU and video memory that jobs never get, so your desktop stays responsive. <span class="mono">admission.headroom_pct</span></div></div><div class="fld">15 %</div></div>
+        <div class="row"><div class="hp" style="margin:0">Keeps 2.4 of 16 cores, 4.8 of 32 GB memory, 15 % of the GPU and 1.2 of 8 GB video memory free.</div></div>
+      </div>
+      <h3>Learn from past runs</h3>
+      <div class="grp">
+        <div class="row"><div style="flex:1"><div style="font-size:13px">Lower requests that past runs show are too big</div><div class="hp">Once a command has used less than it asks for, reserve what it really uses. <span class="mono">estimates.lower</span></div></div><span role="img" aria-label="On" style="width:32px;height:18px;border-radius:9px;background:#0066cc;position:relative"><span style="position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:7px;background:#fff"></span></span></div>
+        <div class="row"><div style="flex:1"><div style="font-size:13px">Runs before lowering</div><div class="hp">Clean past runs of the same command in the same folder. <span class="mono">estimates.min_runs</span></div></div><div class="fld">3 runs</div></div>
+      </div>
+    </div>
+  </section>
+  <p style="margin:14px 0 0;font-size:12px;line-height:17px;color:#1d1d1f"><strong>A · Toolbar tabs (today's D8).</strong> The classic Mac Settings window; on macOS 26 the tab bar sits in the glass toolbar. 7 tabs fit at 700 pt.</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":760,"height":600}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

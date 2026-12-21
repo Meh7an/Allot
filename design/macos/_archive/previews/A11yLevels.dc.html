@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Accessibility levels for Allot on the Mac</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0066cc}a:hover{color:#004c99}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace}
+.lv{flex:1;display:flex;flex-direction:column;gap:12px;background:#fff;border-radius:14px;box-shadow:0 0 0 .5px rgba(0,0,0,.12);padding:18px}
+.lv h2{margin:0;font-size:15px;font-weight:600}
+.lv ul{margin:0;padding-left:18px;font-size:12px;line-height:18px;color:#3a3a3c}
+.gl{border-radius:12px;padding:10px 12px;font-size:11px}
+td,th{padding:5px 8px;text-align:left;border-bottom:1px solid #e5e5ea}
+</style>
+</helmet>
+<div style="width:1320px;box-sizing:border-box;padding:28px;font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#1d1d1f;background:#f2f2f7;display:flex;flex-direction:column;gap:20px">
+  <div style="display:flex;gap:16px">
+    <section class="lv">
+      <h2>A · AA baseline</h2>
+      <ul><li>Text 4.5:1, large text and bars 3:1</li><li>Hit areas at least 24 × 24 pt</li><li>Visible focus ring; full keyboard use</li><li>Light and dark</li></ul>
+      <div class="gl" style="background:#ececee">
+        <div style="display:flex;gap:8px"><span class="mono" style="flex:1;font-size:12px">xcodebuild -scheme Allot</span><span style="padding:0 7px;border-radius:9px;background:rgba(0,0,0,.07)">CPU heavy</span></div>
+        <div style="display:flex;margin-top:3px;color:#5e5e5f"><span style="flex:1">8 cores · 6 GB</span><span style="color:#8a5300">starts next · ~1 min</span></div>
+      </div>
+      <p style="margin:0;font-size:11px;color:#5e5e5f">Amber text darkened from #9d5d00 (4.45:1, fails) to #8a5300 (5.36:1).</p>
+    </section>
+    <section class="lv" style="box-shadow:0 0 0 2px #1d1d1f">
+      <h2>B · AA plus (recommended)</h2>
+      <ul><li>Everything in A; primary text aims for 7:1</li><li>Increase Contrast set: solid borders, no alpha text</li><li>Reduce Transparency: glass becomes opaque; text always sits on a card, never on clear glass</li><li>Reduce Motion: crossfades only</li><li>State never by color alone: icon and word</li></ul>
+      <div style="display:flex;gap:8px">
+        <div class="gl" style="flex:1;background:#ececee">
+          <div class="mono" style="font-size:12px">xcodebuild -scheme Allot</div>
+          <div style="margin-top:3px;color:#5e5e5f">8 cores · 6 GB</div>
+          <div style="color:#8a5300">starts next</div>
+        </div>
+        <div class="gl" style="flex:1;background:#fff;box-shadow:inset 0 0 0 1.5px #1d1d1f">
+          <div class="mono" style="font-size:12px">xcodebuild -scheme Allot</div>
+          <div style="margin-top:3px;color:#1d1d1f">8 cores · 6 GB</div>
+          <div style="color:#6b4000;font-weight:600">starts next</div>
+        </div>
+      </div>
+      <p style="margin:0;font-size:11px;color:#5e5e5f">Left: standard. Right: Increase Contrast (muted text becomes full ink, 1.5 pt borders).</p>
+    </section>
+    <section class="lv">
+      <h2>C · AAA oriented</h2>
+      <ul><li>All text 7:1, secondary included</li><li>No text under 12 pt</li><li>Hit areas 44 × 44 pt</li><li>Glass off behind content by default</li></ul>
+      <div class="gl" style="background:#ececee;font-size:12px">
+        <div style="display:flex;gap:8px"><span class="mono" style="flex:1;font-size:13px">xcodebuild -scheme Allot</span></div>
+        <div style="display:flex;margin-top:3px;color:#48484a"><span style="flex:1">8 cores · 6 GB</span><span style="color:#6b4000">starts next</span></div>
+      </div>
+      <p style="margin:0;font-size:11px;color:#5e5e5f">Fewer jobs fit in the 640 pt panel; the dense card grows by about a third.</p>
+    </section>
+  </div>
+  <section style="background:#fff;border-radius:14px;box-shadow:0 0 0 .5px rgba(0,0,0,.12);padding:16px 18px">
+    <h2 style="margin:0 0 8px;font-size:13px;font-weight:600">Today's tokens on the new glass card (checked, WCAG 2 ratio)</h2>
+    <table style="border-collapse:collapse;font-size:12px;width:100%;font-variant-numeric:tabular-nums">
+      <thead><tr><th>Pair</th><th>Light (on #ececee)</th><th>Dark (on #2c2c2e)</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td>Primary text</td><td>14.26</td><td>12.45</td><td>Pass</td></tr>
+        <tr><td>Secondary text</td><td>5.49</td><td>5.42</td><td>Pass</td></tr>
+        <tr><td>Running green</td><td>4.61</td><td>6.87</td><td>Pass</td></tr>
+        <tr><td>Waiting amber</td><td>4.45</td><td>10.56</td><td>Fails in light: fix at S10</td></tr>
+        <tr><td>Kill red</td><td>4.80</td><td>6.87</td><td>Pass</td></tr>
+        <tr><td>Benchmark purple</td><td>5.91</td><td>6.86</td><td>Pass</td></tr>
+        <tr><td>Subtle text (later steps)</td><td>2.93</td><td>4.95</td><td>Fails in light: fix at S10</td></tr>
+      </tbody>
+    </table>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1320,"height":760}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

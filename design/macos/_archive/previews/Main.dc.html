@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Option A: Fluent 2 tokens on native macOS 26</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0066cc}a:hover{color:#004c99}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace}
+.btn{width:28px;height:28px;border:0;border-radius:14px;background:transparent;color:#1d1d1f;display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer}
+.btn:hover{background:rgba(0,0,0,.07)}
+.btn:focus-visible{outline:3px solid rgba(0,102,204,.5);outline-offset:1px}
+.rm{height:22px;padding:0 9px;border-radius:11px;border:0;background:rgba(255,255,255,.9);box-shadow:0 0 0 .5px rgba(0,0,0,.18),0 1px 2px rgba(0,0,0,.1);font:500 12px -apple-system,system-ui,sans-serif;color:#1d1d1f;cursor:pointer}
+.rm:focus-visible{outline:3px solid rgba(0,102,204,.5)}
+</style>
+</helmet>
+<div style="width:440px;height:700px;position:relative;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',system-ui,sans-serif;color:#1d1d1f;background:#9fb3c8">
+  <div aria-hidden="true" style="position:absolute;left:-80px;top:120px;width:360px;height:360px;border-radius:50%;background:#e8a87c;filter:blur(60px);opacity:.8"></div>
+  <div aria-hidden="true" style="position:absolute;right:-60px;top:360px;width:320px;height:320px;border-radius:50%;background:#5f8fb8;filter:blur(60px);opacity:.9"></div>
+  <div style="position:relative;height:24px;display:flex;align-items:center;justify-content:flex-end;gap:16px;padding:0 14px;font-size:13px;font-weight:500;color:#fff">
+    <svg width="16" height="16" viewBox="0 0 16 16" role="img" aria-label="Allot" style="padding:2px 6px;border-radius:6px;background:rgba(255,255,255,.28)"><g fill="#fff"><rect x="6.5" y="1" width="3" height="2" rx="1"/><rect x="5" y="4" width="6" height="2" rx="1"/><rect x="3.5" y="7" width="3" height="2" rx="1"/><rect x="9.5" y="7" width="3" height="2" rx="1"/><rect x="2" y="10" width="12" height="2" rx="1"/><rect x="1" y="13" width="3.5" height="2" rx="1"/><rect x="11.5" y="13" width="3.5" height="2" rx="1"/></g></svg>
+    <span>Mon 21 Dec 14:32</span>
+  </div>
+  <section aria-label="Allot panel" style="position:absolute;left:40px;top:32px;width:360px;border-radius:18px;background:rgba(246,246,248,.72);backdrop-filter:blur(30px) saturate(1.8);-webkit-backdrop-filter:blur(30px) saturate(1.8);box-shadow:0 0 0 .5px rgba(0,0,0,.14),inset 0 0 0 .5px rgba(255,255,255,.7),0 16px 40px rgba(0,0,0,.22);padding:10px 10px 10px">
+    <div style="display:flex;align-items:center;gap:8px;padding:2px 2px 8px 8px">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="#1d1d1f"><rect x="6.5" y="1" width="3" height="2" rx="1"/><rect x="5" y="4" width="6" height="2" rx="1"/><rect x="3.5" y="7" width="3" height="2" rx="1"/><rect x="9.5" y="7" width="3" height="2" rx="1"/><rect x="2" y="10" width="12" height="2" rx="1"/><rect x="1" y="13" width="3.5" height="2" rx="1"/><rect x="11.5" y="13" width="3.5" height="2" rx="1"/></g></svg>
+      <h1 style="margin:0;flex:1;font-size:13px;font-weight:600;line-height:16px">2 running · 1 waiting</h1>
+      <button class="btn" aria-label="Stay open"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></svg></button>
+      <button class="btn" aria-label="More options"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><circle cx="8" cy="12" r=".9" fill="currentColor"/><circle cx="12" cy="12" r=".9" fill="currentColor"/><circle cx="16" cy="12" r=".9" fill="currentColor"/></svg></button>
+    </div>
+    <h2 style="margin:0;display:flex;align-items:center;gap:6px;padding:4px 8px 6px;font-size:11px;font-weight:600;color:rgba(0,0,0,.6)"><svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#0f7b0f"/><path d="M10 8l6 4-6 4z" fill="#fff"/></svg>Running · 2</h2>
+    <div style="display:flex;flex-direction:column;gap:6px">
+      <article style="border-radius:12px;background:rgba(0,0,0,.045);padding:8px 8px 10px 12px">
+        <div style="display:flex;gap:8px;font-size:11px;color:rgba(0,0,0,.6);padding-right:4px"><span class="mono" style="color:#1d1d1f">a3f9c2e1</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">~/Projects/allot</span><span style="font-variant-numeric:tabular-nums">7.8 cores · 2.9 GB</span></div>
+        <div style="display:flex;align-items:center;gap:6px;margin-top:6px">
+          <span class="mono" style="flex:1;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">cargo build --release</span>
+          <span style="font-size:11px;padding:1px 7px;border-radius:9px;background:rgba(0,0,0,.07)">CPU heavy</span>
+          <span style="font-size:11px;padding:0 6px;border-radius:9px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.28);color:rgba(0,0,0,.7)">Auto</span>
+          <button class="btn" aria-label="Kill cargo"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(0,0,0,.55)" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9 9l6 6M15 9l-6 6"/></svg></button>
+        </div>
+        <div style="display:flex;font-size:11px;color:rgba(0,0,0,.6);padding-right:6px;font-variant-numeric:tabular-nums"><span style="flex:1">cargo 18244 · 8 cores · 4 GB</span><span>3:06 / ~5:00</span></div>
+        <div style="height:4px;border-radius:2px;background:rgba(0,0,0,.08);margin:7px 6px 0 0"><div style="width:62%;height:4px;border-radius:2px;background:#0f7b0f"></div></div>
+      </article>
+      <article style="border-radius:12px;background:rgba(0,0,0,.045);padding:8px 8px 10px 12px">
+        <div style="display:flex;gap:8px;font-size:11px;color:rgba(0,0,0,.6);padding-right:4px"><span class="mono" style="color:#1d1d1f">7b21d0e4</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">~/Projects/GrouPN</span><span style="font-variant-numeric:tabular-nums">3.9 cores · 5.1 GB</span></div>
+        <div style="display:flex;align-items:center;gap:6px;margin-top:6px">
+          <span class="mono" style="flex:1;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">pnpm test</span>
+          <span style="font-size:11px;padding:1px 7px;border-radius:9px;background:rgba(0,0,0,.07)">Mixed</span>
+          <button class="btn" aria-label="Kill node"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(0,0,0,.55)" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9 9l6 6M15 9l-6 6"/></svg></button>
+        </div>
+        <div style="display:flex;font-size:11px;color:rgba(0,0,0,.6);padding-right:6px;font-variant-numeric:tabular-nums"><span style="flex:1">node 22107 · 4 cores · 6 GB</span><span>1:12 / ~2:00</span></div>
+        <div style="height:4px;border-radius:2px;background:rgba(0,0,0,.08);margin:7px 6px 0 0"><div style="width:60%;height:4px;border-radius:2px;background:#0f7b0f"></div></div>
+      </article>
+    </div>
+    <h2 style="margin:0;display:flex;align-items:center;gap:6px;padding:10px 8px 6px;font-size:11px;font-weight:600;color:rgba(0,0,0,.6)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#9d5d00" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 7v5l3 2"/></svg>Waiting · 1</h2>
+    <article style="border-radius:12px;background:rgba(0,0,0,.045);padding:8px 8px 10px 12px">
+      <div style="display:flex;gap:8px;font-size:11px;color:rgba(0,0,0,.6);padding-right:4px"><span class="mono" style="color:#1d1d1f">a3f9c2e1</span><span style="flex:1">~/Projects/allot</span></div>
+      <div style="display:flex;align-items:center;gap:6px;margin-top:6px;min-height:28px">
+        <span class="mono" style="font-size:10px;width:18px;height:18px;border-radius:9px;border:1px dashed rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center">#1</span>
+        <span class="mono" style="flex:1;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">xcodebuild -scheme Allot</span>
+        <span style="font-size:11px;padding:1px 7px;border-radius:9px;background:rgba(0,0,0,.07)">CPU heavy</span>
+        <button class="rm">Remove</button>
+      </div>
+      <div style="display:flex;font-size:11px;color:rgba(0,0,0,.6);padding-right:6px;font-variant-numeric:tabular-nums"><span style="flex:1">8 cores · 6 GB</span><span style="color:#9d5d00">starts next · ~1 min</span></div>
+    </article>
+    <div style="margin-top:10px;border-radius:12px;background:rgba(255,255,255,.55);box-shadow:0 0 0 .5px rgba(0,0,0,.1);padding:8px 12px 10px">
+      <h2 style="margin:0 0 6px;font-size:11px;font-weight:600;color:rgba(0,0,0,.6)">Resources</h2>
+      <div style="display:grid;grid-template-columns:44px 1fr 96px;row-gap:7px;align-items:center;font-size:11px;font-variant-numeric:tabular-nums">
+        <span>CPU</span><div style="height:6px;border-radius:3px;background:rgba(0,0,0,.08)"><div style="width:62%;height:6px;border-radius:3px;background:#1d1d1f"></div></div><span style="text-align:right;color:rgba(0,0,0,.6)">62% · 12 of 16</span>
+        <span>RAM</span><div style="height:6px;border-radius:3px;background:rgba(0,0,0,.08)"><div style="width:57%;height:6px;border-radius:3px;background:#1d1d1f"></div></div><span style="text-align:right;color:rgba(0,0,0,.6)">18.4 of 32 GB</span>
+        <span>GPU</span><div style="height:6px;border-radius:3px;background:rgba(0,0,0,.08)"><div style="width:12%;height:6px;border-radius:3px;background:#1d1d1f"></div></div><span style="text-align:right;color:rgba(0,0,0,.6)">12%</span>
+        <span>Disk</span><div style="height:6px;border-radius:3px;background:rgba(0,0,0,.08)"><div style="width:71%;height:6px;border-radius:3px;background:#1d1d1f"></div></div><span style="text-align:right;color:rgba(0,0,0,.6)">355 of 500 GB</span>
+      </div>
+    </div>
+  </section>
+  <p style="position:absolute;left:24px;right:24px;bottom:14px;margin:0;font-size:11px;line-height:15px;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.4)">Glass only on the window the system draws. Allot's Fluent state colors and radii inside; native buttons, SF Symbols, system font.</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":440,"height":700}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

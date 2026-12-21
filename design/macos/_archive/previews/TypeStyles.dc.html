@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Type A: Apple text styles, scaled by Text Size</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0066cc}a:hover{color:#004c99}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace}
+.cd{border-radius:12px;background:#ececee;padding:8px 12px 10px}
+.lb{font-size:11px;font-weight:600;color:#636366;margin:0}
+</style>
+</helmet>
+<div style="width:440px;height:760px;box-sizing:border-box;padding:24px;font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#1d1d1f;background:#f6f6f8;display:flex;flex-direction:column;gap:10px">
+  <p class="lb">Standard</p>
+  <div class="cd">
+    <div style="font-size:13px;font-weight:600;margin-bottom:6px">2 running · 1 waiting</div>
+    <div style="display:flex;gap:8px;font-size:11px;color:#636366"><span class="mono" style="color:#1d1d1f">a3f9c2e1</span><span style="flex:1">~/Projects/allot</span></div>
+    <div style="display:flex;align-items:center;gap:6px;margin-top:4px"><span class="mono" style="flex:1;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">cargo build --release</span><span style="font-size:11px;padding:1px 7px;border-radius:9px;background:rgba(0,0,0,.07)">CPU heavy</span></div>
+    <div style="display:flex;font-size:11px;color:#636366;margin-top:2px;font-variant-numeric:tabular-nums"><span style="flex:1">cargo 18244 · 8 cores · 4 GB</span><span>3:06 / ~5:00</span></div>
+  </div>
+  <p class="lb">Large (×1.18)</p>
+  <div class="cd">
+    <div style="font-size:15.3px;font-weight:600;margin-bottom:6px">2 running · 1 waiting</div>
+    <div style="display:flex;gap:8px;font-size:13.0px;color:#636366"><span class="mono" style="color:#1d1d1f">a3f9c2e1</span><span style="flex:1">~/Projects/allot</span></div>
+    <div style="display:flex;align-items:center;gap:6px;margin-top:4px"><span class="mono" style="flex:1;font-size:14.2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">cargo build --release</span><span style="font-size:13.0px;padding:1px 7px;border-radius:9px;background:rgba(0,0,0,.07)">CPU heavy</span></div>
+    <div style="display:flex;font-size:13.0px;color:#636366;margin-top:2px;font-variant-numeric:tabular-nums"><span style="flex:1">cargo 18244 · 8 cores · 4 GB</span><span>3:06 / ~5:00</span></div>
+  </div>
+  <p class="lb">Larger (×1.35)</p>
+  <div class="cd">
+    <div style="font-size:17.6px;font-weight:600;margin-bottom:6px">2 running · 1 waiting</div>
+    <div style="display:flex;gap:8px;font-size:14.9px;color:#636366"><span class="mono" style="color:#1d1d1f">a3f9c2e1</span><span style="flex:1">~/Projects/allot</span></div>
+    <div style="display:flex;align-items:center;gap:6px;margin-top:4px"><span class="mono" style="flex:1;font-size:16.2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">cargo build --release</span><span style="font-size:14.9px;padding:1px 7px;border-radius:9px;background:rgba(0,0,0,.07)">CPU heavy</span></div>
+    <div style="display:flex;font-size:14.9px;color:#636366;margin-top:2px;font-variant-numeric:tabular-nums"><span style="flex:1">cargo 18244 · 8 cores · 4 GB</span><span>3:06 / ~5:00</span></div>
+  </div>
+  <p style="margin:0;font-size:12px;line-height:17px"><strong>A · Apple text styles, scaled by Text Size.</strong> Roles named after macOS styles (headline 13, callout mono 12, subheadline 11), one font helper for panel and Settings, Text Size kept. Weakness: macOS does not scale styles itself, so the helper multiplies sizes, as today.</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":440,"height":760}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
