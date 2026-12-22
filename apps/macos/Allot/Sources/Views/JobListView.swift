@@ -20,8 +20,9 @@ struct CardActions {
 
 /// The service-down banner, the update banner, the groups with one card per job, then the idle
 /// line, the No lease line, the first-run card, and Recently finished while nothing runs or
-/// waits. Rows enter and leave by their height and opacity over 240 ms; Recently finished and
-/// the empty line wait for the rows leaving before them. Cards carry the row keys a
+/// waits. Rows enter and leave by their height and opacity over 240 ms, or crossfade under
+/// Reduce Motion; Recently finished and the empty line wait for the rows leaving before them.
+/// Cards carry the row keys a
 /// notification's Show scrolls to.
 struct JobListView: View {
     let snapshot: PanelSnapshot
@@ -30,7 +31,6 @@ struct JobListView: View {
     let actions: CardActions
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -45,24 +45,20 @@ struct JobListView: View {
                     .listRow(rowTransition)
             }
             ForEach(snapshot.groups) { group in
-                GroupHeading(group: group)
-                    .opacity(dimming)
+                GroupHeading(group: group, isFirstRow: isFirstRow(group))
                     .listRow(rowTransition)
                 ForEach(group.jobs) { job in
-                    JobCardView(job: job, actions: actions)
-                        .opacity(dimming)
+                    JobCardView(job: job, isLastKnown: snapshot.isLastKnown, actions: actions)
                         .id(NotificationText.jobTarget(job.id))
                         .listRow(rowTransition)
                 }
             }
             if let idle = snapshot.idle {
                 IdleLineView(idle: idle)
-                    .opacity(dimming)
                     .listRow(rowTransition)
             }
             if let unleased = snapshot.unleased {
                 UnleasedLineView(line: unleased)
-                    .opacity(dimming)
                     .listRow(rowTransition)
             }
             if let welcome = snapshot.welcome {
@@ -76,25 +72,31 @@ struct JobListView: View {
             if !snapshot.recent.isEmpty {
                 RecentView(lines: snapshot.recent)
                     .id(NotificationText.recentTarget)
-                    .listRow(reduceMotion ? .opacity : .revealAfterLeaving)
+                    .listRow(reduceMotion ? .crossfade : .revealAfterLeaving)
             }
             if snapshot.showNothing {
                 Text("No jobs running or waiting.")
                     .font(Tokens.Font.Panel.detail)
-                    .foregroundStyle(.secondary)
-                    .padding(EdgeInsets(top: 4, leading: 6, bottom: 2, trailing: 6))
-                    .listRow(reduceMotion ? .opacity : .revealAfterLeaving)
+                    .foregroundStyle(Tokens.Fg.muted)
+                    .linePadding()
+                    .listRow(reduceMotion ? .crossfade : .revealAfterLeaving)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // The first row's gap is not wanted under the header.
-        .padding(EdgeInsets(top: -Tokens.Size.Panel.gap, leading: 8, bottom: 8, trailing: 8))
-        .animation(Tokens.Motion.cardLeave, value: rowKeys)
+        .padding(.top, -Tokens.Size.Panel.gap)
+        .padding(.horizontal, Tokens.Size.Panel.padding)
+        // With reduced motion the crossfade is the transition's own, and the rows around it take
+        // their new places at once.
+        .animation(reduceMotion ? nil : Tokens.Motion.cardLeave, value: rowKeys)
     }
 
-    // With reduced motion rows only fade, and the height changes once.
     private var rowTransition: AnyTransition {
-        reduceMotion ? .opacity : .reveal
+        reduceMotion ? .crossfade : .reveal
+    }
+
+    private func isFirstRow(_ group: JobGroup) -> Bool {
+        banner == nil && !update.inPanel && group.id == snapshot.groups.first?.id
     }
 
     // Every row the list shows, in order, so any entering or leaving row animates.
@@ -124,30 +126,39 @@ struct JobListView: View {
         }
         return keys
     }
+}
 
-    // Last known jobs show dimmed under the banner, which keeps its full colour. With Increase
-    // Contrast they stay at full strength: the caption says what they are.
-    private var dimming: Double {
-        snapshot.isLastKnown && contrast != .increased ? Tokens.lastKnownOpacity : 1
+/// A section's heading: its state icon and its name.
+private struct Heading: View {
+    let text: String
+    let symbol: String
+    let colour: Color
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.s6) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(colour)
+            Text(text)
+                .font(Tokens.Font.Panel.heading)
+                .monospacedDigit()
+                .foregroundStyle(Tokens.Fg.muted)
+        }
+        .padding(.horizontal, Tokens.Space.s8)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
 private struct GroupHeading: View {
     let group: JobGroup
 
+    /// Under the header a heading needs less room than after a card.
+    let isFirstRow: Bool
+
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(colour)
-            Text(group.heading)
-                .font(Tokens.Font.Panel.heading)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-        }
-        .padding(EdgeInsets(top: 6, leading: 6, bottom: 0, trailing: 6))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+        Heading(text: group.heading, symbol: symbol, colour: colour)
+            .padding(.top, isFirstRow ? Tokens.Space.s2 : Tokens.Space.s4)
     }
 
     private var symbol: String {
@@ -167,21 +178,32 @@ private struct GroupHeading: View {
     }
 }
 
-/// The shared card frame: background, 1 pt border and radius 6.
+/// The shared card frame: the card fill and radius, with a border only under Increase Contrast.
 private struct CardFrame: ViewModifier {
+    @Environment(\.colorSchemeContrast) private var contrast
+
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: PanelLook.cardRadius)
         content
             .background(Tokens.Surface.card)
-            .clipShape(RoundedRectangle(cornerRadius: Tokens.cardRadius))
-            .overlay(
-                RoundedRectangle(cornerRadius: Tokens.cardRadius)
-                    .strokeBorder(Tokens.Border.card, lineWidth: 1))
+            .clipShape(shape)
+            .overlay {
+                if contrast == .increased {
+                    shape.strokeBorder(Tokens.Border.card, lineWidth: Tokens.Size.Border.hc)
+                }
+            }
     }
 }
 
 extension View {
     func cardFrame() -> some View {
         modifier(CardFrame())
+    }
+
+    /// The place of a plain line between the cards: Idle, No lease and the empty line.
+    fileprivate func linePadding() -> some View {
+        padding(.top, Tokens.Space.s2)
+            .padding(.horizontal, Tokens.Space.s8)
     }
 }
 
@@ -192,9 +214,9 @@ private struct SessionStripView: View {
         HStack(spacing: 8) {
             Text(strip.shortId)
                 .font(Tokens.Font.Panel.id)
+                .foregroundStyle(Tokens.Fg.default)
             Text(strip.project)
                 .font(Tokens.Font.Panel.detail)
-                .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .help(strip.projectPath)
@@ -202,8 +224,9 @@ private struct SessionStripView: View {
             Text(strip.usage)
                 .font(Tokens.Font.Panel.detail)
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
                 .lineLimit(1)
+                // The project gives way first.
+                .layoutPriority(1)
             if !strip.gaps.isEmpty {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 12))
@@ -212,14 +235,10 @@ private struct SessionStripView: View {
                     .accessibilityLabel(strip.gaps)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
+        .foregroundStyle(Tokens.Fg.muted)
+        .padding(.horizontal, Tokens.Space.s12)
+        .padding(.vertical, Tokens.Space.s6)
         .background(Tokens.Surface.strip)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Tokens.Border.card)
-                .frame(height: 1)
-        }
     }
 }
 
@@ -233,6 +252,7 @@ private struct IdleLineView: View {
                 .monospacedDigit()
             Text(idle.ids)
                 .font(Tokens.Font.Panel.id)
+                .foregroundStyle(Tokens.Fg.default)
                 .lineLimit(1)
                 .truncationMode(.tail)
             if !idle.usage.isEmpty {
@@ -241,8 +261,8 @@ private struct IdleLineView: View {
                     .monospacedDigit()
             }
         }
-        .foregroundStyle(.secondary)
-        .padding(EdgeInsets(top: 4, leading: 6, bottom: 2, trailing: 6))
+        .foregroundStyle(Tokens.Fg.muted)
+        .linePadding()
         .accessibilityElement(children: .combine)
     }
 }
@@ -264,6 +284,7 @@ private struct UnleasedLineView: View {
             .foregroundStyle(Tokens.Status.waiting)
             Text(line.ids)
                 .font(Tokens.Font.Panel.id)
+                .foregroundStyle(Tokens.Fg.default)
                 .lineLimit(1)
                 .truncationMode(.tail)
             if !line.usage.isEmpty {
@@ -272,8 +293,8 @@ private struct UnleasedLineView: View {
                     .monospacedDigit()
             }
         }
-        .foregroundStyle(.secondary)
-        .padding(EdgeInsets(top: 4, leading: 6, bottom: 2, trailing: 6))
+        .foregroundStyle(Tokens.Fg.muted)
+        .linePadding()
         .help(line.details.joined(separator: "\n"))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(line.label): \(line.details.joined(separator: "; "))")
@@ -287,23 +308,11 @@ private struct RecentView: View {
     // One view, so it enters and leaves as one row with one scroll target.
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Size.Panel.gap) {
-            heading
+            Heading(
+                text: "Recently finished", symbol: "checkmark", colour: Tokens.Status.running)
+                .padding(.top, Tokens.Space.s4)
             rows
         }
-    }
-
-    private var heading: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "checkmark.circle")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Tokens.Status.running)
-            Text("Recently finished")
-                .font(Tokens.Font.Panel.heading)
-                .foregroundStyle(.secondary)
-        }
-        .padding(EdgeInsets(top: 6, leading: 6, bottom: 0, trailing: 6))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
     }
 
     private var rows: some View {
@@ -313,17 +322,16 @@ private struct RecentView: View {
                     HStack(spacing: 8) {
                         Text(line.command)
                             .font(Tokens.Font.Panel.command)
+                            .foregroundStyle(Tokens.Fg.default)
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .help(line.command)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Text(line.shortId)
                             .font(Tokens.Font.Panel.id)
-                            .foregroundStyle(.secondary)
                         Text(line.meta)
                             .font(Tokens.Font.Panel.detail)
                             .monospacedDigit()
-                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                     // The job's median and max, under the run, when the job has them.
@@ -331,42 +339,41 @@ private struct RecentView: View {
                         Text(line.stats)
                             .font(Tokens.Font.Panel.small)
                             .monospacedDigit()
-                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .help(line.stats)
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, line.stats.isEmpty ? 0 : 8)
+                .padding(.vertical, line.stats.isEmpty ? 0 : Tokens.Space.s8)
                 .frame(minHeight: 36)
                 .overlay(alignment: .top) {
                     if line.id > 0 {
                         Rectangle()
                             .fill(Tokens.Border.separator)
-                            .frame(height: 1)
+                            .frame(height: 0.5)
                     }
                 }
                 .accessibilityElement(children: .combine)
             }
         }
+        .foregroundStyle(Tokens.Fg.muted)
+        .padding(.horizontal, Tokens.Space.s12)
         .cardFrame()
     }
 }
 
 /// One job: the session strip, the row with its tile, command, chip and action, the detail
-/// line, a benchmark's stepper, and the edge bar along the bottom.
+/// line, the bar or a benchmark's stepper, and a resized job's answers. An ended or last known
+/// card mutes its command; the detail line and the frozen bar say which it is.
 private struct JobCardView: View {
+    // Lines the detail, the bar and the stepper up with the command, past the tile.
+    private static let inset: CGFloat = Tokens.Size.tile + Tokens.Space.s8
+
     let job: JobRow
+    let isLastKnown: Bool
     let actions: CardActions
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    // An ended card's words say it has ended, so Increase Contrast keeps it at full strength.
-    private var endedOpacity: Double {
-        job.card.isEnded && contrast != .increased ? Tokens.endedOpacity : 1
-    }
 
     var body: some View {
         let card = job.card
@@ -375,24 +382,23 @@ private struct JobCardView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     ProcessTile(card: card)
-                        .opacity(endedOpacity)
                     Text(job.command)
                         .font(Tokens.Font.Panel.command)
+                        .foregroundStyle(
+                            card.isEnded || isLastKnown ? Tokens.Fg.muted : Tokens.Fg.default)
                         .strikethrough(card.isStruck)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .help(job.command)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .opacity(endedOpacity)
                     ClassChip(card: card)
-                        .opacity(endedOpacity)
                     if card.isAutomatic {
                         AutoChip()
-                            .opacity(endedOpacity)
                     }
-                    CardActionView(id: job.id, card: card, actions: actions)
+                    CardActionView(
+                        id: job.id, card: card, label: job.actionLabel, actions: actions)
                 }
-                .frame(minHeight: 32)
+                .frame(minHeight: Tokens.Size.Button.row)
                 // With reduced motion the action only fades, and the row takes its new width
                 // at once.
                 .animation(
@@ -401,21 +407,25 @@ private struct JobCardView: View {
                 .animation(
                     reduceMotion ? nil : CardActionView.morph(to: .none),
                     value: card.isSending || card.isEnded)
-                DetailLine(card: card)
-                    .padding(EdgeInsets(top: 0, leading: 28, bottom: 0, trailing: 8))
-                if let strip = card.answers {
-                    AnswerStripView(id: job.id, strip: strip, actions: actions)
-                        .padding(EdgeInsets(top: 2, leading: 20, bottom: 0, trailing: 8))
+                VStack(alignment: .leading, spacing: 0) {
+                    DetailLine(card: card, isLastKnown: isLastKnown)
+                    if card.barTone != .none {
+                        EdgeBar(fraction: card.barFraction, tone: card.barTone)
+                            .padding(.top, 7)
+                    }
+                    if let steps = card.steps {
+                        BenchmarkStepper(steps: steps)
+                            .padding(.top, Tokens.Space.s8)
+                    }
+                    if let strip = card.answers {
+                        AnswerStripView(id: job.id, strip: strip, actions: actions)
+                            .padding(.top, Tokens.Space.s8)
+                    }
                 }
-                if let steps = card.steps {
-                    BenchmarkStepper(steps: steps)
-                        .padding(EdgeInsets(top: 8, leading: 28, bottom: 0, trailing: 8))
-                }
+                .padding(.leading, Self.inset)
+                .padding(.trailing, Tokens.Space.s8)
             }
-            .padding(EdgeInsets(top: 4, leading: 12, bottom: 10, trailing: 4))
-        }
-        .overlay(alignment: .bottom) {
-            EdgeBar(fraction: card.barFraction, tone: card.barTone)
+            .padding(EdgeInsets(top: 4, leading: 12, bottom: 10, trailing: 6))
         }
         .cardFrame()
         .accessibilityElement(children: .contain)
@@ -437,7 +447,7 @@ private struct ClassChip: View {
         }
         .foregroundStyle(card.isBenchmark ? Tokens.Status.onBenchmark : Tokens.chipText)
         .padding(EdgeInsets(top: 0, leading: card.isBenchmark ? 5 : 8, bottom: 0, trailing: 8))
-        .frame(minHeight: 18)
+        .frame(minHeight: Tokens.Size.Chip.height)
         .background(
             Capsule().fill(card.isBenchmark ? Tokens.Status.benchmark : Tokens.Surface.chip))
         .fixedSize()
@@ -445,15 +455,16 @@ private struct ClassChip: View {
     }
 }
 
-/// The Auto chip of an automatic lease, in the class chip's own look.
+/// The Auto chip of an automatic lease: outlined, beside the filled class chip.
 private struct AutoChip: View {
     var body: some View {
         Text(JobCard.autoChip)
             .font(Tokens.Font.Panel.chip)
-            .foregroundStyle(Tokens.chipText)
-            .padding(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
-            .frame(minHeight: 18)
-            .background(Capsule().fill(Tokens.Surface.chip))
+            .foregroundStyle(Tokens.Fg.muted)
+            .padding(.horizontal, 7)
+            .frame(minHeight: Tokens.Size.Chip.height)
+            .overlay(
+                Capsule(style: .circular).strokeBorder(Tokens.Border.chipOutline, lineWidth: 1))
             .fixedSize()
             .help(JobCard.autoTooltip)
             .accessibilityLabel(JobCard.autoName)
@@ -464,6 +475,7 @@ private struct AutoChip: View {
 /// job's line has a leading icon and wraps.
 private struct DetailLine: View {
     let card: JobCard
+    let isLastKnown: Bool
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -474,20 +486,20 @@ private struct DetailLine: View {
                     .foregroundStyle(Tokens.Status.benchmark)
                     .accessibilityHidden(true)
             case .check:
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 12))
+                Image(systemName: "checkmark")
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Tokens.Status.running)
                     .accessibilityHidden(true)
             case .resize:
                 Image(systemName: "arrow.up.and.down")
                     .font(.system(size: 12))
-                    .foregroundStyle(Color.secondary)
+                    .foregroundStyle(Tokens.Fg.muted)
                     .accessibilityHidden(true)
             case .none:
                 EmptyView()
             }
             Text("\(strong)\(card.detail)")
-                .foregroundStyle(card.detailIsDanger ? Tokens.Status.danger : Color.secondary)
+                .foregroundStyle(detailColour)
                 .lineLimit(card.icon == .none ? 1 : nil)
                 .truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: card.icon != .none)
@@ -496,7 +508,7 @@ private struct DetailLine: View {
             if !card.time.isEmpty {
                 Text(card.time)
                     .monospacedDigit()
-                    .foregroundStyle(card.timeIsWarning ? Tokens.Status.waiting : Color.secondary)
+                    .foregroundStyle(timeColour)
                     .lineLimit(1)
                     .fixedSize()
             }
@@ -507,6 +519,22 @@ private struct DetailLine: View {
     private var strong: Text {
         Text(card.strong)
             .fontWeight(.semibold)
-            .foregroundStyle(.primary)
+            .foregroundStyle(Tokens.Fg.default)
+    }
+
+    // A benchmark's status line is what its card is about, so it reads at full strength.
+    private var detailColour: Color {
+        if card.detailIsDanger {
+            return Tokens.Status.danger
+        }
+        return card.isBenchmark && card.icon != .none ? Tokens.Fg.default : Tokens.Fg.muted
+    }
+
+    // Kill?'s countdown belongs to its red line; a last known wait is no longer a warning.
+    private var timeColour: Color {
+        if card.action == .confirm {
+            return Tokens.Status.danger
+        }
+        return card.timeIsWarning && !isLastKnown ? Tokens.Status.waiting : Tokens.Fg.muted
     }
 }

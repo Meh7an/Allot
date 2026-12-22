@@ -1,6 +1,6 @@
 import AllotContract
 
-/// What the 2 pt edge bar along a card's bottom shows.
+/// What the bar under a card's detail line shows.
 public enum EdgeBarTone: Sendable, Equatable {
     /// Green: elapsed against the estimate.
     case running
@@ -11,13 +11,14 @@ public enum EdgeBarTone: Sendable, Equatable {
     /// Amber: waited against the expected wait.
     case waiting
 
-    /// Amber dashes across the whole card: the wait has no estimate.
+    /// Amber dashes along the whole bar: the wait has no estimate.
     case waitingDashed
 
-    /// Gray and still: a stopped job, or last known state while the service is down.
+    /// Gray and still: a stopped job, a removed request, or last known state while the service
+    /// is down.
     case frozen
 
-    /// No bar and no track: a removed request.
+    /// No bar and no track: a benchmark, whose stepper shows its progress.
     case none
 }
 
@@ -46,8 +47,8 @@ public struct JobCard: Sendable, Equatable {
     /// The tile is the dashed queue position.
     public internal(set) var isQueued: Bool
 
-    /// The process executable, whose app icon replaces the initials when it has one; `nil`
-    /// for queued jobs and unknown paths.
+    /// The process executable, whose app icon the tile shows when it has one; `nil` for queued
+    /// jobs and unknown paths.
     public internal(set) var exePath: String?
 
     public internal(set) var chip: String
@@ -97,11 +98,10 @@ public struct JobCard: Sendable, Equatable {
     /// The control at the row's right.
     public internal(set) var action: CardAction
 
-    /// The action's accessible name, for example `Kill cargo`.
+    /// The action's tooltip, for example `Kill cargo`; VoiceOver says ``JobRow/actionLabel``.
     public internal(set) var actionName = ""
 
-    /// The job has ended (stopped, removed, finished, ended by allotd): the tile, command and
-    /// chip show at 50%.
+    /// The job has ended (stopped, removed, finished, ended by allotd): the command is muted.
     public internal(set) var isEnded = false
 
     /// A Kill or Remove went to allotd and its answer is not back: `Stopping…` or `Removing…`.
@@ -487,12 +487,15 @@ public struct JobCard: Sendable, Equatable {
             card.detailIsDanger = true
             card.announcement = "\(lease.label) not removed: \(stop.message)"
         case .ended:
+            let waitedInAll = seconds((stop.endedAtMs ?? nowMs) - lease.requestedAtMs)
             card.strong = "Removed"
             card.detail = notified(stop.message)
-            card.time = ""
+            card.time = "at \(Format.duration(waitedInAll))"
             card.timeIsWarning = false
-            card.barFraction = 0
-            card.barTone = .none
+            // Dashes meant a wait with no estimate, so there is no share of it to freeze.
+            card.barFraction = tone == .waitingDashed
+                ? 0 : left.map { fraction(waitedInAll, waitedInAll + Int64($0)) } ?? 0
+            card.barTone = .frozen
             card.action = .none
             card.actionName = ""
             card.isEnded = true

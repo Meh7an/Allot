@@ -21,7 +21,7 @@ import Testing
     @Test func theValueGivesWayBeforeTheBar() {
         let wide = MeterColumns(scale: 2)
 
-        #expect(wide.label == 96 && wide.value == 158)
+        #expect(wide.label == 96 && wide.value == 156)
         #expect(MeterColumns(scale: 6).value == 0)
     }
 

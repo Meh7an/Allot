@@ -49,6 +49,11 @@ extension AnyTransition {
         .modifier(active: Reveal(progress: 0), identity: Reveal(progress: 1))
     }
 
+    /// A row under Reduce Motion: a short crossfade, with no change of height to follow.
+    static var crossfade: AnyTransition {
+        .opacity.animation(Tokens.Motion.crossfade)
+    }
+
     /// ``reveal``, but entering only after the rows leaving at the same time have gone, as the
     /// last job card gives way to Recently finished.
     static var revealAfterLeaving: AnyTransition {

@@ -100,7 +100,7 @@ The system owns chrome, controls and selection: the system accent (`Color.accent
 - **Space (D013):** `layout.calm` on a 4 pt grid. Panel 360 wide, at most 640 tall, padding 10, 6 between cards; card padding 8 12 10 (strip 6 12); header buttons 28; Settings window at least 700 x 470 with a 180 sidebar.
 - **Radius (D014):** concentric: panel 22 with padding 10, so cards are 12 (inner = outer minus padding); banner 12, Settings group 10, button 14 (circle), chip 9 (capsule), tile 5, bars 2 and 3. Fallback on 14 and 15: panel 18, card 8, header buttons 28 x 28 squares with radius 6.
 - **Depth (D014):** Liquid Glass on the panel frame, clipped to its 22 pt continuous corner, and on the three header buttons, which sit in one `GlassEffectContainer` so they merge rather than stack. Cards, chips, meters and banners are never glass. No custom shadows on content. Reduce Transparency makes the frame opaque and gives the buttons the fallback look.
-- **Motion (D016, `motion.b-calm`, amended by the M0.2 spike on 2026-12-22):** the panel appears at once, with no fade or rise, and fades out over 200 ms when it closes, like the system's own menu bar panels; unpinning slides the panel back under its status item over 250 ms. Pin morphs out of Stay open (`glassEffectID` with the matched-geometry transition, a bouncy spring) on 26+, or reveals 0 to 32 pt over 200 ms `cubic-bezier(.1,.9,.2,1)` with a 150 ms fade on 14 and 15; an ended card holds 4 s then collapses over 240 ms `cubic-bezier(.4,0,.2,1)`; bars glide linearly 900 ms per tick, benchmark steps 700 ms, meters 600 ms. Reduce Motion: no morph, slide or glide; instant swap or a 150 ms crossfade. No motion on Kill, Remove, menu actions or keyboard navigation.
+- **Motion (D016, `motion.b-calm`, amended by the M0.2 spike on 2026-12-22):** the panel appears at once, with no fade or rise, and fades out over 200 ms when it closes, like the system's own menu bar panels; unpinning slides the panel back under its status item over 250 ms. Pin morphs out of Stay open (`glassEffectID` with the matched-geometry transition, a bouncy spring) on 26+, or reveals 0 to 32 pt over 200 ms `cubic-bezier(.1,.9,.2,1)` with a 150 ms fade on 14 and 15; an ended card holds 4 s then collapses over 240 ms `cubic-bezier(.4,0,.2,1)`; bars glide linearly 900 ms per tick, benchmark steps 700 ms, meters 600 ms. Reduce Motion: no morph, slide or glide; instant swap or a 150 ms crossfade. Kill grows into Kill? over 167 ms and back over 120 ms, ease-out, as before the redesign (Mehran, 2026-12-22); no other motion on Remove, menu actions or keyboard navigation.
 - **Icons (D015):** SF Symbols everywhere; the only custom drawing is the Allot mark. Menu bar: five template images (`MenuBarIdle`, `MenuBarBusy`, `MenuBarQueued`, `MenuBarBenchmark`, `MenuBarDown`), state by shape. Menus follow macOS 27 and show no item symbols except the system's own.
 
 ## Components
@@ -110,17 +110,18 @@ Foundation: `components.native` (D017). Native: buttons, toggles, `NSMenu` menus
 | Component | Variants | States built | Canvas board |
 |---|---|---|---|
 | Header glass button (Pin, Stay open, More options) | 28 pt circle of interactive glass; on: glass tinted with the accent and a white symbol; More options opens a native menu 4 pt under itself; fallback (14/15 and Reduce Transparency): 28 x 28 square, radius 6, control fill with a hairline edge, accent fill when on | default, pressed, focus-visible, on, hover where the system draws one; Pin is absent (26+) or collapsed and disabled (fallback) while Stay open is off | FinalComponents, FinalFlyoutLight/Dark, FinalFallbackContrast |
-| Job card (strip + row + detail + state bar) | active, over estimate, Kill confirm, stopped, queued (estimate, no estimate, after benchmark, starts next), removed, benchmark (draining, waiting for quiet, running alone, finished), last known (55%) | default, hover on Kill (danger 14% fill), focus-visible, confirm countdown, ended, loading (last known while starting) | FinalComponents, FinalFlyout*, FinalStates |
+| Job card (strip + row + detail + state bar) | active, over estimate, Kill confirm, stopped, queued (estimate, no estimate, after benchmark, starts next), removed, benchmark (draining, waiting for quiet, running alone, finished), last known (muted text, frozen grey bar) | default, hover on Kill (danger 14% fill), focus-visible, confirm countdown, ended, loading (last known while starting) | FinalComponents, FinalFlyout*, FinalStates |
 | Class chip, Auto chip, Benchmark chip | CPU heavy, GPU heavy, Mixed, Light, Custom; Auto outlined with tooltip "Automatic lease"; Benchmark solid with clock | static | FinalComponents |
 | Process tile | app icon at 16 pt or SF Symbol `terminal` (decorative); dashed queue number `#1` | static | all cards |
 | Kill two-step | Kill (icon) to Kill? (red, 4 s countdown) | press ignored within 300 ms; reverts on timeout, Esc or focus loss | FinalComponents |
+| Resize answers (More, Keep, Pin) | small bordered capsules like Remove, under a resized job's bar | native | not on a board; Mehran, 2026-12-22 |
 | Benchmark stepper | Drain, Quiet (10 ticks), Run | current, past (35%), upcoming | FinalFlyout*, FinalComponents |
 | Resources card | collapsed summary, expanded rows | bullet bars (track, hatched headroom, used fill with GPU share at 45%, reserved tick), Disk row, CPU sparkline, legend | FinalFlyout*, FinalStates |
 | Banners | service stopped (with Start Service), needs update, not installed, version unknown, app update (accent) | default, with sub-line (Last known, notes) | FinalComponents, FinalStates |
 | First-run card | Welcome to Allot, Launch at login switch, Done | default | FinalStates |
 | Empty and idle | header "Idle", Idle line with IDs and usage, Recently finished list | empty | FinalStates |
 | Loading | "Starting service…" with spinner, dim mark | loading | FinalStates |
-| Error | service stopped banner, last-known jobs at 55%, red warning glyph in the header | error | FinalStates |
+| Error | service stopped banner, last-known jobs in muted text with frozen bars, red warning glyph in the header | error | FinalStates |
 | Settings row | label, help, key in mono, control; live sentence; reset per design/settings | as design/settings section 3 | FinalSettingsAdmission |
 | Settings sheet | edit class or rule | default, error per design/settings | FinalSettingsSizesSheet |
 | Undo toast (Settings) | message with Undo | default | unchanged from today, restyled to a 12 pt radius capsule |
@@ -135,7 +136,7 @@ Foundation: `components.native` (D017). Native: buttons, toggles, `NSMenu` menus
 
 | Screen | Layout | Board |
 |---|---|---|
-| Flyout | Header (mark, summary, Pin, Stay open, More options), then Benchmark, Running and Waiting groups of job cards, the Idle line, Resources docked at the bottom; the list scrolls under Resources past 640 pt | `screens/FinalFlyoutLight.dc.html`, `FinalFlyoutDark.dc.html` |
+| Flyout | Header (mark, summary, Pin, Stay open, More options), then Benchmark, Running and Waiting groups of job cards, the Idle line, Resources docked at the bottom; past 640 pt the list scrolls and ends 6 pt above Resources | `screens/FinalFlyoutLight.dc.html`, `FinalFlyoutDark.dc.html` |
 | Flyout states | service stopped, starting, first run, idle with update and recent jobs | `screens/FinalStates.dc.html` |
 | Fallback and contrast | macOS 14 and 15 fallback; Increase Contrast | `screens/FinalFallbackContrast.dc.html` |
 | Menus, alert, notification | right-click menu, More options, Stop the service? alert, running-long notification with Show | `screens/FinalMenusAlerts.dc.html` |
@@ -239,6 +240,7 @@ Change a decision with the design wizard in change mode against `design/macos/`;
 
 ## Change log
 
+- 2026-12-22: M3.1 (Mehran's decisions): Kill keeps its 167 / 120 ms morph into Kill?; last-known cards are muted with a frozen bar everywhere in this spec (two tables still said 55%); Finished and Ended by allotd cards mute the command with no strikethrough; the resize answers More, Keep and Pin take Remove's look; the list ends 6 pt above the docked Resources card instead of running under it, since borderless cards that touch read as one.
 - 2026-12-22: M2.1 brings Motion, Depth, the header button component and Handoff in line with the M0.2 glass spike (Mehran's checks on macOS 27): clipped glass frame, instant open with a 200 ms fade-out, slide back on unpin, `glassEffect` header buttons (tinted when on) with the matched-geometry Pin morph, fallback buttons as 28 pt squares, More options as a button that opens an `NSMenu`, drag from the summary and mark, `NSButton.hasDestructiveAction`.
 - 2026-12-21: S20 review fixes (D022): concentric radii (panel 22), no opacity on ended or last-known text, solid focus ring, meter legend swatches, process icon instead of initials, 24 pt hit areas, consistent sample data.
 - 2026-12-21: created by the design wizard (D001-D021). Supersedes `design/settings/DESIGN.md` D8 (toolbar tabs) on macOS with a sidebar (D021). Repairs two failing light tokens of `plan/design handoff` (waiting amber, subtle text) and darkens running, danger and muted text one step for glass (S20 check).

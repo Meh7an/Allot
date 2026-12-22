@@ -32,6 +32,11 @@ enum PanelLook: Equatable {
         hasGlass ? Tokens.Radius.panel : Tokens.Radius.fallbackPanel
     }
 
+    /// The corner radius of the cards inside the panel, switched as ``cornerRadius`` is.
+    static var cardRadius: CGFloat {
+        hasGlass ? Tokens.Radius.card : Tokens.Radius.fallbackCard
+    }
+
     private static var hasGlass: Bool {
         if #available(macOS 26, *) {
             return true

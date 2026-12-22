@@ -1,6 +1,7 @@
 /// Where a process tile's icon comes from. Command-line tools all share Finder's generic
 /// executable icon, which says nothing, so only a process inside an app bundle (Xcode's
-/// toolchain, LM Studio's runtime) shows an icon: the bundle's own. Others keep their initials.
+/// toolchain, LM Studio's runtime) shows an icon: the bundle's own. Others show the `terminal`
+/// symbol.
 public enum ProcessIcon {
     /// The outermost `.app` bundle that contains `exe`, or `nil` when there is none.
     public static func bundlePath(forExe exe: String?) -> String? {

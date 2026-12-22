@@ -3,37 +3,44 @@ import AllotKit
 import AppKit
 import SwiftUI
 
-/// The 20 pt tile before the command: the app's icon, the initials, or a queued job's dashed
-/// `#N`.
+/// The 20 pt tile before the command: the app's icon, the `terminal` symbol for a command-line
+/// tool, or a queued job's `#N` in a dashed ring.
 struct ProcessTile: View {
+    private static let iconSize: CGFloat = 16
+    private static let ringSize: CGFloat = 18
+
     let card: JobCard
 
     var body: some View {
-        Group {
-            if card.isQueued {
-                Text(card.tile)
-                    .font(Tokens.Font.Panel.initials)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 20)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 4)
-                            .strokeBorder(
-                                Tokens.Border.queueTile,
-                                style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
-            } else if let icon = ProcessIcons.icon(forExe: card.exePath) {
-                Image(nsImage: icon)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 16, height: 16)
-                    .frame(width: 20, height: 20)
-            } else {
-                Text(card.tile)
-                    .font(Tokens.Font.Panel.initials)
-                    .frame(width: 20, height: 20)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(Tokens.Surface.tile))
-            }
+        content
+            .frame(width: Tokens.Size.tile, height: Tokens.Size.tile)
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var content: some View {
+        if card.isQueued {
+            Text(card.tile)
+                .font(Tokens.Font.Panel.queueNumber)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.horizontal, 2)
+                .frame(width: Self.ringSize, height: Self.ringSize)
+                .overlay(
+                    Circle().strokeBorder(
+                        Tokens.Border.queueTile, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+        } else if let icon = ProcessIcons.icon(forExe: card.exePath) {
+            Image(nsImage: icon)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: Self.iconSize, height: Self.iconSize)
+        } else {
+            Image(systemName: "terminal")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Tokens.Fg.muted)
+                .frame(width: Tokens.Size.tile, height: Tokens.Size.tile)
+                .background(
+                    RoundedRectangle(cornerRadius: Tokens.Radius.tile).fill(Tokens.Surface.tile))
         }
-        .accessibilityHidden(true)
     }
 }
 
@@ -57,10 +64,26 @@ enum ProcessIcons {
     }
 }
 
-/// The 32 pt control at a card's right: Kill, the red Kill? confirm, Remove, or a spacer.
+extension View {
+    /// The text buttons on a card (Remove, More, Keep and Pin): the system's small bordered
+    /// capsule, with its text following Text Size.
+    func cardTextButton() -> some View {
+        font(Tokens.Font.Panel.detail)
+            .lineLimit(1)
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+    }
+}
+
+/// The control at a card's right: Kill, the red Kill? confirm, Remove, or a spacer.
 struct CardActionView: View {
     let id: Int64
     let card: JobCard
+
+    /// What VoiceOver says for the control; its tooltip is the card's `actionName`.
+    let label: String
+
     let actions: CardActions
 
     private static let actions: [CardAction] = [.kill, .confirm, .remove, .none]
@@ -71,15 +94,17 @@ struct CardActionView: View {
     // this stays empty, and Esc, the countdown and the panel closing still cancel a Kill?.
     @FocusState private var focused: CardAction?
 
-    /// The Windows morph: Kill? fades in over 167 ms, the others over 120 ms.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The Windows morph: Kill? grows in a little slower than the others.
     static func morph(to action: CardAction) -> Animation {
-        .easeOut(duration: action == .confirm ? 0.167 : 0.12)
+        action == .confirm ? Tokens.Motion.confirm : Tokens.Motion.cardAction
     }
 
     // Every action stays laid out and only the shown one is opaque, so the control's width
     // can move between theirs: Kill? grows out of Kill at its right edge and shrinks back into
-    // it, and the chip beside it slides both ways. The card row animates that width (not with
-    // reduced motion); the fade always runs.
+    // it, and the chip beside it slides both ways. The card row animates that width; with
+    // reduced motion the controls only crossfade.
     var body: some View {
         ZStack(alignment: .trailing) {
             ForEach(Self.actions, id: \.self) { action in
@@ -93,7 +118,9 @@ struct CardActionView: View {
                     .accessibilityHidden(!isShown)
             }
         }
-        .animation(Self.morph(to: card.action), value: card.action)
+        .animation(
+            reduceMotion ? Tokens.Motion.crossfade : Self.morph(to: card.action),
+            value: card.action)
         .frame(width: width, alignment: .trailing)
         .clipped()
         .buttonStyle(.plain)
@@ -141,7 +168,7 @@ struct CardActionView: View {
         if card.action == .none && (card.isSending || card.isEnded) {
             return 0
         }
-        return widths[card.action] ?? 32
+        return widths[card.action] ?? Tokens.Size.Button.row
     }
 
     @ViewBuilder private func button(for action: CardAction) -> some View {
@@ -153,70 +180,61 @@ struct CardActionView: View {
                 } label: {
                     Image(systemName: "xmark.circle")
                         .font(.system(size: 15))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 32, height: 32)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(isHovered ? Tokens.Status.killHover : .clear))
+                        .foregroundStyle(Tokens.Fg.muted)
+                        .frame(width: Tokens.Size.Button.row, height: Tokens.Size.Button.row)
+                        .background(Circle().fill(isHovered ? Tokens.Status.killHover : .clear))
                         .contentShape(Rectangle())
                 }
             case .confirm:
                 Button {
                     actions.kill(id)
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 14))
                         Text("Kill?")
                             .font(Tokens.Font.Panel.action)
                     }
-                    .foregroundStyle(.white)
-                    .padding(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 10))
-                    .frame(height: 32)
+                    .foregroundStyle(Tokens.Fg.onDanger)
+                    .padding(EdgeInsets(top: 0, leading: 7, bottom: 0, trailing: 10))
+                    .frame(height: Tokens.Size.Button.row)
                     .background(
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(
-                                isHovered
-                                    ? Tokens.Status.dangerFillHover : Tokens.Status.dangerFill))
+                        Capsule().fill(
+                            isHovered ? Tokens.Status.dangerFillHover : Tokens.Status.dangerFill))
                     .contentShape(Rectangle())
                 }
                 .accessibilityHint("Stops the command and its child processes")
             case .remove:
-                Button {
+                Button("Remove") {
                     actions.remove(id)
-                } label: {
-                    Text("Remove")
-                        .font(Tokens.Font.Panel.detail)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 8)
-                        .frame(height: 32)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(isHovered ? Tokens.buttonHover : .clear))
-                        .contentShape(Rectangle())
                 }
+                .cardTextButton()
             case .none:
                 Color.clear
-                    .frame(width: 32, height: 32)
+                    .frame(width: Tokens.Size.Button.row, height: Tokens.Size.Button.row)
             }
         }
-        .accessibilityLabel(card.actionName)
+        .accessibilityLabel(label)
     }
 }
 
-/// The More, Keep and Pin buttons under a resize line: small text buttons in the style of
-/// Remove, each named for the job and explained by its tooltip.
+/// The More, Keep and Pin buttons of a resized job, in the look of Remove, each named for the
+/// job and explained by its tooltip.
 struct AnswerStripView: View {
     let id: Int64
     let strip: AnswerStrip
     let actions: CardActions
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: Tokens.Space.s6) {
             ForEach(strip.buttons, id: \.answer) { button in
-                AnswerButtonView(button: button) {
+                Button(button.label) {
                     actions.answer(id, button.answer)
                 }
+                .cardTextButton()
+                .help(button.tooltip)
+                .accessibilityLabel(button.name)
+                .accessibilityHint(button.tooltip)
             }
             Spacer(minLength: 0)
         }
@@ -224,33 +242,7 @@ struct AnswerStripView: View {
     }
 }
 
-private struct AnswerButtonView: View {
-    let button: AnswerButton
-    let send: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: send) {
-            Text(button.label)
-                .font(Tokens.Font.Panel.detail)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .frame(height: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(isHovered ? Tokens.buttonHover : .clear))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help(button.tooltip)
-        .accessibilityLabel(button.name)
-        .accessibilityHint(button.tooltip)
-    }
-}
-
-/// The 2 pt bar along a card's bottom: elapsed or waited against the estimate.
+/// The capsule bar under a card's detail line: elapsed or waited against the estimate.
 struct EdgeBar: View {
     let fraction: Double
     let tone: EdgeBarTone
@@ -259,20 +251,17 @@ struct EdgeBar: View {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            Tokens.track
-            switch tone {
-            case .waitingDashed:
-                Dashes(colour: Tokens.Status.waiting)
-            case .none:
-                EmptyView()
-            default:
+            if tone == .waitingDashed {
+                Dashes(colour: colour)
+            } else {
+                Tokens.track
                 GlidingFill(
                     start: 0, end: fraction, colour: colour,
-                    motion: reduceMotion ? nil : Tokens.Motion.bar)
+                    motion: reduceMotion ? nil : Tokens.Motion.bar, isCapsule: true)
             }
         }
-        .frame(height: 2)
-        .opacity(tone == .none ? 0 : 1)
+        .frame(height: Tokens.Size.Bar.edge)
+        .clipShape(Capsule())
         .accessibilityHidden(true)
     }
 
@@ -285,14 +274,12 @@ struct EdgeBar: View {
     }
 }
 
-/// A wait with no estimate: 6 pt of amber, then 6 pt of amber at 18%, across the card.
+/// A wait with no estimate: 6 pt of amber, then a 6 pt gap, along the bar.
 private struct Dashes: View {
     let colour: Color
 
     var body: some View {
         DrawingView { context, size, environment in
-            context.setFillColor(colour.opacity(0.18).cgColor(in: environment))
-            context.fill(CGRect(origin: .zero, size: size))
             context.setFillColor(colour.cgColor(in: environment))
             var x: CGFloat = 0
             while x < size.width {
@@ -304,8 +291,12 @@ private struct Dashes: View {
 }
 
 /// A benchmark's Drain / Quiet / Run stepper: three segments of 1 / 1.4 / 1 with 6 pt
-/// between them, each a 3 pt bar above its label; Quiet has a tick per second of quiet.
+/// between them, each a 3 pt bar above its label; the current Quiet has a tick per second of
+/// quiet.
 struct BenchmarkStepper: View {
+    private static let barHeight: CGFloat = 3
+    private static let labelGap: CGFloat = 3
+
     let steps: BenchmarkSteps
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -318,7 +309,11 @@ struct BenchmarkStepper: View {
                     bar(fill(for: .drain), width: unit)
                 }
                 segment(.quiet, "Quiet", width: unit * 1.4) {
-                    ticks(width: unit * 1.4)
+                    if steps.current == .quiet {
+                        ticks(width: unit * 1.4)
+                    } else {
+                        bar(fill(for: .quiet), width: unit * 1.4)
+                    }
                 }
                 segment(.run, "Run", width: unit) {
                     ZStack(alignment: .leading) {
@@ -326,17 +321,17 @@ struct BenchmarkStepper: View {
                         if steps.current == .run {
                             GlidingFill(
                                 start: 0, end: steps.runFraction, colour: Tokens.Status.benchmark,
-                                motion: reduceMotion ? nil : Tokens.Motion.step
+                                motion: reduceMotion ? nil : Tokens.Motion.step, isCapsule: true
                             )
-                            .frame(width: max(0, unit), height: 3)
-                            .clipShape(RoundedRectangle(cornerRadius: 1))
+                            .frame(width: max(0, unit), height: Self.barHeight)
+                            .clipShape(Capsule())
                         }
                     }
                 }
             }
         }
         // A GeometryReader takes no height from its content, so the label's is set here.
-        .frame(height: 3 + 2 + 14 * CGFloat(TextScale.shared.size.scale))
+        .frame(height: Self.barHeight + Self.labelGap + 14 * Tokens.Font.scale)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
     }
@@ -347,19 +342,19 @@ struct BenchmarkStepper: View {
         width: CGFloat,
         @ViewBuilder bar: () -> Bar
     ) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Self.labelGap) {
             bar()
             Text(label)
                 .font(Tokens.Font.Panel.small)
-                .foregroundStyle(labelColour(step))
+                .foregroundStyle(step == steps.current ? Tokens.Fg.default : Tokens.Fg.muted)
         }
         .frame(width: width, alignment: .leading)
     }
 
     private func bar(_ colour: Color, width: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: 1)
+        Capsule()
             .fill(colour)
-            .frame(width: max(0, width), height: 3)
+            .frame(width: max(0, width), height: Self.barHeight)
     }
 
     private func ticks(width: CGFloat) -> some View {
@@ -367,7 +362,9 @@ struct BenchmarkStepper: View {
         let tick = (width - CGFloat(count - 1) * 2) / CGFloat(count)
         return HStack(spacing: 2) {
             ForEach(0..<count, id: \.self) { index in
-                bar(tickColour(index), width: tick)
+                bar(
+                    index < steps.quietTicks ? Tokens.Status.benchmark : Tokens.Step.upcoming,
+                    width: tick)
             }
         }
     }
@@ -379,21 +376,6 @@ struct BenchmarkStepper: View {
         }
         return step == steps.current && step != .run
             ? Tokens.Status.benchmark : Tokens.Step.upcoming
-    }
-
-    private func tickColour(_ index: Int) -> Color {
-        switch steps.current {
-        case .drain: Tokens.Step.upcoming
-        case .quiet: index < steps.quietTicks ? Tokens.Status.benchmark : Tokens.Step.upcoming
-        case .run, .done: Tokens.Status.benchmark.opacity(0.35)
-        }
-    }
-
-    private func labelColour(_ step: BenchmarkStep) -> Color {
-        if step == steps.current {
-            return .primary
-        }
-        return step < steps.current ? .secondary : Tokens.Fg.muted
     }
 
     private var accessibilityText: String {

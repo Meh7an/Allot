@@ -250,8 +250,10 @@ private func scenarioCard(_ name: String, _ command: String) throws -> JobCard {
         #expect(card.tile == "#1")
         #expect(card.strong == "Removed")
         #expect(card.detail == " · Claude was notified")
-        #expect(card.time == "")
-        #expect(card.barTone == .none)
+        #expect(card.time == "at 0:42")
+        #expect(card.barTone == .frozen)
+        #expect(abs(card.barFraction - 0.35) < 0.001)
+        #expect(card.isEnded && card.isStruck)
         #expect(card.announcement == "Removed npm run test:e2e · Claude was notified")
     }
 
@@ -275,5 +277,36 @@ private func scenarioCard(_ name: String, _ command: String) throws -> JobCard {
         #expect(snapshot.groups.map(\.kind) == [.benchmark, .running, .waiting])
         #expect(snapshot.groups.map(\.heading) == ["Benchmark", "Running · 1", "Waiting · 1"])
         #expect(snapshot.benchmark == .draining)
+    }
+}
+
+@Suite struct ActionLabelTests {
+    private func rows(_ scenario: String) throws -> [JobRow] {
+        try scenarioSnapshot(scenario).groups.flatMap(\.jobs)
+    }
+
+    @Test func killNamesTheProcess() throws {
+        let row = try #require(try rows("several").first { $0.card.action == .kill })
+
+        #expect(row.actionLabel == "Kill cargo")
+    }
+
+    @Test func confirmKeepsItsOwnName() throws {
+        let row = try #require(try rows("c-confirm").first { $0.card.action == .confirm })
+
+        #expect(row.actionLabel == "Confirm kill cargo")
+    }
+
+    @Test func removeNamesTheCommandAndTheTooltipNamesTheQueue() throws {
+        let row = try #require(try rows("several").first { $0.card.action == .remove })
+
+        #expect(row.actionLabel == "Remove npm run test:e2e")
+        #expect(row.card.actionName == "Remove npm run test:e2e from queue")
+    }
+
+    @Test func aRemovedCardHasNoLabel() throws {
+        let row = try #require(try rows("c-removed").first { $0.card.isEnded })
+
+        #expect(row.actionLabel == "")
     }
 }

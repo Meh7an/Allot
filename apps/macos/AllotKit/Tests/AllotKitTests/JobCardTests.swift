@@ -177,6 +177,19 @@ private func queued(
         #expect(card.tile == "CA")
     }
 
+    @Test func aRemovedWaitWithoutAnEstimateLeavesTheBarEmpty() throws {
+        let state = try Handoff.state(wait: ["npm", "ctest"])
+        let stop = StopView(kind: .remove, phase: .ended, endedAtMs: Handoff.nowMs)
+
+        let card = JobCard.forQueued(
+            state.queue[1], nowMs: Handoff.nowMs + 3000, afterBenchmark: false,
+            lastKnown: false, stop: stop)
+
+        #expect(card.time == "at 0:18")
+        #expect(card.barTone == .frozen)
+        #expect(card.barFraction == 0)
+    }
+
     @Test func lastKnownBenchmarkKeepsOnlyItsPlainLine() throws {
         let state = try Handoff.state(bench: "run")
 

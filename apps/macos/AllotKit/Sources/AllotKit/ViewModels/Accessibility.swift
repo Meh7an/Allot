@@ -29,8 +29,8 @@ public enum TextSize: String, Codable, Sendable, Equatable, CaseIterable, Identi
 
 /// The widths of a Resources row's outer columns, alike in every row so the bars line up.
 public struct MeterColumns: Sendable, Equatable {
-    // The panel's 360 less the card's margins, border and padding and the gaps between columns.
-    private static let room = 302.0
+    // The panel's 360 less the card's margins and padding and the gaps between columns.
+    private static let room = 300.0
     private static let label = 48.0
     private static let value = 108.0
     private static let minBar = 48.0
@@ -43,6 +43,14 @@ public struct MeterColumns: Sendable, Equatable {
         let wider = max(1, scale)
         label = (Self.label * wider).rounded()
         value = max(0, min((Self.value * wider).rounded(), Self.room - Self.minBar - label))
+    }
+}
+
+extension JobRow {
+    /// What VoiceOver says for the card's button: `Kill cargo`, or `Remove <command>`. The
+    /// tooltip is the card's own ``JobCard/actionName``.
+    public var actionLabel: String {
+        card.action == .remove ? "Remove \(command)" : card.actionName
     }
 }
 

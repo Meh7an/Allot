@@ -34,58 +34,18 @@ struct PanelActions {
     let bodyHeightChanged: (CGFloat) -> Void
 }
 
-/// The list's visible area: all of it but the bottom `depth` under the Resources card, plus the
-/// two corners its rounded top leaves open (`inset` in from the sides, `radius` wide).
-private struct NotchClip: Shape {
-    // A cubic's control distance for a quarter circle.
-    private static let kappa: CGFloat = 0.5523
-
-    let depth: CGFloat
-    let inset: CGFloat
-    let radius: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path(CGRect(
-            x: rect.minX, y: rect.minY, width: rect.width, height: rect.height - depth))
-        guard depth > 0 else {
-            return path
-        }
-        let top = rect.maxY - depth
-        let control = radius * (1 - Self.kappa)
-        // Each notch runs from the card's corner point along its edge and back over the arc.
-        let left = rect.minX + inset
-        path.move(to: CGPoint(x: left, y: top))
-        path.addLine(to: CGPoint(x: left + radius, y: top))
-        path.addCurve(
-            to: CGPoint(x: left, y: top + radius),
-            control1: CGPoint(x: left + control, y: top),
-            control2: CGPoint(x: left, y: top + control))
-        path.closeSubpath()
-        let right = rect.maxX - inset
-        path.move(to: CGPoint(x: right, y: top))
-        path.addLine(to: CGPoint(x: right, y: top + radius))
-        path.addCurve(
-            to: CGPoint(x: right - radius, y: top),
-            control1: CGPoint(x: right, y: top + control),
-            control2: CGPoint(x: right - control, y: top))
-        path.closeSubpath()
-        return path
-    }
-}
-
 /// The list above the docked Resources card: the card (second subview) at its own height, which
 /// changes frame by frame while it expands or collapses, and the list (first subview) at its
-/// natural height, cut to what the panel's maximum leaves above the card, running `overlap`
-/// under the card. The card draws over the list.
+/// natural height, cut to what the panel's maximum leaves above the card, `gap` above it.
 private struct DockLayout: Layout {
     let listHeight: CGFloat
     let maxHeight: CGFloat
-    let overlap: CGFloat
+    let gap: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? Tokens.Size.Panel.width
         let (list, card) = heights(width: width, subviews)
-        return CGSize(width: width, height: list + card)
+        return CGSize(width: width, height: list + gap + card)
     }
 
     func placeSubviews(
@@ -100,9 +60,9 @@ private struct DockLayout: Layout {
         let (list, card) = heights(width: bounds.width, subviews)
         subviews[0].place(
             at: bounds.origin, anchor: .topLeading,
-            proposal: ProposedViewSize(width: bounds.width, height: list + overlap))
+            proposal: ProposedViewSize(width: bounds.width, height: list))
         subviews[1].place(
-            at: CGPoint(x: bounds.minX, y: bounds.minY + list), anchor: .topLeading,
+            at: CGPoint(x: bounds.minX, y: bounds.minY + list + gap), anchor: .topLeading,
             proposal: ProposedViewSize(width: bounds.width, height: card))
     }
 
@@ -111,7 +71,7 @@ private struct DockLayout: Layout {
             return (0, 0)
         }
         let card = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil)).height
-        return (min(listHeight, max(0, maxHeight - card)), card)
+        return (min(listHeight, max(0, maxHeight - card - gap)), card)
     }
 }
 
@@ -161,13 +121,15 @@ struct PanelView: View {
 
     // The list and the docked Resources card are placed in one layout pass from the card's
     // height as it is drawn, so they never drift apart while it animates: the rows keep their
-    // place from the top, and the card stays right under the list. The list runs `notch` under
-    // the card, clipped to the two notches beside its rounded top corners, so scrolled rows
-    // show there but never through the card.
+    // place from the top, and the card stays right under the list. A scrolled row ends at the
+    // gap between two cards: borderless cards that touch would read as one.
     var body: some View {
-        let notch = model.resources.isVisible ? Tokens.notchDepth : 0
+        let hasDock = model.resources.isVisible
         ScrollViewReader { proxy in
-            DockLayout(listHeight: listHeight, maxHeight: layout.bodyMaxHeight, overlap: notch) {
+            DockLayout(
+                listHeight: listHeight, maxHeight: layout.bodyMaxHeight,
+                gap: hasDock ? Tokens.Space.s6 : 0
+            ) {
                 ScrollView {
                     VStack(spacing: 0) {
                         Color.clear.frame(height: 0).id(Self.top)
@@ -175,17 +137,17 @@ struct PanelView: View {
                             snapshot: model.snapshot, banner: model.banner,
                             update: model.updateView, actions: cardActions)
                     }
+                    .padding(.bottom, hasDock ? 0 : Tokens.Size.Panel.padding)
                     .onGeometryChange(for: CGFloat.self, of: \.size.height) { height in
                         follow { listHeight = height }
                     }
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .defaultScrollAnchor(.top)
-                .clipShape(NotchClip(depth: notch, inset: 8, radius: Tokens.cardRadius))
                 VStack(spacing: 0) {
-                    if model.resources.isVisible {
+                    if hasDock {
                         ResourcesCard(view: model.resources, toggle: { model.toggleResources() })
-                            .padding(EdgeInsets(top: 0, leading: 8, bottom: 8, trailing: 8))
+                            .padding([.horizontal, .bottom], Tokens.Size.Panel.padding)
                     }
                 }
             }

@@ -78,7 +78,7 @@ public enum Handoff {
     ]
 
     // Executables inside app bundles every Mac has, for the icons scenario; go's is a plain
-    // command-line tool, so it keeps its initials.
+    // command-line tool, so it shows the terminal symbol.
     private static let exes = [
         "cargo": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
         "py": "/System/Applications/Utilities/Activity Monitor.app/Contents/MacOS/Activity Monitor",

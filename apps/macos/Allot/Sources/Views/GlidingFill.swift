@@ -12,6 +12,9 @@ struct GlidingFill: NSViewRepresentable {
     /// `nil` moves at once.
     let motion: GlidingFillMotion?
 
+    /// Rounds the span's ends, for a bar that is one capsule.
+    var isCapsule = false
+
     func makeNSView(context: Context) -> GlidingFillView {
         GlidingFillView()
     }
@@ -19,7 +22,7 @@ struct GlidingFill: NSViewRepresentable {
     func updateNSView(_ view: GlidingFillView, context: Context) {
         view.show(
             start: start, end: end, colour: colour.cgColor(in: context.environment),
-            motion: motion)
+            motion: motion, isCapsule: isCapsule)
     }
 }
 
@@ -40,6 +43,7 @@ final class GlidingFillView: NSView {
     private let fill = CALayer()
     private var start = 0.0
     private var end = 0.0
+    private var isCapsule = false
     private var hasShown = false
 
     init() {
@@ -59,10 +63,17 @@ final class GlidingFillView: NSView {
     }
 
     /// The first value shows at once, and a new width only resizes.
-    func show(start: Double, end: Double, colour: CGColor, motion: GlidingFillMotion?) {
+    func show(
+        start: Double,
+        end: Double,
+        colour: CGColor,
+        motion: GlidingFillMotion?,
+        isCapsule: Bool
+    ) {
         let moved = start != self.start || end != self.end
         self.start = start
         self.end = end
+        self.isCapsule = isCapsule
         apply(colour: colour, motion: hasShown && moved ? motion : nil)
         hasShown = true
     }
@@ -86,6 +97,7 @@ final class GlidingFillView: NSView {
         let from = bounds.width * max(0, start)
         let to = bounds.width * max(start, end)
         fill.frame = CGRect(x: from, y: 0, width: to - from, height: bounds.height)
+        fill.cornerRadius = isCapsule ? min(to - from, bounds.height) / 2 : 0
         // A colour never glides; it changes with the appearance and the card's state.
         if fill.backgroundColor != colour {
             CATransaction.setDisableActions(true)

@@ -261,6 +261,14 @@ enum Tokens {
         /// Bars follow the ticking time.
         static let bar = GlidingFillMotion.linear(Duration.bar)
         static let step = GlidingFillMotion.linear(Duration.step)
+
+        /// What a row does instead of growing or collapsing under Reduce Motion.
+        static let crossfade = Easing.standard.animation(duration: Duration.fade)
+
+        // Not in the token files: Kill growing into Kill? and back, kept from before the
+        // redesign (Mehran, 2026-12-22).
+        static let confirm = Animation.easeOut(duration: 0.167)
+        static let cardAction = Animation.easeOut(duration: 0.12)
     }
 
     /// `type.*`: the panel and Settings roles, each multiplied by More options › Text Size
@@ -282,9 +290,8 @@ enum Tokens {
             static var action: SwiftUI.Font { .system(size: sized(12), weight: .semibold) }
             static var small: SwiftUI.Font { .system(size: sized(10)) }
 
-            /// Not scaled, since the initials must fit their 20 pt tile.
-            static let initials = SwiftUI.Font.system(
-                size: 9, weight: .semibold, design: .monospaced)
+            /// A queued job's `#N`. Not scaled, since it must fit its 18 pt ring.
+            static let queueNumber = SwiftUI.Font.system(size: 9, design: .monospaced)
         }
 
         /// `type.settings.*`
@@ -330,25 +337,6 @@ enum Tokens {
 
     static let chipText = Color(
         light: hex(0x3A3A3A), dark: hex(0xDEDEDE), lightContrast: .black, darkContrast: .white)
-
-    /// Behind the Remove button while hovered.
-    static let buttonHover = Color(light: .black.opacity(0.06), dark: .white.opacity(0.08))
-
-    // Today's values that later milestones replace. Each goes away with its milestone, as
-    // PROGRESS.md lists.
-
-    /// M3.1 moves cards to `Radius.card` (12, or `Radius.fallbackCard`).
-    static let cardRadius: CGFloat = 6
-
-    /// Ended cards' tile, command and chip, until M3.1 strikes them through in muted text.
-    static let endedOpacity = 0.5
-
-    /// Last known jobs while the service is down, until M3.1.
-    static let lastKnownOpacity = 0.55
-
-    /// How far the list runs under the Resources card, for the notches beside its rounded top
-    /// corners, until M3.1 decides on the notch clip.
-    static let notchDepth: CGFloat = 6
 
     private static func hex(_ value: UInt32) -> Color {
         Color(
