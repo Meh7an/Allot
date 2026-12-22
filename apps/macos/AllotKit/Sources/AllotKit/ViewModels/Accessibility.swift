@@ -55,17 +55,38 @@ extension JobRow {
 }
 
 extension MeterRow {
-    /// What VoiceOver reads after the label: the value, then what the tooltip shows a pointer.
+    /// What VoiceOver reads after the label, in percent of the bar:
+    /// `62 percent used, 75 reserved, 15 kept free`.
+    public var spokenUse: String {
+        guard isMeasured else {
+            return "\(value) used"
+        }
+        let held = reserved.map { "\(percent($0)) reserved" } ?? "none reserved"
+        return "\(percent(used)) percent used, \(held), \(percent(1 - headroom)) kept free"
+    }
+
+    /// The figures behind ``spokenUse``, read as its hint: the value, then what the tooltip
+    /// shows a pointer.
     public var spokenValue: String {
         tooltip.isEmpty ? value : "\(value), \(tooltip)"
     }
 }
 
 extension DriveRow {
-    /// What VoiceOver reads after the label: the space, the rates, and where it is mounted.
+    /// What VoiceOver reads after the label. Leases reserve no disk space, so it is the use alone.
+    public var spokenUse: String {
+        "\(percent(used)) percent used"
+    }
+
+    /// The figures behind ``spokenUse``, read as its hint: the space, the rates, and where it is
+    /// mounted.
     public var spokenValue: String {
         [value, activity, id].filter { !$0.isEmpty }.joined(separator: ", ")
     }
+}
+
+private func percent(_ fraction: Double) -> String {
+    Format.whole(fraction * 100)
 }
 
 /// Decides what VoiceOver announces as snapshots go by while the panel is open: the summary when it

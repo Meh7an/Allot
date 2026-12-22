@@ -110,6 +110,25 @@ private func dedicated(totalMb: Any = 12288) throws -> UiState {
         #expect(vram.tooltip == "2 GB reserved · total not reported")
     }
 
+    @Test func everyRowSpeaksItsUse() throws {
+        let shared = card(try Fixtures.state("macos"))
+        let own = card(try dedicated())
+
+        #expect(shared.meters.map(\.spokenUse) == [
+            "38 percent used, 14 reserved, 15 kept free",
+            "67 percent used, 33 reserved, 15 kept free",
+            "64 percent used, 60 reserved, 15 kept free",
+        ])
+        #expect(row(own, "vram:0")?.spokenUse == "42 percent used, 17 reserved, 15 kept free")
+        #expect(shared.drives.first?.spokenUse == "61 percent used")
+    }
+
+    @Test func vramWithoutATotalSpeaksNoPercentage() throws {
+        let view = card(try dedicated(totalMb: NSNull()))
+
+        #expect(row(view, "vram:0")?.spokenUse == "5.0 GB used")
+    }
+
     @Test func drivesUseVolumeNamesAndTheirSpaceAndActivity() throws {
         let view = card(try Fixtures.state("macos")) { $0 == "/" ? "Macintosh HD" : nil }
 

@@ -56,6 +56,22 @@ import Testing
         #expect(meter(tooltip: "").spokenValue == "64%")
     }
 
+    @Test func aMeterSpeaksUsedReservedAndKeptFree() {
+        #expect(meter(used: 0.62, reserved: 0.75).spokenUse
+            == "62 percent used, 75 reserved, 15 kept free")
+        #expect(meter(used: 0.62, reserved: nil).spokenUse
+            == "62 percent used, none reserved, 15 kept free")
+        #expect(meter(used: 0.005, reserved: 1, headroom: 1).spokenUse
+            == "1 percent used, 100 reserved, 0 kept free")
+    }
+
+    @Test func aDriveSpeaksItsUseAlone() {
+        let drive = DriveRow(
+            id: "/", label: "Macintosh HD", used: 0.714, activity: "Idle", value: "355 / 500 GB")
+
+        #expect(drive.spokenUse == "71 percent used")
+    }
+
     @Test func aDriveReadsItsSpaceRatesAndMountPoint() {
         let drive = DriveRow(
             id: "/Volumes/Backup", label: "Backup", used: 0.5, activity: "R 42 · W 8 MB/s",
@@ -67,10 +83,15 @@ import Testing
         #expect(quiet.spokenValue == "1.21 / 1.82 TB, /")
     }
 
-    private func meter(tooltip: String) -> MeterRow {
+    private func meter(
+        used: Double = 0.64,
+        reserved: Double? = nil,
+        headroom: Double = 0.85,
+        tooltip: String = ""
+    ) -> MeterRow {
         MeterRow(
-            id: "cpu", label: "CPU", used: 0.64, shared: nil, reserved: nil, headroom: 0.85,
-            value: "64%", tooltip: tooltip, spark: [])
+            id: "cpu", label: "CPU", used: used, shared: nil, reserved: reserved,
+            headroom: headroom, value: "64%", tooltip: tooltip, spark: [])
     }
 }
 

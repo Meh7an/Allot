@@ -16,26 +16,30 @@ struct ResourcesCard: View {
     var body: some View {
         VStack(spacing: 0) {
             Button(action: toggle) {
-                HStack(spacing: 8) {
+                HStack(spacing: Tokens.Space.s8) {
                     Text("Resources")
                         .font(Tokens.Font.Panel.heading)
-                    Text(view.summary)
-                        .font(Tokens.Font.Panel.detail)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .opacity(view.isExpanded ? 0 : 1)
-                    // Up while collapsed, down while expanded, as on Windows.
-                    Image(systemName: "chevron.up")
-                        .font(.system(size: 11, weight: .semibold))
-                        .rotationEffect(.degrees(view.isExpanded ? 180 : 0))
-                        .frame(width: 32, height: 32)
+                        .fixedSize()
+                    ZStack(alignment: .trailing) {
+                        // At Larger the summary is wider than its place; shrunk it still shows
+                        // every meter, where an ellipsis would hide the GPU.
+                        Text(view.summary)
+                            .font(Tokens.Font.Panel.detail)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .opacity(view.isExpanded ? 0 : 1)
+                        CpuTrace(samples: view.meters.first { $0.id == "cpu" }?.spark ?? [])
+                            .opacity(view.isExpanded ? 1 : 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(view.isExpanded ? 0 : -90))
                 }
-                .padding(.leading, 12)
-                .padding(.trailing, 4)
-                .frame(minHeight: 40)
+                .foregroundStyle(Tokens.Fg.muted)
+                .padding(.horizontal, Tokens.Space.s12)
+                .frame(minHeight: 36)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -55,6 +59,24 @@ struct ResourcesCard: View {
     }
 }
 
+/// The CPU sparkline and the time it covers: allotd keeps 24 samples, one a second.
+private struct CpuTrace: View {
+    let samples: [Double]
+
+    var body: some View {
+        if !samples.isEmpty {
+            HStack(spacing: Tokens.Space.s6) {
+                Text("CPU, 24 s")
+                    .font(Tokens.Font.Panel.small)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                Sparkline(samples: samples)
+                    .frame(width: 44, height: 16)
+            }
+        }
+    }
+}
+
 private struct ResourceRows: View {
     let view: ResourcesView
 
@@ -63,8 +85,9 @@ private struct ResourceRows: View {
             if view.allOff {
                 Text("All meters are off. Turn them on from More options › Meters.")
                     .font(Tokens.Font.Panel.detail)
-                    .foregroundStyle(.secondary)
-                    .padding(EdgeInsets(top: 2, leading: 12, bottom: 10, trailing: 12))
+                    .foregroundStyle(Tokens.Fg.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Tokens.Space.s12)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             ForEach(view.meters) { row in
@@ -73,25 +96,28 @@ private struct ResourceRows: View {
             if view.showsSeparator {
                 Rectangle()
                     .fill(Tokens.Border.separator)
-                    .frame(height: 1)
-                    .padding(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+                    .frame(height: 0.5)
+                    .padding(.vertical, Tokens.Space.s4)
+                    .padding(.horizontal, Tokens.Space.s12)
             }
             ForEach(view.drives) { drive in
                 DriveRowView(drive: drive)
             }
             if view.showsLegend || view.showsSharedLegend {
                 Legend(reserved: view.showsLegend, shared: view.showsSharedLegend)
-                    .padding(EdgeInsets(top: 4, leading: 12, bottom: 8, trailing: 12))
-            } else {
-                Spacer().frame(height: 6)
+                    .padding(.top, Tokens.Space.s4)
+                    .padding(.horizontal, Tokens.Space.s12)
             }
         }
+        .padding(.bottom, Tokens.Space.s10)
     }
 }
 
-/// The row grid of the handoff: a 48 pt label, the bar, and a 108 pt value, growing with the text
-/// alike in every row.
+/// The row grid: a 48 pt label, the bar, and a 108 pt value, growing with the text alike in
+/// every row.
 private struct RowGrid<Middle: View, Value: View>: View {
+    static var spacing: CGFloat { Tokens.Space.s8 }
+
     let label: String
     let middle: Middle
     let value: Value
@@ -102,21 +128,27 @@ private struct RowGrid<Middle: View, Value: View>: View {
         self.value = value()
     }
 
+    // Without the zero minimum the middle asks for its content's width, and one row that wants
+    // more than its place pushes the whole card past the panel's edge.
     var body: some View {
         let columns = MeterColumns(scale: TextScale.shared.size.scale)
-        HStack(spacing: 8) {
+        HStack(spacing: Self.spacing) {
             Text(label)
-                .font(Tokens.Font.Panel.heading)
+                .foregroundStyle(Tokens.Fg.default)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(width: columns.label, alignment: .leading)
             middle
-                .frame(maxWidth: .infinity)
+                .frame(minWidth: 0, maxWidth: .infinity)
             value
+                .monospacedDigit()
+                .foregroundStyle(Tokens.Fg.muted)
+                .lineLimit(1)
                 .frame(width: columns.value, alignment: .trailing)
         }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 28)
+        .font(Tokens.Font.Panel.detail)
+        .padding(.horizontal, Tokens.Space.s12)
+        .frame(minHeight: Tokens.Size.Target.min)
     }
 }
 
@@ -127,61 +159,80 @@ private struct MeterRowView: View {
         RowGrid(label: row.label) {
             BulletBar(row: row)
         } value: {
-            HStack(spacing: 6) {
-                if !row.spark.isEmpty {
-                    Sparkline(samples: row.spark)
-                        .frame(width: 36, height: 14)
-                        .accessibilityHidden(true)
-                }
-                Text(row.value)
-                    .font(Tokens.Font.Panel.detail)
-                    .monospacedDigit()
-                    .lineLimit(1)
-            }
+            Text(row.value)
         }
-        // The whole 28 pt row carries the bar's tooltip: the 6 pt bar is hard to hit.
+        // The whole row carries the bar's tooltip: the 6 pt bar is hard to hit.
         .contentShape(Rectangle())
         .help(row.tooltip)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.label)
-        .accessibilityValue(row.spokenValue)
+        .accessibilityValue(row.spokenUse)
+        .accessibilityHint(row.spokenValue)
     }
 }
 
+/// A drive's bar and space, with its activity beside the bar. Larger text leaves the bar no room
+/// there, so the activity takes a line of its own. That follows Text Size and not the activity's
+/// width, which changes with every poll and would move the card.
 private struct DriveRowView: View {
     let drive: DriveRow
 
     var body: some View {
-        RowGrid(label: drive.label) {
-            HStack(spacing: 8) {
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 2).fill(Tokens.track)
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(Tokens.Meter.drive)
-                            .frame(width: proxy.size.width * CGFloat(drive.used))
+        let size = TextScale.shared.size
+        let isStacked = size != .standard
+        VStack(alignment: .leading, spacing: 0) {
+            RowGrid(label: drive.label) {
+                HStack(spacing: Tokens.Space.s8) {
+                    DriveBar(used: drive.used)
+                    if !isStacked && !drive.activity.isEmpty {
+                        activity
+                            .layoutPriority(1)
                     }
                 }
-                .frame(height: 4)
-                if !drive.activity.isEmpty {
-                    Text(drive.activity)
-                        .font(Tokens.Font.Panel.small)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
+            } value: {
+                Text(drive.value)
             }
-        } value: {
-            Text(drive.value)
-                .font(Tokens.Font.Panel.detail)
-                .monospacedDigit()
-                .lineLimit(1)
+            if isStacked && !drive.activity.isEmpty {
+                activity
+                    .padding(
+                        .leading,
+                        Tokens.Space.s12 + MeterColumns(scale: size.scale).label
+                            + RowGrid<DriveBar, Text>.spacing)
+                    .padding(.trailing, Tokens.Space.s12)
+                    // Closer to its own bar than to the next drive.
+                    .padding(.top, -Tokens.Space.s4)
+                    .padding(.bottom, Tokens.Space.s6)
+            }
         }
+        .contentShape(Rectangle())
         .help(drive.id)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(drive.label)
-        .accessibilityValue(drive.spokenValue)
+        .accessibilityValue(drive.spokenUse)
+        .accessibilityHint(drive.spokenValue)
+    }
+
+    private var activity: some View {
+        Text(drive.activity)
+            .font(Tokens.Font.Panel.small)
+            .monospacedDigit()
+            .foregroundStyle(Tokens.Fg.muted)
+            .lineLimit(1)
+    }
+}
+
+private struct DriveBar: View {
+    let used: Double
+
+    var body: some View {
+        GeometryReader { proxy in
+            Tokens.Meter.drive
+                .frame(width: proxy.size.width * CGFloat(used))
+        }
+        .background(Tokens.track)
+        .frame(height: Tokens.Size.Bar.meter)
+        .clipShape(Capsule())
+        .frame(minWidth: 24)
     }
 }
 
@@ -189,8 +240,6 @@ private struct DriveRowView: View {
 /// share lighter, at its end), and the 2 by 14 pt reserved tick reaching above and below. The
 /// fill glides over 600 ms to each new value; the first value shows at once.
 private struct BulletBar: View {
-    private static let barHeight: CGFloat = 6
-    private static let tickSize = CGSize(width: 2, height: 14)
     private static let glide = GlidingFillMotion.easeOut(Tokens.Duration.meter)
 
     let row: MeterRow
@@ -204,19 +253,19 @@ private struct BulletBar: View {
             BarTrack(headroom: row.headroom)
                 .equatable()
             GlidingFill(
-                start: 0, end: row.used - shared, colour: .accentColor, motion: motion)
+                start: 0, end: row.used - shared, colour: Tokens.Meter.fill, motion: motion)
             GlidingFill(
                 start: row.used - shared, end: row.used,
-                colour: .accentColor.opacity(Tokens.Opacity.gpuShare), motion: motion)
+                colour: Tokens.Meter.fill.opacity(Tokens.Opacity.gpuShare), motion: motion)
         }
-        .frame(height: Self.barHeight)
-        .clipShape(RoundedRectangle(cornerRadius: 2))
+        .frame(height: Tokens.Size.Bar.meter)
+        .clipShape(Capsule())
         .overlay {
-            ReservedTick(reserved: row.reserved, size: Self.tickSize)
+            ReservedTick(reserved: row.reserved)
                 .equatable()
-                .frame(height: Self.tickSize.height + 2)
+                .frame(height: ReservedTick.height)
         }
-        .frame(height: Self.tickSize.height + 2)
+        .frame(height: ReservedTick.height)
     }
 }
 
@@ -258,29 +307,52 @@ private struct BarTrack: View, Equatable {
     }
 }
 
-/// The reserved tick across a bar, redrawn only when it moves.
+/// The reserved tick across a bar, with a ring in the surface color that sets it off from the
+/// fill. Redrawn only when it moves.
 private struct ReservedTick: View, Equatable {
+    static let height = size.height + 2 * ring
+
+    private static let size = CGSize(
+        width: Tokens.Size.Bar.tickWidth, height: Tokens.Size.Bar.tickHeight)
+    private static let ring: CGFloat = 1.5
+    private static let radius: CGFloat = 1
+
     let reserved: Double?
-    let size: CGSize
 
     var body: some View {
         DrawingView { context, canvas, environment in
             guard let reserved else {
                 return
             }
+            let size = Self.size
             let mid = canvas.width * CGFloat(reserved)
             let x = min(max(mid - size.width / 2, 0), canvas.width - size.width)
             let y = (canvas.height - size.height) / 2
             let tick = CGRect(x: x, y: y, width: size.width, height: size.height)
-            context.setFillColor(Tokens.Meter.tickRing.cgColor(in: environment))
-            context.fill(tick.insetBy(dx: -1, dy: -1))
-            context.setFillColor(Color.primary.cgColor(in: environment))
-            context.fill(tick)
+            fill(
+                tick.insetBy(dx: -Self.ring, dy: -Self.ring), radius: Self.radius + Self.ring,
+                with: Tokens.Meter.tickRing.cgColor(in: environment), in: context)
+            fill(
+                tick, radius: Self.radius, with: Tokens.Meter.fill.cgColor(in: environment),
+                in: context)
         }
+    }
+
+    private func fill(
+        _ rect: CGRect,
+        radius: CGFloat,
+        with colour: CGColor,
+        in context: CGContext
+    ) {
+        context.addPath(
+            CGPath(
+                roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        context.setFillColor(colour)
+        context.fillPath()
     }
 }
 
-/// The CPU's last 24 samples, aligned right in a 44 by 16 view box as on the handoff.
+/// The CPU's last 24 samples, aligned right.
 private struct Sparkline: View {
     private static let slots = 24
 
@@ -303,8 +375,8 @@ private struct Sparkline: View {
                     context.addLine(to: point)
                 }
             }
-            context.setStrokeColor(Color.accentColor.cgColor(in: environment))
-            context.setLineWidth(1.4)
+            context.setStrokeColor(Tokens.Meter.fill.cgColor(in: environment))
+            context.setLineWidth(1.3)
             context.setLineCap(.round)
             context.setLineJoin(.round)
             context.strokePath()
@@ -313,40 +385,47 @@ private struct Sparkline: View {
 }
 
 private struct Legend: View {
+    private static let swatch = CGSize(width: 10, height: Tokens.Size.Bar.meter)
+
     let reserved: Bool
     let shared: Bool
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Tokens.Space.s8) {
             item("Used") {
-                RoundedRectangle(cornerRadius: 2).fill(Color.accentColor)
-                    .frame(width: 10, height: 6)
+                swatch(Tokens.Meter.fill)
             }
             if shared {
-                item("GPU") {
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(Color.accentColor.opacity(Tokens.Opacity.gpuShare))
-                        .frame(width: 10, height: 6)
+                item("GPU share") {
+                    swatch(Tokens.Meter.fill.opacity(Tokens.Opacity.gpuShare))
                 }
             }
             if reserved {
                 item("Reserved") {
-                    Rectangle().fill(.primary).frame(width: 2, height: 10)
+                    Capsule()
+                        .fill(Tokens.Meter.fill)
+                        .frame(width: Tokens.Size.Bar.tickWidth, height: 10)
                 }
             }
-            item("Headroom") {
-                RoundedRectangle(cornerRadius: 2).fill(Tokens.Hatch.line)
-                    .frame(width: 10, height: 6)
+            item("Kept free") {
+                swatch(BarTrack(headroom: 0).equatable())
             }
             Spacer(minLength: 0)
         }
         .font(Tokens.Font.Panel.small)
-        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .foregroundStyle(Tokens.Fg.muted)
         .accessibilityElement(children: .combine)
     }
 
+    private func swatch(_ content: some View) -> some View {
+        content
+            .frame(width: Self.swatch.width, height: Self.swatch.height)
+            .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.edgeBar))
+    }
+
     private func item(_ title: String, @ViewBuilder swatch: () -> some View) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 3) {
             swatch()
             Text(title)
         }

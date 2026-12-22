@@ -29,6 +29,10 @@ public struct MeterRow: Sendable, Equatable, Identifiable {
 
     /// The CPU sparkline's samples as fractions, oldest first; empty on other rows.
     public let spark: [Double]
+
+    /// False for video memory without a reported total: the bar stays empty, and there is no
+    /// percentage to speak.
+    public internal(set) var isMeasured = true
 }
 
 /// One drive of the Resources card.
@@ -275,7 +279,8 @@ public struct ResourcesView: Sendable, Equatable {
                 headroom: headroom,
                 value: "\(Format.gigabytes(gpu.vramUsedMb)) GB",
                 tooltip: "\(prefix)\(tooltip) · total not reported",
-                spark: [])
+                spark: [],
+                isMeasured: false)
         }
         let reserved = reservations.benchmark
             ? 1 : fraction(Double(gpu.reservedVramMb), Double(total))

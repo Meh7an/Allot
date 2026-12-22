@@ -88,7 +88,7 @@ The system owns chrome, controls and selection: the system accent (`Color.accent
 | `semantic.surface.card` | white 72% | white 7% | white | Job cards over the glass | text sits only on cards |
 
 - Ended (Stopped, Removed) and last-known cards no longer fade with opacity, which dropped their text below 4.5:1: the command turns muted and is struck through (ended), the bar freezes grey, and the banner says "Last known". `endedOpacity` and `lastKnownOpacity` go away.
-| `semantic.banner.*` | red 8% fill, 30% edge, `#8a1e14` text | `#ffb3bb` text | same | Service banners | passes |
+| `semantic.banner.*` | red 8% fill over the card fill, 30% edge, `#8a1e14` text | `#ffb3bb` text | same | Service banners | passes |
 
 - Two of today's light tokens failed and are fixed: waiting `#9d5d00` (4.45:1) to `#8a5300`, subtle `#8a8a8a` (2.93:1) to the muted role. Running, danger and muted were darkened one step so they pass over glass on a dark wallpaper (worst case card `#dcdce0`).
 - 63 pairs checked with the skill's contrast script (light, dark, Increase Contrast, worst-case glass, fills, non-text bars); 0 failures. The list is in `_archive/transcript.md`.
@@ -160,14 +160,14 @@ None. The design uses no imagery, logos or invented figures; all numbers on the 
 
 ## Data visualization
 
-- **Charts (D019):** bullet bars for CPU, RAM, GPU and VRAM (used, reserved tick, hatched kept-free headroom, the GPU's share of RAM lighter), a Disk bar, and a 24-sample CPU sparkline. Bars start at zero; the sparkline's range is fixed at 0 to 100%.
+- **Charts (D019):** bullet bars for CPU, RAM, GPU and VRAM (used, reserved tick, hatched kept-free headroom, the GPU's share of RAM lighter), a Disk bar, and a 24-sample CPU sparkline, one sample a second, labelled "CPU, 24 s". Bars start at zero; the sparkline's range is fixed at 0 to 100%.
 - **Alternative:** each meter's accessibility value states used, reserved and kept free in words; the collapsed Resources header repeats the numbers.
 
 ## Accessibility
 
 - **Level (D004):** `a11y.aa-plus`. WCAG 2.2 AA gates every pair; primary text aims for 7:1.
 - **Contrast:** 63 pairs pass (see Color). Increase Contrast: muted becomes ink, borders 1.5 pt solid, darker state colors (`tokens.hc.json`). Increase Contrast in dark keeps dark values with solid borders.
-- **Transparency:** text never sits on clear glass; cards are 72% white (7% in dark) and become solid white under Increase Contrast. Reduce Transparency makes the frame opaque and the buttons take the fallback look, live when the setting changes. macOS 27's glass opacity setting is respected by using system glass only.
+- **Transparency:** text never sits on clear glass; cards, and banners under their tint, are 72% white (7% in dark) and become solid white under Increase Contrast. Reduce Transparency makes the frame opaque and the buttons take the fallback look, live when the setting changes. macOS 27's glass opacity setting is respected by using system glass only.
 - **Keyboard and focus:** today's order holds (Stay open, More options, each card's action top to bottom, the Resources header); every control keeps the system focus ring (solid accent, 3:1 or more against the glass; the mockups draw it 2 pt solid with a 2 pt gap); Kill? takes focus and Esc reverts it. Pin exists only while Stay open is on, and is hidden from assistive tech otherwise.
 - **Targets:** header and row buttons 28 pt; minimum hit area 24 pt.
 - **Motion:** Reduce Motion as in Foundations.
@@ -210,7 +210,7 @@ The M0.2 glass spike (2026-12-22) checked every name above against Apple's docum
 | `Allot/Sources/Views/CardParts.swift` | `CardFrame`: radius 12, card fill 72% / 7%, no border except Increase Contrast; the strip keeps its tone with no bottom rule; the tile shows the process icon or `terminal` instead of initials (`ProcessIcon` in AllotKit); chips 18 tall (Auto with a 1 pt inset ring); Kill and Kill?, Remove (native small bordered capsule) restyled from tokens; ended and last-known cards use muted text, not opacity; state bar becomes a 4 pt capsule inset under the detail line. |
 | `Allot/Sources/Views/JobListView.swift` | Group headings (11 semibold, state icon), card spacing 6, Idle line, Recently finished list restyled; no structural change (D008). |
 | `Allot/Sources/Views/BodyCards.swift` | Service and update banners (12 pt radius, tokens; update banner tinted with the accent), first-run card restyled; the Start Service, Update, Show in Finder, Release Page, App Management, Open Login Items, Open Notification Settings and Done buttons become native (`.borderedProminent` for the primary one). |
-| `Allot/Sources/Views/ResourcesCard.swift` | Keep the bullet bars, drive rows, sparkline and legend (D017); restyle: 6 pt capsule track, hatch from tokens, reserved tick 2 x 14 with a surface ring, legend with swatches for Used, GPU share, Reserved and Kept free; the sparkline sits in the Resources header beside "CPU, 2 min"; collapsed header shows the summary; each meter gets an accessibility value sentence. |
+| `Allot/Sources/Views/ResourcesCard.swift` | Keep the bullet bars, drive rows, sparkline and legend (D017); restyle: 6 pt capsule track, hatch from tokens, reserved tick 2 x 14 with a surface ring, legend with swatches for Used, GPU share, Reserved and Kept free; the sparkline sits in the Resources header beside "CPU, 24 s"; collapsed header shows the summary; each meter gets an accessibility value sentence. |
 | `Allot/Sources/Views/GlidingFill.swift`, `Motion.swift` | Keep; durations and curves from the motion tokens; confirm every animation checks Reduce Motion. |
 | `Allot/Sources/Views/AllotMark.swift`, `DrawingView.swift` | No change (the header glyph and the mark shape stay). |
 | `Allot/Sources/StatusItemController.swift` | Right-click menu unchanged in items; no item images (27 default); the Stop Service alert sets `hasDestructiveAction` on its Stop Service button. |
@@ -240,6 +240,7 @@ Change a decision with the design wizard in change mode against `design/macos/`;
 
 ## Change log
 
+- 2026-12-22: M3.2 (Mehran's decisions): the sparkline is labelled "CPU, 24 s", since allotd keeps 24 samples taken once a second (the boards say "CPU, 2 min"); the legend reads Used, GPU share, Reserved and Kept free; banners lay their tint over the card fill, so their text stays readable on clear glass. From the build: above the default Text Size a drive's activity takes its own line under its bar, because beside the bar it pushed the card past the panel's edge, and the collapsed summary shrinks to fit.
 - 2026-12-22: M3.1 (Mehran's decisions): Kill keeps its 167 / 120 ms morph into Kill?; last-known cards are muted with a frozen bar everywhere in this spec (two tables still said 55%); Finished and Ended by allotd cards mute the command with no strikethrough; the resize answers More, Keep and Pin take Remove's look; the list ends 6 pt above the docked Resources card instead of running under it, since borderless cards that touch read as one.
 - 2026-12-22: M2.1 brings Motion, Depth, the header button component and Handoff in line with the M0.2 glass spike (Mehran's checks on macOS 27): clipped glass frame, instant open with a 200 ms fade-out, slide back on unpin, `glassEffect` header buttons (tinted when on) with the matched-geometry Pin morph, fallback buttons as 28 pt squares, More options as a button that opens an `NSMenu`, drag from the summary and mark, `NSButton.hasDestructiveAction`.
 - 2026-12-21: S20 review fixes (D022): concentric radii (panel 22), no opacity on ended or last-known text, solid focus ring, meter legend swatches, process icon instead of initials, 24 pt hit areas, consistent sample data.

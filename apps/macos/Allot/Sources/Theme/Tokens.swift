@@ -329,7 +329,7 @@ enum Tokens {
 
     /// The banner while the service runs and the app carries a newer one: the user's accent.
     static let noticeFill = Color.accentColor.opacity(0.10)
-    static let noticeBorder = Color.accentColor.opacity(0.30)
+    static let noticeBorder = Color.accentColor.opacity(0.35)
 
     /// Between header buttons, and the distance at which their glass merges: a fallback on
     /// button's fill covers the whole button, so touching buttons would read as one block.

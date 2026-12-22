@@ -74,6 +74,17 @@ extension View {
             .buttonBorderShape(.capsule)
             .controlSize(.small)
     }
+
+    /// The one main button of a banner or the first-run card: the system's prominent capsule in
+    /// the user's accent. It keeps its width, and the text beside it wraps.
+    func primaryButton() -> some View {
+        font(Tokens.Font.Panel.action)
+            .lineLimit(1)
+            .fixedSize()
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.regular)
+    }
 }
 
 /// The control at a card's right: Kill, the red Kill? confirm, Remove, or a spacer.
