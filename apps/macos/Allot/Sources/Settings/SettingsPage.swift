@@ -1,22 +1,11 @@
 import AllotKit
 import SwiftUI
 
-/// One toolbar tab of the Settings window: its banners, the page's content in a scroll view as
-/// tall as the content up to a limit, the notice, and the save status in the bottom bar. Its
-/// size is the window's: the window fits each page (DESIGN.md section 10, macOS).
+/// The page picked in the Settings sidebar: its banners, its groups in a grouped `Form`, the
+/// notice, and the save status in the bottom bar. The window's title bar carries its title.
 struct SettingsPage: View {
-    static let width: CGFloat = 640
-
-    // Sizes shows every column of its tables; the window widens while it is selected.
-    private static let wideWidth: CGFloat = 900
-
-    // Beyond this the page scrolls; it keeps the window on a 13-inch screen.
-    private static let maxContentHeight: CGFloat = 560
-
     let model: SettingsWindowModel
     let pageId: String
-
-    @State private var contentHeight: CGFloat = 120
 
     var body: some View {
         let banners = SettingsBanners.banners(
@@ -24,26 +13,23 @@ struct SettingsPage: View {
             update: model.panel.serviceUpdate)
         VStack(spacing: 0) {
             if !banners.isEmpty {
-                VStack(spacing: 8) {
+                VStack(spacing: Tokens.Space.s8) {
                     ForEach(Array(banners.enumerated()), id: \.offset) { _, banner in
                         BannerView(banner: banner, run: model.run)
                     }
                 }
                 .padding(EdgeInsets(top: 16, leading: 20, bottom: 0, trailing: 20))
             }
-            ScrollView {
+            Form {
                 content
-                    .padding(20)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .onGeometryChange(for: CGFloat.self, of: \.size.height) {
-                        contentHeight = $0
-                    }
             }
-            .frame(height: min(contentHeight, Self.maxContentHeight))
+            .formStyle(.grouped)
+            // A grouped form draws a text box as plain text until it is clicked.
+            .textFieldStyle(.roundedBorder)
             .overlay(alignment: .bottom) {
                 if let notice = model.notice {
                     NoticeView(notice: notice, undo: model.undoNotice)
-                        .padding(.bottom, 12)
+                        .padding(EdgeInsets(top: 0, leading: 20, bottom: 12, trailing: 20))
                 }
             }
             Divider()
@@ -56,7 +42,6 @@ struct SettingsPage: View {
                 .padding(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
         }
         .font(Tokens.Font.Settings.body)
-        .frame(width: pageId == "sizes" ? Self.wideWidth : Self.width)
     }
 
     @ViewBuilder private var content: some View {
@@ -96,7 +81,7 @@ private struct BannerView: View {
             Spacer(minLength: 0)
         }
         .padding(12)
-        .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: Tokens.Radius.banner))
         .accessibilityElement(children: .contain)
     }
 
@@ -126,7 +111,8 @@ private struct BannerView: View {
     }
 }
 
-/// A brief notice with Undo, closed after 10 s by the model.
+/// A brief notice with Undo, closed after 10 s by the model. Page text scrolls behind it, so it is
+/// a material and never glass (design/macos/DESIGN.md, Handoff).
 private struct NoticeView: View {
     let notice: SettingsNotice
     let undo: @MainActor () -> Void
@@ -142,44 +128,48 @@ private struct NoticeView: View {
             }
         }
         .padding(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 10))
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Tokens.Radius.banner))
         .shadow(radius: 4, y: 1)
         .accessibilityElement(children: .contain)
     }
 }
 
-/// A group of rows under its heading, ending in the group's live sentence (DESIGN.md D10).
+/// A group of rows under its heading, ending in the group's live sentence (DESIGN.md D10). The
+/// form draws each view of `content` as a row, with the lines between them.
 struct SettingsSection<Content: View>: View {
+    /// The heading of the page's part this group begins, such as Advanced.
+    var part: String?
     let title: String
     var help = ""
     var live: String?
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(Tokens.Font.Settings.headline)
-                .accessibilityAddTraits(.isHeader)
-            if !help.isEmpty {
-                Text(help)
+        Section {
+            content
+            if let live, !live.isEmpty {
+                Text(live)
                     .font(Tokens.Font.Settings.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            GroupBox {
-                VStack(alignment: .leading, spacing: 0) {
-                    content
-                    if let live, !live.isEmpty {
-                        Divider()
-                            .padding(.vertical, 4)
-                        Text(live)
-                            .font(Tokens.Font.Settings.callout)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.vertical, 4)
-                    }
+        } header: {
+            VStack(alignment: .leading, spacing: Tokens.Space.s4) {
+                if let part {
+                    Text(part)
+                        .font(Tokens.Font.Settings.title)
+                        .padding(.bottom, Tokens.Space.s8)
+                        .accessibilityAddTraits(.isHeader)
                 }
-                .padding(.horizontal, 4)
+                Text(title)
+                    .font(Tokens.Font.Settings.headline)
+                    .accessibilityAddTraits(.isHeader)
+                if !help.isEmpty {
+                    Text(help)
+                        .font(Tokens.Font.Settings.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
@@ -201,20 +191,19 @@ struct ResetSection: View {
     let items: [Item]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Reset")
-                .font(Tokens.Font.Settings.headline)
-                .accessibilityAddTraits(.isHeader)
-            HStack(spacing: 8) {
-                ForEach(items) { item in
-                    Button(item.title) { item.action() }
-                        .disabled(!item.isEnabled)
+        SettingsSection(title: "Reset") {
+            VStack(alignment: .leading, spacing: Tokens.Space.s6) {
+                HStack(spacing: Tokens.Space.s8) {
+                    ForEach(items) { item in
+                        Button(item.title) { item.action() }
+                            .disabled(!item.isEnabled)
+                    }
                 }
-            }
-            if !items.contains(where: \.isEnabled) {
-                Text(SettingsText.nothingToReset)
-                    .font(Tokens.Font.Settings.callout)
-                    .foregroundStyle(.secondary)
+                if !items.contains(where: \.isEnabled) {
+                    Text(SettingsText.nothingToReset)
+                        .font(Tokens.Font.Settings.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }

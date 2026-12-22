@@ -9,7 +9,7 @@ struct PanelPage: View {
     var body: some View {
         let panel = model.panel
         let settings = panel.settings
-        VStack(alignment: .leading, spacing: 20) {
+        Group {
             SettingsSection(title: "Meters", help: PanelToggles.metersHelp) {
                 toggles(PanelToggles.meters(sharesMemory: panel.resources.sharesMemory))
             }
@@ -21,8 +21,6 @@ struct PanelPage: View {
                         Spacer(minLength: 16)
                         Button("Open Notification Settings…") { Notifier.openSettings() }
                     }
-                    .padding(.vertical, 6)
-                    Divider()
                 }
                 toggles(PanelToggles.notifications)
             }
@@ -38,7 +36,6 @@ struct PanelPage: View {
                 .disabled(!panel.login.canToggle)
                 if panel.login == .needsApproval {
                     Button("Open Login Items…") { model.actions.openLoginItems() }
-                        .padding(.bottom, 6)
                 }
             }
             SettingsSection(title: PanelToggles.textSizeLabel) {
@@ -79,9 +76,6 @@ struct PanelPage: View {
         let panel = model.panel
         return ForEach(toggles.indices, id: \.self) { index in
             let toggle = toggles[index]
-            if index > 0 {
-                Divider()
-            }
             SettingRow(label: toggle.label, help: toggle.help) {
                 Toggle(toggle.label, isOn: Binding(
                     get: { panel.settings[keyPath: toggle.key] },

@@ -29,7 +29,7 @@ struct SettingRows: View {
         } else if let list = setting as? StringListModel {
             // Chips need the row's width, so they go under the label and help. The print-only
             // flags are the one list on a page.
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: Tokens.Space.s8) {
                 SettingRow(
                     label: setting.label, help: setting.spec.help, key: setting.key,
                     notes: notes, reset: resetButton, standalone: true
@@ -40,7 +40,6 @@ struct SettingRows: View {
                     model: list, entryName: "New print-only flag", placeholder: "--dry-run",
                     addLabel: "Add Flag",
                     hint: RowText.hint(help: setting.spec.help, key: setting.key, notes: notes))
-                    .padding(.bottom, 6)
             }
             .disabled(locked)
         } else {
@@ -200,7 +199,6 @@ struct SettingRow<Control: View>: View {
             }
             .frame(width: Self.resetWidth)
         }
-        .padding(.vertical, 6)
     }
 
     // The label, help with the key, and notes. A control's row hides them from a screen reader,
@@ -265,13 +263,19 @@ struct NumberEditor: View {
         HStack(spacing: 6) {
             switch model.quantity {
             case .percent:
-                Slider(value: sliderValue, in: sliderRange, step: 1)
+                // No step: macOS would draw a tick for each percent, which run together. The
+                // binding keeps whole numbers.
+                Slider(value: sliderValue, in: sliderRange)
+                    // A form keeps room for a label even when there is none.
+                    .labelsHidden()
                     .frame(width: 140)
                     .accessibilityLabel("\(model.label) slider")
                     .rowHint()
                 NumberField(model: model, autofocus: autofocus)
                 Text("%")
                     .font(Tokens.Font.Settings.body)
+                    // A narrow row would cut a unit off, and this one away.
+                    .fixedSize()
                     .accessibilityHidden(true)
             case .runs, .days, .cores:
                 NumberField(model: model, autofocus: autofocus)
@@ -280,6 +284,7 @@ struct NumberEditor: View {
                     .accessibilityLabel("\(model.label) stepper")
                 Text(countUnit)
                     .font(Tokens.Font.Settings.body)
+                    .fixedSize()
                     .accessibilityHidden(true)
             case .seconds, .megabytes:
                 NumberField(model: model, autofocus: autofocus)
@@ -363,6 +368,8 @@ struct NumberField: View {
                     commit()
                 }
             }
+            // Leaving the page removes the box before it loses focus.
+            .onDisappear { commit() }
             .onChange(of: model.value) {
                 // A value the user typed that cannot be saved stays as typed.
                 if !focused && model.issue == nil {

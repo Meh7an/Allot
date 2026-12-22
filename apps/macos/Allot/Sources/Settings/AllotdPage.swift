@@ -4,7 +4,8 @@ import SwiftUI
 /// A page of allotd's settings, built from the spec once `GET /settings` has answered: its
 /// groups, each ending in its live sentence, then an Advanced section with the rarely changed
 /// keys (DESIGN.md D11), then Reset. A size table or the rule list is a group's section of its
-/// own, and the pinned jobs are a card after the settings of the Resize group. The Service page adds its status row above the groups and Files after them.
+/// own, and the pinned jobs are a card after the settings of the Resize group. The Service page
+/// adds its status row above the groups and Files after them.
 struct AllotdPage: View {
     let model: SettingsWindowModel
     let pageId: String
@@ -12,15 +13,17 @@ struct AllotdPage: View {
     var body: some View {
         let session = model.session
         let page = session.pages.first { $0.spec.id == pageId }
-        VStack(alignment: .leading, spacing: 20) {
+        Group {
             if pageId == SettingsBanners.servicePage {
                 ServiceStatusSection(model: model)
             }
             if let page {
                 if let intro = page.spec.intro, !intro.isEmpty {
-                    Text(intro)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Section {
+                        Text(intro)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 ForEach(page.groups, id: \.spec.id) { group in
                     let normal = group.settings.filter {
@@ -54,16 +57,13 @@ struct AllotdPage: View {
                 let advanced = page.groups.filter { group in
                     group.settings.contains { $0.spec.advanced }
                 }
-                if !advanced.isEmpty {
-                    Text("Advanced")
-                        .font(Tokens.Font.Settings.title)
-                        .accessibilityAddTraits(.isHeader)
-                    ForEach(advanced, id: \.spec.id) { group in
-                        let rare = group.settings.filter { $0.spec.advanced }
-                        // The live sentence goes with the group's last part.
-                        let allRare = rare.count == group.settings.count
-                        section(group.spec.label, rare, live: allRare ? live(group.spec.id) : nil)
-                    }
+                ForEach(advanced, id: \.spec.id) { group in
+                    let rare = group.settings.filter { $0.spec.advanced }
+                    // The live sentence goes with the group's last part.
+                    let allRare = rare.count == group.settings.count
+                    section(
+                        group.spec.label, rare, live: allRare ? live(group.spec.id) : nil,
+                        part: group.spec.id == advanced.first?.spec.id ? "Advanced" : nil)
                 }
                 ResetSection(items: resetItems(page))
             } else if session.status == .loading {
@@ -77,12 +77,14 @@ struct AllotdPage: View {
         }
     }
 
-    private func section(_ title: String, _ settings: [ValueModel], live: String?) -> some View {
-        SettingsSection(title: title, live: live) {
+    private func section(
+        _ title: String,
+        _ settings: [ValueModel],
+        live: String?,
+        part: String? = nil
+    ) -> some View {
+        SettingsSection(part: part, title: title, live: live) {
             ForEach(settings.indices, id: \.self) { index in
-                if index > 0 {
-                    Divider()
-                }
                 SettingRows(setting: settings[index], window: model)
             }
         }
@@ -198,7 +200,6 @@ private struct WhatFitsSection: View {
                         }
                     }
                 }
-                .padding(.vertical, 6)
             }
         }
     }

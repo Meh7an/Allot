@@ -48,7 +48,7 @@ struct SettingsNotice: Identifiable {
 @MainActor
 @Observable
 final class SettingsWindowModel {
-    /// The pages, in toolbar order: id, label and SF Symbol (DESIGN.md section 10, macOS).
+    /// The pages, in the sidebar's order: id, label and SF Symbol (design/settings/DESIGN.md D3).
     static let pages: [(id: String, label: String, symbol: String)] = [
         (SettingsBanners.panelPage, "Panel", "gauge.with.dots.needle.33percent"),
         ("admission", "Admission", "scalemass"),
@@ -79,12 +79,14 @@ final class SettingsWindowModel {
 
     private(set) var notice: SettingsNotice?
 
+    /// The page picked in the sidebar, by id.
+    private(set) var pageId = SettingsBanners.panelPage
+
     @ObservationIgnored let actions: SettingsActions
 
     /// Shows the confirmations as sheets on it.
     @ObservationIgnored weak var window: NSWindow?
 
-    @ObservationIgnored private var pageId = SettingsBanners.panelPage
     @ObservationIgnored private var visible = false
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private let announcer = SettingsAnnouncer()
@@ -103,6 +105,11 @@ final class SettingsWindowModel {
         session.onChange = { [weak self] in
             self?.sessionChanged()
         }
+    }
+
+    /// The picked page's label, which is also the window's title.
+    var pageLabel: String {
+        Self.pages.first { $0.id == pageId }?.label ?? ""
     }
 
     /// The port this panel dials; it follows a restart, not `config.toml`.
@@ -144,7 +151,11 @@ final class SettingsWindowModel {
         }
     }
 
+    /// Shows a page of ``pages``; the page already on screen stays as it is.
     func selectPage(_ id: String) {
+        guard id != pageId, Self.pages.contains(where: { $0.id == id }) else {
+            return
+        }
         pageId = id
         fits.setActive(visible && Self.fitPages.contains(id))
         // The new page's banners are read with the page; this takes them as already shown.

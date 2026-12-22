@@ -17,7 +17,6 @@ struct PinListSection: View {
                     .font(Tokens.Font.Settings.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 6)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     // By job, so a row keeps its text and unit when one above it goes.
@@ -34,7 +33,6 @@ struct PinListSection: View {
             }
             if let issue = pins.issue {
                 IssueLine(text: issueText(issue, number: window.number))
-                    .padding(.vertical, 6)
             }
         }
     }
@@ -176,6 +174,8 @@ private struct PinNumberField: View {
                     commitText()
                 }
             }
+            // Leaving the page removes the box before it loses focus.
+            .onDisappear { commitText() }
             .onChange(of: shown()) {
                 // A number the user typed that cannot be saved stays as typed.
                 if !focused && !hasIssue() {

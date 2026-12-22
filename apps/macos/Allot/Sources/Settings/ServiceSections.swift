@@ -28,7 +28,6 @@ struct ServiceStatusSection: View {
                     Button("Open Logs") { model.actions.openLogs() }
                 }
             }
-            .padding(.vertical, 6)
         }
     }
 
@@ -72,10 +71,10 @@ struct AppUpdateSection: View {
                     lines(view)
                     if let handOver = view.handOver {
                         HandOverButtons(handOver: handOver)
+                            .buttonStyle(.bordered)
                             .padding(.top, 4)
                     }
                 }
-                .padding(.vertical, 6)
             }
         }
     }
@@ -112,7 +111,6 @@ struct FilesSection: View {
                 }
                 .padding(.top, 4)
             }
-            .padding(.vertical, 6)
         }
     }
 }

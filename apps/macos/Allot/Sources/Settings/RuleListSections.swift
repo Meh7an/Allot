@@ -25,7 +25,6 @@ struct RuleListSections: View {
             ) { found in
                 matched = found
             }
-            .padding(.vertical, 6)
         }
         SettingsSection(title: title) {
             (Text(RulesText.status(rules)) + Text("  ")
@@ -33,22 +32,21 @@ struct RuleListSections: View {
                 .font(Tokens.Font.Settings.callout)
                 .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(.secondary)
-                .padding(.vertical, 6)
             if list.isEmpty {
                 Text(RulesText.empty)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 6)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(list.indices, id: \.self) { index in
-                        Divider()
+                        if index > 0 {
+                            Divider()
+                        }
                         ruleRow(index, list[index], count: list.count, editable: editable)
                     }
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Rules, checked in order")
             }
-            Divider()
             HStack(spacing: 8) {
                 Button("Add Rule…") {
                     sheet = RuleSheet(draft: rules.add())
@@ -59,11 +57,11 @@ struct RuleListSections: View {
                 .disabled(!rules.canReset)
             }
             .disabled(!editable)
-            .padding(.vertical, 6)
-        }
-        .sheet(item: $sheet) { shown in
-            RuleSheetView(window: window, rules: rules, draft: shown.draft) {
-                sheet = nil
+            // On one row, since a modifier of the whole section goes to each of its rows.
+            .sheet(item: $sheet) { shown in
+                RuleSheetView(window: window, rules: rules, draft: shown.draft) {
+                    sheet = nil
+                }
             }
         }
     }
@@ -244,7 +242,7 @@ private struct RuleSheetView: View {
             Text(RulesText.dialogTitle(draft))
                 .font(Tokens.Font.Settings.headline)
                 .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: Tokens.Space.s6) {
                 SettingRow(
                     label: draft.programSpec.label, help: draft.programSpec.help,
                     notes: notes(draft.programIssue)
@@ -272,7 +270,6 @@ private struct RuleSheetView: View {
                     addLabel: "Add Argument",
                     hint: RowText.hint(
                         help: draft.args.spec.help, key: nil, notes: notes(draft.args.issue)))
-                    .padding(.bottom, 6)
                 Divider()
                 SettingRow(
                     label: draft.classSpec.label, help: draft.classSpec.help,
@@ -289,7 +286,6 @@ private struct RuleSheetView: View {
                 }
                 Divider()
                 CommandTestBox(window: window, help: Self.testHelp, scope: scope) { _ in }
-                    .padding(.vertical, 6)
             }
             HStack {
                 Spacer()

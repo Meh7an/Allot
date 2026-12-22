@@ -20,7 +20,7 @@ struct SizeTableSection: View {
         let editable = !window.session.readOnly
         SettingsSection(title: title, help: table.spec.help) {
             ScrollView(.horizontal) {
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
                     // Each row reads as one element with a summary, so the headers add nothing
                     // for a screen reader.
                     GridRow {
@@ -41,25 +41,27 @@ struct SizeTableSection: View {
                     }
                 }
                 .fixedSize()
-                .padding(.vertical, 6)
             }
             .accessibilityLabel(table.label)
+            // On one row, since a modifier of the whole section goes to each of its rows.
+            .sheet(item: $sheet) { shown in
+                SizeSheetView(
+                    window: window, table: table, draft: shown.draft,
+                    offerReset: shown.offerReset
+                ) { outcome in
+                    sheet = nil
+                    if outcome == .reset, let name = shown.draft.original,
+                        let view = current(name)
+                    {
+                        remove(view)
+                    }
+                }
+            }
             if table.canAdd {
                 Button("Add Preset…") {
                     open(nil)
                 }
                 .disabled(!editable)
-                .padding(.vertical, 6)
-            }
-        }
-        .sheet(item: $sheet) { shown in
-            SizeSheetView(
-                window: window, table: table, draft: shown.draft, offerReset: shown.offerReset
-            ) { outcome in
-                sheet = nil
-                if outcome == .reset, let name = shown.draft.original, let view = current(name) {
-                    remove(view)
-                }
             }
         }
     }
@@ -215,7 +217,7 @@ private struct SizeSheetView: View {
             Text(SizesText.dialogTitle(table, draft))
                 .font(Tokens.Font.Settings.headline)
                 .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: Tokens.Space.s6) {
                 if draft.canRename, let spec = draft.nameSpec {
                     SettingRow(label: spec.label, help: spec.help, notes: notes(draft.nameIssue)) {
                         TextField(spec.label, text: $name)
@@ -366,6 +368,8 @@ private struct MinimumEditor: View {
             }
             .pickerStyle(.radioGroup)
             .labelsHidden()
+            // Radio labels never wrap, so a squeezed one would be cut off.
+            .fixedSize()
             NumberEditor(model: field)
                 .padding(.leading, 20)
                 .disabled(field.automatic)

@@ -124,11 +124,11 @@ Foundation: `components.native` (D017). Native: buttons, toggles, `NSMenu` menus
 | Error | service stopped banner, last-known jobs in muted text with frozen bars, red warning glyph in the header | error | FinalStates |
 | Settings row | label, help, key in mono, control; live sentence; reset per design/settings | as design/settings section 3 | FinalSettingsAdmission |
 | Settings sheet | edit class or rule | default, error per design/settings | FinalSettingsSizesSheet |
-| Undo toast (Settings) | message with Undo | default | unchanged from today, restyled to a 12 pt radius capsule |
+| Undo toast (Settings) | message with Undo | default | unchanged from today, restyled to a rounded rectangle with a 12 pt radius on regular material |
 
 ## Patterns
 
-- **Navigation (D021):** the flyout stays Allot's own `NSPanel` (placement under the status item, light dismiss, Stay open, Pin and drag, height follows content, scroll to a notification's row). While pinned, the header drags the panel from its empty space, the summary and the mark. Settings is one window with a sidebar of the 7 pages in the order of `design/settings` D3; each page is one grouped `Form`. More options and the right-click menu are native menus.
+- **Navigation (D021):** the flyout stays Allot's own `NSPanel` (placement under the status item, light dismiss, Stay open, Pin and drag, height follows content, scroll to a notification's row). While pinned, the header drags the panel from its empty space, the summary and the mark. Settings is one window with a sidebar of the 7 pages in the order of `design/settings` D3, always visible, with no button to hide it; each page is one grouped `Form`. It first opens at 720 x 520, then at its saved frame. More options and the right-click menu are native menus.
 - **Flow (D006):** unchanged: open, read, Kill with the two-step confirm, Remove, Stay open, Pin, first run, Settings apply model of design/settings D2.
 - **Disclosure (D009):** L0 in the flyout, L1 in the menus, L2 in Settings with Advanced groups last.
 
@@ -188,7 +188,7 @@ Format `handoff.code-first` (D020). The code session plans milestones from this 
 | Reduce Transparency | `NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency` and `NSWorkspace.accessibilityDisplayOptionsDidChangeNotification` feed one switch in `Theme/Glass.swift`: an opaque frame (`windowBackgroundColor`, radius 22) and the fallback buttons, swapped live | same, radius 18 |
 | Increase Contrast | per-appearance colors (today's `Color(light:dark:lightContrast:darkContrast:)`) with the `tokens.hc.json` values; `colorSchemeContrast` for 1.5 pt borders | same |
 | Settings sidebar | `NavigationSplitView` with a sidebar `List(selection:)` of the 7 pages, `.navigationSplitViewColumnWidth(180)`, hosted in today's `NSWindow`; the system draws the glass sidebar (edge to edge on 27) | same API; sidebar draws with the 14/15 material |
-| Settings pages | `Form` with `.formStyle(.grouped)` (today) | same |
+| Settings pages | `Form` with `.formStyle(.grouped)` | same |
 | Menus | `NSMenu`; set no item images (27 hides symbol images by default; Settings… keeps the system's) | same |
 | Stop Service alert | `NSAlert`; set `hasDestructiveAction = true` on the `NSButton` that `addButton(withTitle:)` returns for Stop Service (`NSAlert` has no such property) | same |
 | Type | one font helper with the `type.panel.*` and `type.settings.*` roles times Text Size | same |
@@ -216,7 +216,7 @@ The M0.2 glass spike (2026-12-22) checked every name above against Apple's docum
 | `Allot/Sources/StatusItemController.swift` | Right-click menu unchanged in items; no item images (27 default); the Stop Service alert sets `hasDestructiveAction` on its Stop Service button. |
 | `Allot/Sources/Settings/SettingsWindowController.swift` | Replace the `NSTabViewController` toolbar tabs with one `NSHostingController` holding a `NavigationSplitView` sidebar (D021); keep the window reuse, frame autosave, per-page sizing becomes a minimum of 700 x 470; window title follows the selected page. |
 | `Allot/Sources/Settings/SettingsWindowModel.swift` | `pages` keeps id, label and SF Symbol for the sidebar rows; add the selected page as observable state. |
-| `Allot/Sources/Settings/SettingsPage.swift` | Page title from the sidebar; undo toast restyled (capsule, regular material, or glass on 26+ only if it floats over content without text behind it). |
+| `Allot/Sources/Settings/SettingsPage.swift` | Page title from the sidebar; undo toast restyled (rounded rectangle, radius 12, regular material; not glass, since page text scrolls behind it). |
 | `Allot/Sources/Settings/PanelPage.swift`, `AllotdPage.swift`, `ServiceSections.swift`, `SizeTableSection.swift`, `RuleListSections.swift`, `PinListSection.swift`, `ChipsEditor.swift`, `SettingRows.swift` | Content unchanged; fonts through the merged helper; group radius 10 from the system `Form`; sheets attach under the title bar (system). |
 | `Allot/Sources/Notifications/Notifier.swift` | No visual change (system notifications); strings unchanged. |
 | `Allot/Sources/AppDelegate.swift` | Wire Reduce Transparency and Increase Contrast observation if not already reaching the panel; no lifecycle change. |
@@ -240,6 +240,7 @@ Change a decision with the design wizard in change mode against `design/macos/`;
 
 ## Change log
 
+- 2026-12-23: M4.1 (Mehran's decisions): the Settings pages become native grouped `Form`s (they were hand-built sections, not `Form`s as this spec said); the undo toast is a rounded rectangle with a 12 pt radius on regular material, not a capsule; the sidebar is always visible; the window first opens at 720 x 520. From the build: a grouped `Form` stops growing at about 700 pt, so the Sizes tables scroll sideways when they do not fit, also in a wide window.
 - 2026-12-22: M3.2 (Mehran's decisions): the sparkline is labelled "CPU, 24 s", since allotd keeps 24 samples taken once a second (the boards say "CPU, 2 min"); the legend reads Used, GPU share, Reserved and Kept free; banners lay their tint over the card fill, so their text stays readable on clear glass. From the build: above the default Text Size a drive's activity takes its own line under its bar, because beside the bar it pushed the card past the panel's edge, and the collapsed summary shrinks to fit.
 - 2026-12-22: M3.1 (Mehran's decisions): Kill keeps its 167 / 120 ms morph into Kill?; last-known cards are muted with a frozen bar everywhere in this spec (two tables still said 55%); Finished and Ended by allotd cards mute the command with no strikethrough; the resize answers More, Keep and Pin take Remove's look; the list ends 6 pt above the docked Resources card instead of running under it, since borderless cards that touch read as one.
 - 2026-12-22: M2.1 brings Motion, Depth, the header button component and Handoff in line with the M0.2 glass spike (Mehran's checks on macOS 27): clipped glass frame, instant open with a 200 ms fade-out, slide back on unpin, `glassEffect` header buttons (tinted when on) with the matched-geometry Pin morph, fallback buttons as 28 pt squares, More options as a button that opens an `NSMenu`, drag from the summary and mark, `NSButton.hasDestructiveAction`.
