@@ -50,12 +50,12 @@ struct SettingsPage: View {
             // Read when focus reaches it; changes are not spoken (the window's announcer speaks
             // only errors and outcomes).
             Text(model.saveStatus)
-                .font(SettingsFont.callout)
+                .font(Tokens.Font.Settings.callout)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
         }
-        .font(SettingsFont.body)
+        .font(Tokens.Font.Settings.body)
         .frame(width: pageId == "sizes" ? Self.wideWidth : Self.width)
     }
 
@@ -134,7 +134,7 @@ private struct NoticeView: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(notice.message)
-                .font(SettingsFont.body)
+                .font(Tokens.Font.Settings.body)
                 .fixedSize(horizontal: false, vertical: true)
             if notice.undo != nil {
                 Button("Undo") { undo() }
@@ -158,11 +158,11 @@ struct SettingsSection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(SettingsFont.headline)
+                .font(Tokens.Font.Settings.headline)
                 .accessibilityAddTraits(.isHeader)
             if !help.isEmpty {
                 Text(help)
-                    .font(SettingsFont.callout)
+                    .font(Tokens.Font.Settings.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -173,7 +173,7 @@ struct SettingsSection<Content: View>: View {
                         Divider()
                             .padding(.vertical, 4)
                         Text(live)
-                            .font(SettingsFont.callout)
+                            .font(Tokens.Font.Settings.callout)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.vertical, 4)
@@ -203,7 +203,7 @@ struct ResetSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Reset")
-                .font(SettingsFont.headline)
+                .font(Tokens.Font.Settings.headline)
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: 8) {
                 ForEach(items) { item in
@@ -213,7 +213,7 @@ struct ResetSection: View {
             }
             if !items.contains(where: \.isEnabled) {
                 Text(SettingsText.nothingToReset)
-                    .font(SettingsFont.callout)
+                    .font(Tokens.Font.Settings.callout)
                     .foregroundStyle(.secondary)
             }
         }

@@ -39,9 +39,9 @@ struct ChipsEditor: View {
             HStack(spacing: 8) {
                 TextField(entryName, text: $entry, prompt: Text(placeholder))
                     .labelsHidden()
-                    .font(SettingsFont.mono)
+                    .font(Tokens.Font.Settings.bodyMono)
                     .autocorrectionDisabled()
-                    .frame(width: 180 * SettingsFont.scale)
+                    .frame(width: 180 * Tokens.Font.scale)
                     .accessibilityHint(hint)
                     .focused($entryFocused)
                     .onSubmit(add)
@@ -69,7 +69,7 @@ private struct Chip: View {
     var body: some View {
         HStack(spacing: 2) {
             Text(text)
-                .font(SettingsFont.mono)
+                .font(Tokens.Font.Settings.bodyMono)
             Button {
                 remove()
             } label: {

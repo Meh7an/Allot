@@ -53,7 +53,7 @@ extension AnyTransition {
     /// last job card gives way to Recently finished.
     static var revealAfterLeaving: AnyTransition {
         .asymmetric(
-            insertion: .reveal.animation(Tokens.cardMotion.delay(Tokens.cardDuration)),
+            insertion: .reveal.animation(Tokens.Motion.cardLeave.delay(Tokens.Duration.cardLeave)),
             removal: .reveal)
     }
 }
@@ -71,7 +71,7 @@ extension View {
 
     /// A list row: the 6 pt gap above it belongs to the row, so it collapses with it.
     func listRow(_ transition: AnyTransition = .reveal) -> some View {
-        padding(.top, Tokens.rowGap)
+        padding(.top, Tokens.Size.Panel.gap)
             .transition(transition)
     }
 }

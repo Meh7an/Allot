@@ -85,7 +85,7 @@ struct AppUpdateSection: View {
         let texts = [view.detail, view.notes, view.checked].filter { !$0.isEmpty }
         return ForEach(texts, id: \.self) { text in
             Text(text)
-                .font(SettingsFont.callout)
+                .font(Tokens.Font.Settings.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
@@ -103,7 +103,7 @@ struct FilesSection: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Config file")
                 Text((file.path as NSString).abbreviatingWithTildeInPath)
-                    .font(SettingsFont.calloutMono)
+                    .font(Tokens.Font.Settings.calloutMono)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                 HStack(spacing: 8) {

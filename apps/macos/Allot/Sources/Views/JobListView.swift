@@ -80,7 +80,7 @@ struct JobListView: View {
             }
             if snapshot.showNothing {
                 Text("No jobs running or waiting.")
-                    .font(Tokens.Font.body)
+                    .font(Tokens.Font.Panel.detail)
                     .foregroundStyle(.secondary)
                     .padding(EdgeInsets(top: 4, leading: 6, bottom: 2, trailing: 6))
                     .listRow(reduceMotion ? .opacity : .revealAfterLeaving)
@@ -88,8 +88,8 @@ struct JobListView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // The first row's gap is not wanted under the header.
-        .padding(EdgeInsets(top: -Tokens.rowGap, leading: 8, bottom: 8, trailing: 8))
-        .animation(Tokens.cardMotion, value: rowKeys)
+        .padding(EdgeInsets(top: -Tokens.Size.Panel.gap, leading: 8, bottom: 8, trailing: 8))
+        .animation(Tokens.Motion.cardLeave, value: rowKeys)
     }
 
     // With reduced motion rows only fade, and the height changes once.
@@ -141,7 +141,7 @@ private struct GroupHeading: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(colour)
             Text(group.heading)
-                .font(Tokens.Font.heading)
+                .font(Tokens.Font.Panel.heading)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
         }
@@ -160,9 +160,9 @@ private struct GroupHeading: View {
 
     private var colour: Color {
         switch group.kind {
-        case .benchmark: Tokens.benchmark
-        case .running: Tokens.running
-        case .waiting: Tokens.waiting
+        case .benchmark: Tokens.Status.benchmark
+        case .running: Tokens.Status.running
+        case .waiting: Tokens.Status.waiting
         }
     }
 }
@@ -171,11 +171,11 @@ private struct GroupHeading: View {
 private struct CardFrame: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .background(Tokens.card)
+            .background(Tokens.Surface.card)
             .clipShape(RoundedRectangle(cornerRadius: Tokens.cardRadius))
             .overlay(
                 RoundedRectangle(cornerRadius: Tokens.cardRadius)
-                    .strokeBorder(Tokens.cardBorder, lineWidth: 1))
+                    .strokeBorder(Tokens.Border.card, lineWidth: 1))
     }
 }
 
@@ -191,33 +191,33 @@ private struct SessionStripView: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(strip.shortId)
-                .font(Tokens.Font.id)
+                .font(Tokens.Font.Panel.id)
             Text(strip.project)
-                .font(Tokens.Font.body)
+                .font(Tokens.Font.Panel.detail)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .help(strip.projectPath)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(strip.usage)
-                .font(Tokens.Font.body)
+                .font(Tokens.Font.Panel.detail)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             if !strip.gaps.isEmpty {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 12))
-                    .foregroundStyle(Tokens.waiting)
+                    .foregroundStyle(Tokens.Status.waiting)
                     .help(strip.gaps)
                     .accessibilityLabel(strip.gaps)
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
-        .background(Tokens.strip)
+        .background(Tokens.Surface.strip)
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(Tokens.cardBorder)
+                .fill(Tokens.Border.card)
                 .frame(height: 1)
         }
     }
@@ -229,15 +229,15 @@ private struct IdleLineView: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(idle.label)
-                .font(Tokens.Font.body)
+                .font(Tokens.Font.Panel.detail)
                 .monospacedDigit()
             Text(idle.ids)
-                .font(Tokens.Font.idInLine)
+                .font(Tokens.Font.Panel.id)
                 .lineLimit(1)
                 .truncationMode(.tail)
             if !idle.usage.isEmpty {
                 Text(idle.usage)
-                    .font(Tokens.Font.body)
+                    .font(Tokens.Font.Panel.detail)
                     .monospacedDigit()
             }
         }
@@ -258,17 +258,17 @@ private struct UnleasedLineView: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 14))
                 Text(line.label)
-                    .font(Tokens.Font.body)
+                    .font(Tokens.Font.Panel.detail)
                     .monospacedDigit()
             }
-            .foregroundStyle(Tokens.waiting)
+            .foregroundStyle(Tokens.Status.waiting)
             Text(line.ids)
-                .font(Tokens.Font.idInLine)
+                .font(Tokens.Font.Panel.id)
                 .lineLimit(1)
                 .truncationMode(.tail)
             if !line.usage.isEmpty {
                 Text(line.usage)
-                    .font(Tokens.Font.body)
+                    .font(Tokens.Font.Panel.detail)
                     .monospacedDigit()
             }
         }
@@ -286,7 +286,7 @@ private struct RecentView: View {
 
     // One view, so it enters and leaves as one row with one scroll target.
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.rowGap) {
+        VStack(alignment: .leading, spacing: Tokens.Size.Panel.gap) {
             heading
             rows
         }
@@ -296,9 +296,9 @@ private struct RecentView: View {
         HStack(spacing: 6) {
             Image(systemName: "checkmark.circle")
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Tokens.running)
+                .foregroundStyle(Tokens.Status.running)
             Text("Recently finished")
-                .font(Tokens.Font.heading)
+                .font(Tokens.Font.Panel.heading)
                 .foregroundStyle(.secondary)
         }
         .padding(EdgeInsets(top: 6, leading: 6, bottom: 0, trailing: 6))
@@ -312,16 +312,16 @@ private struct RecentView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
                         Text(line.command)
-                            .font(Tokens.Font.command)
+                            .font(Tokens.Font.Panel.command)
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .help(line.command)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Text(line.shortId)
-                            .font(Tokens.Font.idInLine)
+                            .font(Tokens.Font.Panel.id)
                             .foregroundStyle(.secondary)
                         Text(line.meta)
-                            .font(Tokens.Font.body)
+                            .font(Tokens.Font.Panel.detail)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -329,7 +329,7 @@ private struct RecentView: View {
                     // The job's median and max, under the run, when the job has them.
                     if !line.stats.isEmpty {
                         Text(line.stats)
-                            .font(Tokens.Font.small)
+                            .font(Tokens.Font.Panel.small)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -343,7 +343,7 @@ private struct RecentView: View {
                 .overlay(alignment: .top) {
                     if line.id > 0 {
                         Rectangle()
-                            .fill(Tokens.separator)
+                            .fill(Tokens.Border.separator)
                             .frame(height: 1)
                     }
                 }
@@ -377,7 +377,7 @@ private struct JobCardView: View {
                     ProcessTile(card: card)
                         .opacity(endedOpacity)
                     Text(job.command)
-                        .font(Tokens.Font.command)
+                        .font(Tokens.Font.Panel.command)
                         .strikethrough(card.isStruck)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -433,13 +433,13 @@ private struct ClassChip: View {
                     .font(.system(size: 10, weight: .semibold))
             }
             Text(card.chip)
-                .font(Tokens.Font.small)
+                .font(Tokens.Font.Panel.chip)
         }
-        .foregroundStyle(card.isBenchmark ? Tokens.onBenchmark : Tokens.chipText)
+        .foregroundStyle(card.isBenchmark ? Tokens.Status.onBenchmark : Tokens.chipText)
         .padding(EdgeInsets(top: 0, leading: card.isBenchmark ? 5 : 8, bottom: 0, trailing: 8))
         .frame(minHeight: 18)
         .background(
-            Capsule().fill(card.isBenchmark ? Tokens.benchmark : Tokens.chip))
+            Capsule().fill(card.isBenchmark ? Tokens.Status.benchmark : Tokens.Surface.chip))
         .fixedSize()
         .help(card.chipTooltip)
     }
@@ -449,11 +449,11 @@ private struct ClassChip: View {
 private struct AutoChip: View {
     var body: some View {
         Text(JobCard.autoChip)
-            .font(Tokens.Font.small)
+            .font(Tokens.Font.Panel.chip)
             .foregroundStyle(Tokens.chipText)
             .padding(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
             .frame(minHeight: 18)
-            .background(Capsule().fill(Tokens.chip))
+            .background(Capsule().fill(Tokens.Surface.chip))
             .fixedSize()
             .help(JobCard.autoTooltip)
             .accessibilityLabel(JobCard.autoName)
@@ -471,12 +471,12 @@ private struct DetailLine: View {
             case .timer:
                 Image(systemName: "timer")
                     .font(.system(size: 12))
-                    .foregroundStyle(Tokens.benchmark)
+                    .foregroundStyle(Tokens.Status.benchmark)
                     .accessibilityHidden(true)
             case .check:
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 12))
-                    .foregroundStyle(Tokens.running)
+                    .foregroundStyle(Tokens.Status.running)
                     .accessibilityHidden(true)
             case .resize:
                 Image(systemName: "arrow.up.and.down")
@@ -487,7 +487,7 @@ private struct DetailLine: View {
                 EmptyView()
             }
             Text("\(strong)\(card.detail)")
-                .foregroundStyle(card.detailIsDanger ? Tokens.danger : Color.secondary)
+                .foregroundStyle(card.detailIsDanger ? Tokens.Status.danger : Color.secondary)
                 .lineLimit(card.icon == .none ? 1 : nil)
                 .truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: card.icon != .none)
@@ -496,12 +496,12 @@ private struct DetailLine: View {
             if !card.time.isEmpty {
                 Text(card.time)
                     .monospacedDigit()
-                    .foregroundStyle(card.timeIsWarning ? Tokens.waiting : Color.secondary)
+                    .foregroundStyle(card.timeIsWarning ? Tokens.Status.waiting : Color.secondary)
                     .lineLimit(1)
                     .fixedSize()
             }
         }
-        .font(Tokens.Font.body)
+        .font(Tokens.Font.Panel.detail)
     }
 
     private var strong: Text {

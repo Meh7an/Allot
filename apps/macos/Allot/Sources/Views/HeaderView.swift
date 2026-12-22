@@ -14,7 +14,7 @@ struct HeaderView: View {
         HStack(spacing: 10) {
             HeaderGlyphView(glyph: model.snapshot.header.glyph)
             Text(model.snapshot.header.summary)
-                .font(Tokens.Font.summary)
+                .font(Tokens.Font.Panel.summary)
                 .monospacedDigit()
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -29,7 +29,7 @@ struct HeaderView: View {
                     // The gap after Pin is part of its reveal, so it closes with the button.
                     .padding(.trailing, Tokens.buttonGap)
                     .frame(
-                        width: mode.isStayOpen ? Tokens.buttonSize + Tokens.buttonGap : 0,
+                        width: mode.isStayOpen ? Tokens.Size.Button.header + Tokens.buttonGap : 0,
                         alignment: .leading)
                     .clipped()
                     .opacity(mode.isStayOpen ? 1 : 0)
@@ -48,7 +48,7 @@ struct HeaderView: View {
                     .equatable()
                     .padding(.leading, Tokens.buttonGap)
             }
-            .animation(reduceMotion ? nil : Tokens.reveal, value: mode.isStayOpen)
+            .animation(reduceMotion ? nil : Tokens.Motion.reveal, value: mode.isStayOpen)
         }
         .padding(EdgeInsets(top: 8, leading: 14, bottom: 6, trailing: 8))
         .background(DragHandle(isEnabled: mode.isPinned))
@@ -70,7 +70,7 @@ private struct HeaderGlyphView: View {
             case .error:
                 Image(systemName: "exclamationmark.circle.fill")
                     .font(.system(size: 14))
-                    .foregroundStyle(Tokens.danger)
+                    .foregroundStyle(Tokens.Status.danger)
             }
         }
         .frame(width: 16, height: 16)
@@ -89,7 +89,7 @@ private struct HeaderButton: View {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(isOn ? Color.white : Color.primary)
-                .frame(width: Tokens.buttonSize, height: Tokens.buttonSize)
+                .frame(width: Tokens.Size.Button.header, height: Tokens.Size.Button.header)
                 .background(
                     RoundedRectangle(cornerRadius: Tokens.buttonRadius)
                         .fill(isOn ? Color.accentColor : Color.clear))
@@ -152,7 +152,7 @@ private struct MoreOptionsMenu: View, Equatable {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .frame(width: Tokens.buttonSize, height: Tokens.buttonSize)
+        .frame(width: Tokens.Size.Button.header, height: Tokens.Size.Button.header)
         .help("More options")
         .accessibilityLabel("More options")
     }

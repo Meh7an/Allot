@@ -83,7 +83,7 @@ private struct DockLayout: Layout {
     let overlap: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? Tokens.panelWidth
+        let width = proposal.width ?? Tokens.Size.Panel.width
         let (list, card) = heights(width: width, subviews)
         return CGSize(width: width, height: list + card)
     }
@@ -120,7 +120,7 @@ private struct DockLayout: Layout {
 @MainActor
 @Observable
 final class PanelLayout {
-    var maxHeight = Tokens.panelMaxHeight
+    var maxHeight = Tokens.Size.Panel.maxHeight
     var headerHeight: CGFloat = 0
 
     var bodyMaxHeight: CGFloat {
@@ -136,7 +136,7 @@ struct PanelHeaderView: View {
 
     var body: some View {
         HeaderView(model: model, actions: actions)
-            .frame(width: Tokens.panelWidth)
+            .frame(width: Tokens.Size.Panel.width)
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self, of: \.size.height) {
                 actions.headerHeightChanged($0)
@@ -193,7 +193,7 @@ struct PanelView: View {
                 scroll(proxy, to: target)
             }
         }
-        .frame(width: Tokens.panelWidth)
+        .frame(width: Tokens.Size.Panel.width)
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGFloat.self, of: \.size.height) { actions.bodyHeightChanged($0) }
         // The window takes the final height at once while a card animates its own; centred in
@@ -207,7 +207,7 @@ struct PanelView: View {
         if reduceMotion {
             change()
         } else {
-            withAnimation(Tokens.cardMotion, change)
+            withAnimation(Tokens.Motion.cardLeave, change)
         }
     }
 

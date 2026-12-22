@@ -56,7 +56,7 @@ struct AllotdPage: View {
                 }
                 if !advanced.isEmpty {
                     Text("Advanced")
-                        .font(SettingsFont.title)
+                        .font(Tokens.Font.Settings.title)
                         .accessibilityAddTraits(.isHeader)
                     ForEach(advanced, id: \.spec.id) { group in
                         let rare = group.settings.filter { $0.spec.advanced }
@@ -184,7 +184,7 @@ private struct WhatFitsSection: View {
                         Text("Now").accessibilityHidden(true)
                         Text("When idle").accessibilityHidden(true)
                     }
-                    .font(SettingsFont.callout)
+                    .font(Tokens.Font.Settings.callout)
                     .foregroundStyle(.secondary)
                     ForEach(preview.classes, id: \.name) { fit in
                         let now = LiveText.fits(fit.now, of: fit, number: model.number)

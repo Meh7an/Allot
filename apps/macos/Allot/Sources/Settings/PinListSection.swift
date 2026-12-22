@@ -14,7 +14,7 @@ struct PinListSection: View {
         SettingsSection(title: pins.label, help: pins.spec.help) {
             if rows.isEmpty {
                 Text(PinsText.empty)
-                    .font(SettingsFont.callout)
+                    .font(Tokens.Font.Settings.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.vertical, 6)
@@ -58,12 +58,12 @@ private struct PinRowView: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.command)
-                    .font(SettingsFont.mono)
+                    .font(Tokens.Font.Settings.bodyMono)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if !row.project.isEmpty {
                     Text(row.project)
-                        .font(SettingsFont.callout)
+                        .font(Tokens.Font.Settings.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -82,7 +82,7 @@ private struct PinRowView: View {
                         IssueLine(text: issueText(issue, number: window.number))
                     } else if row.ramMb == nil {
                         Text(PinsText.coresOnly)
-                            .font(SettingsFont.callout)
+                            .font(Tokens.Font.Settings.callout)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -109,7 +109,7 @@ private struct PinRowView: View {
                 .labelsHidden()
                 .accessibilityLabel("Cores stepper for \(row.command)")
             Text("cores")
-                .font(SettingsFont.body)
+                .font(Tokens.Font.Settings.body)
                 .accessibilityHidden(true)
         }
     }
@@ -162,9 +162,9 @@ private struct PinNumberField: View {
     var body: some View {
         TextField(label, text: $text)
             .labelsHidden()
-            .font(SettingsFont.body)
+            .font(Tokens.Font.Settings.body)
             .multilineTextAlignment(.trailing)
-            .frame(width: 64 * SettingsFont.scale)
+            .frame(width: 64 * Tokens.Font.scale)
             .focused($focused)
             .onSubmit { commitText() }
             .onExitCommand {
@@ -216,7 +216,7 @@ private struct IssueLine: View {
             Text(text)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .font(SettingsFont.callout)
+        .font(Tokens.Font.Settings.callout)
         .foregroundStyle(.red)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Error: \(text)")

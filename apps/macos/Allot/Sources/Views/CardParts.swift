@@ -12,13 +12,13 @@ struct ProcessTile: View {
         Group {
             if card.isQueued {
                 Text(card.tile)
-                    .font(Tokens.Font.initials)
+                    .font(Tokens.Font.Panel.initials)
                     .foregroundStyle(.secondary)
                     .frame(width: 20, height: 20)
                     .overlay(
                         RoundedRectangle(cornerRadius: 4)
                             .strokeBorder(
-                                Tokens.queueTileBorder,
+                                Tokens.Border.queueTile,
                                 style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
             } else if let icon = ProcessIcons.icon(forExe: card.exePath) {
                 Image(nsImage: icon)
@@ -28,9 +28,9 @@ struct ProcessTile: View {
                     .frame(width: 20, height: 20)
             } else {
                 Text(card.tile)
-                    .font(Tokens.Font.initials)
+                    .font(Tokens.Font.Panel.initials)
                     .frame(width: 20, height: 20)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(Tokens.tile))
+                    .background(RoundedRectangle(cornerRadius: 4).fill(Tokens.Surface.tile))
             }
         }
         .accessibilityHidden(true)
@@ -157,7 +157,7 @@ struct CardActionView: View {
                         .frame(width: 32, height: 32)
                         .background(
                             RoundedRectangle(cornerRadius: 4)
-                                .fill(isHovered ? Tokens.killHover : .clear))
+                                .fill(isHovered ? Tokens.Status.killHover : .clear))
                         .contentShape(Rectangle())
                 }
             case .confirm:
@@ -168,14 +168,16 @@ struct CardActionView: View {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 14))
                         Text("Kill?")
-                            .font(Tokens.Font.action)
+                            .font(Tokens.Font.Panel.action)
                     }
                     .foregroundStyle(.white)
                     .padding(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 10))
                     .frame(height: 32)
                     .background(
                         RoundedRectangle(cornerRadius: 4)
-                            .fill(isHovered ? Tokens.dangerFillHover : Tokens.dangerFill))
+                            .fill(
+                                isHovered
+                                    ? Tokens.Status.dangerFillHover : Tokens.Status.dangerFill))
                     .contentShape(Rectangle())
                 }
                 .accessibilityHint("Stops the command and its child processes")
@@ -184,7 +186,7 @@ struct CardActionView: View {
                     actions.remove(id)
                 } label: {
                     Text("Remove")
-                        .font(Tokens.Font.body)
+                        .font(Tokens.Font.Panel.detail)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 8)
                         .frame(height: 32)
@@ -231,7 +233,7 @@ private struct AnswerButtonView: View {
     var body: some View {
         Button(action: send) {
             Text(button.label)
-                .font(Tokens.Font.body)
+                .font(Tokens.Font.Panel.detail)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)
                 .frame(height: 24)
@@ -260,13 +262,13 @@ struct EdgeBar: View {
             Tokens.track
             switch tone {
             case .waitingDashed:
-                Dashes(colour: Tokens.waiting)
+                Dashes(colour: Tokens.Status.waiting)
             case .none:
                 EmptyView()
             default:
                 GlidingFill(
                     start: 0, end: fraction, colour: colour,
-                    motion: reduceMotion ? nil : Tokens.barMotion)
+                    motion: reduceMotion ? nil : Tokens.Motion.bar)
             }
         }
         .frame(height: 2)
@@ -276,9 +278,9 @@ struct EdgeBar: View {
 
     private var colour: Color {
         switch tone {
-        case .running: Tokens.running
-        case .over, .waiting, .waitingDashed: Tokens.waiting
-        case .frozen, .none: Tokens.frozen
+        case .running: Tokens.Status.running
+        case .over, .waiting, .waitingDashed: Tokens.Status.waiting
+        case .frozen, .none: Tokens.Status.frozen
         }
     }
 }
@@ -323,8 +325,8 @@ struct BenchmarkStepper: View {
                         bar(fill(for: .run), width: unit)
                         if steps.current == .run {
                             GlidingFill(
-                                start: 0, end: steps.runFraction, colour: Tokens.benchmark,
-                                motion: reduceMotion ? nil : Tokens.stepMotion
+                                start: 0, end: steps.runFraction, colour: Tokens.Status.benchmark,
+                                motion: reduceMotion ? nil : Tokens.Motion.step
                             )
                             .frame(width: max(0, unit), height: 3)
                             .clipShape(RoundedRectangle(cornerRadius: 1))
@@ -348,7 +350,7 @@ struct BenchmarkStepper: View {
         VStack(alignment: .leading, spacing: 2) {
             bar()
             Text(label)
-                .font(Tokens.Font.small)
+                .font(Tokens.Font.Panel.small)
                 .foregroundStyle(labelColour(step))
         }
         .frame(width: width, alignment: .leading)
@@ -373,16 +375,17 @@ struct BenchmarkStepper: View {
     // Active: solid purple; completed: purple at 35%; upcoming: the track.
     private func fill(for step: BenchmarkStep) -> Color {
         if steps.current == .done || step < steps.current {
-            return Tokens.benchmark.opacity(0.35)
+            return Tokens.Status.benchmark.opacity(0.35)
         }
-        return step == steps.current && step != .run ? Tokens.benchmark : Tokens.stepUpcoming
+        return step == steps.current && step != .run
+            ? Tokens.Status.benchmark : Tokens.Step.upcoming
     }
 
     private func tickColour(_ index: Int) -> Color {
         switch steps.current {
-        case .drain: Tokens.stepUpcoming
-        case .quiet: index < steps.quietTicks ? Tokens.benchmark : Tokens.stepUpcoming
-        case .run, .done: Tokens.benchmark.opacity(0.35)
+        case .drain: Tokens.Step.upcoming
+        case .quiet: index < steps.quietTicks ? Tokens.Status.benchmark : Tokens.Step.upcoming
+        case .run, .done: Tokens.Status.benchmark.opacity(0.35)
         }
     }
 
@@ -390,7 +393,7 @@ struct BenchmarkStepper: View {
         if step == steps.current {
             return .primary
         }
-        return step < steps.current ? .secondary : Tokens.subtle
+        return step < steps.current ? .secondary : Tokens.Fg.muted
     }
 
     private var accessibilityText: String {

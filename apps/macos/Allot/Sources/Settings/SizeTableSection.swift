@@ -34,7 +34,7 @@ struct SizeTableSection: View {
                             .gridCellUnsizedAxes([.horizontal, .vertical])
                             .accessibilityHidden(true)
                     }
-                    .font(SettingsFont.callout)
+                    .font(Tokens.Font.Settings.callout)
                     .foregroundStyle(.secondary)
                     ForEach(table.rows, id: \.row.name) { view in
                         row(view, editable: editable)
@@ -116,14 +116,14 @@ struct SizeTableSection: View {
         VStack(alignment: .leading, spacing: 1) {
             if table.canAdd {
                 Text(view.row.name)
-                    .font(SettingsFont.mono)
+                    .font(Tokens.Font.Settings.bodyMono)
                 Text(view.builtIn ? "built in" : "yours")
-                    .font(SettingsFont.caption)
+                    .font(Tokens.Font.Settings.caption)
                     .foregroundStyle(.secondary)
             } else {
                 Text(view.label)
                 Text(view.row.name)
-                    .font(SettingsFont.captionMono)
+                    .font(Tokens.Font.Settings.key)
                     .foregroundStyle(.secondary)
             }
         }
@@ -213,16 +213,16 @@ private struct SizeSheetView: View {
         let proposal = table.proposal(draft)
         VStack(alignment: .leading, spacing: 12) {
             Text(SizesText.dialogTitle(table, draft))
-                .font(SettingsFont.headline)
+                .font(Tokens.Font.Settings.headline)
                 .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 0) {
                 if draft.canRename, let spec = draft.nameSpec {
                     SettingRow(label: spec.label, help: spec.help, notes: notes(draft.nameIssue)) {
                         TextField(spec.label, text: $name)
                             .labelsHidden()
-                            .font(SettingsFont.mono)
+                            .font(Tokens.Font.Settings.bodyMono)
                             .autocorrectionDisabled()
-                            .frame(width: 200 * SettingsFont.scale)
+                            .frame(width: 200 * Tokens.Font.scale)
                             .rowHint()
                             .focused($nameFocused)
                             .onChange(of: name) {
@@ -245,12 +245,12 @@ private struct SizeSheetView: View {
                     Text(warning)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .font(SettingsFont.callout)
+                .font(Tokens.Font.Settings.callout)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Warning: \(warning)")
             }
             Text(live)
-                .font(SettingsFont.callout)
+                .font(Tokens.Font.Settings.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -273,7 +273,7 @@ private struct SizeSheetView: View {
             }
         }
         .padding(20)
-        .font(SettingsFont.body)
+        .font(Tokens.Font.Settings.body)
         .frame(width: 600)
         .onAppear {
             name = draft.name

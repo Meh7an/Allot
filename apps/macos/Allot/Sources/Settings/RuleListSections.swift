@@ -29,8 +29,8 @@ struct RuleListSections: View {
         }
         SettingsSection(title: title) {
             (Text(RulesText.status(rules)) + Text("  ")
-                + Text(rules.key).font(SettingsFont.captionMono))
-                .font(SettingsFont.callout)
+                + Text(rules.key).font(Tokens.Font.Settings.key))
+                .font(Tokens.Font.Settings.callout)
                 .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(.secondary)
                 .padding(.vertical, 6)
@@ -77,13 +77,13 @@ struct RuleListSections: View {
         return HStack(spacing: 12) {
             Text("\(index + 1)")
                 .foregroundStyle(.secondary)
-                .frame(width: 24 * SettingsFont.scale, alignment: .trailing)
+                .frame(width: 24 * Tokens.Font.scale, alignment: .trailing)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(rule.program)
-                    .font(SettingsFont.mono)
+                    .font(Tokens.Font.Settings.bodyMono)
                 Text(RulesText.arguments(rule))
-                    .font(SettingsFont.calloutMono)
+                    .font(Tokens.Font.Settings.calloutMono)
                     .foregroundStyle(.secondary)
             }
             .accessibilityHidden(true)
@@ -91,7 +91,7 @@ struct RuleListSections: View {
             if isMatch {
                 // Text, not only the tint: "Matches".
                 Text("Matches")
-                    .font(SettingsFont.captionStrong)
+                    .font(Tokens.Font.Settings.captionStrong)
                     .padding(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
                     .background(Color.accentColor.opacity(0.18), in: Capsule())
                     .accessibilityHidden(true)
@@ -242,7 +242,7 @@ private struct RuleSheetView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(RulesText.dialogTitle(draft))
-                .font(SettingsFont.headline)
+                .font(Tokens.Font.Settings.headline)
                 .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 0) {
                 SettingRow(
@@ -251,9 +251,9 @@ private struct RuleSheetView: View {
                 ) {
                     TextField(draft.programSpec.label, text: $program)
                         .labelsHidden()
-                        .font(SettingsFont.mono)
+                        .font(Tokens.Font.Settings.bodyMono)
                         .autocorrectionDisabled()
-                        .frame(width: 200 * SettingsFont.scale)
+                        .frame(width: 200 * Tokens.Font.scale)
                         .rowHint()
                         .focused($programFocused)
                         .onChange(of: program) {
@@ -306,7 +306,7 @@ private struct RuleSheetView: View {
             }
         }
         .padding(20)
-        .font(SettingsFont.body)
+        .font(Tokens.Font.Settings.body)
         .frame(width: 560)
         .onAppear {
             program = draft.program
@@ -380,18 +380,18 @@ private struct CommandTestBox: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Command line")
             Text(help)
-                .font(SettingsFont.callout)
+                .font(Tokens.Font.Settings.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityHidden(true)
             TextField("Command line", text: $line, prompt: Text("cargo build --release"))
                 .labelsHidden()
-                .font(SettingsFont.mono)
+                .font(Tokens.Font.Settings.bodyMono)
                 .autocorrectionDisabled()
                 .accessibilityHint(help)
             if !result.isEmpty {
                 Text(result)
-                    .font(SettingsFont.callout)
+                    .font(Tokens.Font.Settings.callout)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)

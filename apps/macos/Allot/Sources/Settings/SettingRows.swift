@@ -99,6 +99,56 @@ enum RowNote: Hashable {
     case info(String)
 }
 
+/// What a setting's control says as its accessibility hint: its help, the key, and any error or
+/// note, set by the row around the control and read by the control itself.
+private struct SettingHintKey: EnvironmentKey {
+    static let defaultValue = ""
+}
+
+extension EnvironmentValues {
+    var settingHint: String {
+        get { self[SettingHintKey.self] }
+        set { self[SettingHintKey.self] = newValue }
+    }
+}
+
+/// Gives a control the hint its row set.
+private struct RowHint: ViewModifier {
+    @Environment(\.settingHint) private var hint
+
+    func body(content: Content) -> some View {
+        content.accessibilityHint(hint)
+    }
+}
+
+extension View {
+    /// The row's hint: its error first, then its notes, help and key.
+    func rowHint() -> some View {
+        modifier(RowHint())
+    }
+}
+
+/// The sentences a row gives a screen reader.
+enum RowText {
+    /// "Error: Enter a whole number. Disabled while ... Help text. Setting key: x.y".
+    static func hint(help: String, key: String?, notes: [RowNote]) -> String {
+        var parts: [String] = []
+        for note in notes {
+            switch note {
+            case .issue(let text): parts.append("Error: \(text)")
+            case .info(let text): parts.append(text)
+            }
+        }
+        if !help.isEmpty {
+            parts.append(help)
+        }
+        if let key {
+            parts.append("Setting key: \(key)")
+        }
+        return parts.joined(separator: " ")
+    }
+}
+
 /// A row's reset button (DESIGN.md section 3): shown only while the value differs from its
 /// default.
 struct ResetButton {
@@ -158,11 +208,11 @@ struct SettingRow<Control: View>: View {
     @ViewBuilder private var texts: some View {
         let column = VStack(alignment: .leading, spacing: 3) {
             Text(label)
-                .font(SettingsFont.body)
+                .font(Tokens.Font.Settings.body)
                 .fixedSize(horizontal: false, vertical: true)
             if !help.isEmpty || key != nil {
                 helpText
-                    .font(SettingsFont.callout)
+                    .font(Tokens.Font.Settings.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -175,13 +225,13 @@ struct SettingRow<Control: View>: View {
                         Text(text)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .font(SettingsFont.callout)
+                    .font(Tokens.Font.Settings.callout)
                     .foregroundStyle(.red)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Error: \(text)")
                 case .info(let text):
                     Text(text)
-                        .font(SettingsFont.callout)
+                        .font(Tokens.Font.Settings.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -198,7 +248,7 @@ struct SettingRow<Control: View>: View {
         guard let key else {
             return Text(help)
         }
-        return Text(help) + Text("  ") + Text(key).font(SettingsFont.captionMono)
+        return Text(help) + Text("  ") + Text(key).font(Tokens.Font.Settings.key)
     }
 }
 
@@ -221,7 +271,7 @@ struct NumberEditor: View {
                     .rowHint()
                 NumberField(model: model, autofocus: autofocus)
                 Text("%")
-                    .font(SettingsFont.body)
+                    .font(Tokens.Font.Settings.body)
                     .accessibilityHidden(true)
             case .runs, .days, .cores:
                 NumberField(model: model, autofocus: autofocus)
@@ -229,7 +279,7 @@ struct NumberEditor: View {
                     .labelsHidden()
                     .accessibilityLabel("\(model.label) stepper")
                 Text(countUnit)
-                    .font(SettingsFont.body)
+                    .font(Tokens.Font.Settings.body)
                     .accessibilityHidden(true)
             case .seconds, .megabytes:
                 NumberField(model: model, autofocus: autofocus)
@@ -298,9 +348,9 @@ struct NumberField: View {
     var body: some View {
         TextField(model.label, text: $text)
             .labelsHidden()
-            .font(SettingsFont.body)
+            .font(Tokens.Font.Settings.body)
             .multilineTextAlignment(.trailing)
-            .frame(width: (model.quantity == .port ? 72 : 64) * SettingsFont.scale)
+            .frame(width: (model.quantity == .port ? 72 : 64) * Tokens.Font.scale)
             .rowHint()
             .focused($focused)
             .onSubmit { commit() }

@@ -302,7 +302,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     private func anchoredFrame() -> NSRect {
         let buttonRect = statusButtonScreenRect()
         let visible = statusScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let width = Tokens.panelWidth
+        let width = Tokens.Size.Panel.width
         let height = min(contentHeight, layout.maxHeight)
 
         let anchorX = buttonRect?.midX ?? visible.maxX
@@ -316,8 +316,8 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     /// The handoff's 640, or 70% of the screen's visible height when that is less.
     private func maxHeight(on screen: NSScreen?) -> CGFloat {
-        let visibleHeight = screen?.visibleFrame.height ?? Tokens.panelMaxHeight
-        return min(Tokens.panelMaxHeight, visibleHeight * 0.7)
+        let visibleHeight = screen?.visibleFrame.height ?? Tokens.Size.Panel.maxHeight
+        return min(Tokens.Size.Panel.maxHeight, visibleHeight * 0.7)
     }
 
     private func statusButtonScreenRect() -> NSRect? {

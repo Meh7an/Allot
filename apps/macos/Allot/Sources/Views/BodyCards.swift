@@ -16,18 +16,18 @@ struct ServiceBannerView: View {
             HStack(alignment: .center, spacing: 8) {
                 Image(systemName: symbol)
                     .font(.system(size: 16))
-                    .foregroundStyle(isNotice ? Color.accentColor : Tokens.danger)
+                    .foregroundStyle(isNotice ? Color.accentColor : Tokens.Status.danger)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(banner.text)
-                        .font(Tokens.Font.action)
+                        .font(Tokens.Font.Panel.action)
                     if !banner.problem.isEmpty {
                         Text(banner.problem)
-                            .font(Tokens.Font.small)
+                            .font(Tokens.Font.Panel.small)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .foregroundStyle(isNotice ? Color.primary : Tokens.bannerText)
+                .foregroundStyle(isNotice ? Color.primary : Tokens.Banner.dangerFg)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 switch banner.button {
                 case .start:
@@ -51,14 +51,14 @@ struct ServiceBannerView: View {
             .padding(EdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 6))
             .background(
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(isNotice ? Tokens.noticeFill : Tokens.bannerFill))
+                    .fill(isNotice ? Tokens.noticeFill : Tokens.Banner.dangerBg))
             .overlay(
                 RoundedRectangle(cornerRadius: 6).strokeBorder(
-                    isNotice ? Tokens.noticeBorder : Tokens.bannerBorder, lineWidth: 1))
+                    isNotice ? Tokens.noticeBorder : Tokens.Banner.dangerBorder, lineWidth: 1))
             .accessibilityElement(children: .contain)
             if !banner.caption.isEmpty {
                 Text(banner.caption)
-                    .font(Tokens.Font.small)
+                    .font(Tokens.Font.Panel.small)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 6)
             }
@@ -79,18 +79,18 @@ struct UpdateBannerView: View {
             HStack(alignment: .center, spacing: 8) {
                 Image(systemName: symbol)
                     .font(.system(size: 16))
-                    .foregroundStyle(failed ? Tokens.danger : Color.accentColor)
+                    .foregroundStyle(failed ? Tokens.Status.danger : Color.accentColor)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(view.title)
-                        .font(Tokens.Font.action)
+                        .font(Tokens.Font.Panel.action)
                     if !view.detail.isEmpty {
                         Text(view.detail)
-                            .font(Tokens.Font.small)
+                            .font(Tokens.Font.Panel.small)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .foregroundStyle(failed ? Tokens.bannerText : Color.primary)
+                .foregroundStyle(failed ? Tokens.Banner.dangerFg : Color.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if !view.updateButton.isEmpty {
                     Button(view.updateButton, action: updateApp)
@@ -106,10 +106,10 @@ struct UpdateBannerView: View {
         .padding(EdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 6))
         .background(
             RoundedRectangle(cornerRadius: 6)
-                .fill(failed ? Tokens.bannerFill : Tokens.noticeFill))
+                .fill(failed ? Tokens.Banner.dangerBg : Tokens.noticeFill))
         .overlay(
             RoundedRectangle(cornerRadius: 6).strokeBorder(
-                failed ? Tokens.bannerBorder : Tokens.noticeBorder, lineWidth: 1))
+                failed ? Tokens.Banner.dangerBorder : Tokens.noticeBorder, lineWidth: 1))
         .accessibilityElement(children: .contain)
     }
 }
@@ -152,20 +152,20 @@ struct WelcomeCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(WelcomeCard.title)
-                .font(Tokens.Font.summary)
+                .font(Tokens.Font.Panel.summary)
                 .accessibilityAddTraits(.isHeader)
             Text(WelcomeCard.body)
-                .font(Tokens.Font.body)
+                .font(Tokens.Font.Panel.detail)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 2) {
                 // The state word sits before the switch, as on Windows.
                 HStack(spacing: 8) {
                     Text("Launch at login")
-                        .font(Tokens.Font.body)
+                        .font(Tokens.Font.Panel.detail)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(card.login.isOn ? "On" : "Off")
-                        .font(Tokens.Font.body)
+                        .font(Tokens.Font.Panel.detail)
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                     Toggle("Launch at login", isOn: Binding(
@@ -183,17 +183,17 @@ struct WelcomeCardView: View {
                         Button("Open Login Items", action: openLoginItems)
                             .buttonStyle(.link)
                     }
-                    .font(Tokens.Font.small)
+                    .font(Tokens.Font.Panel.small)
                     .foregroundStyle(.secondary)
                 } else if !card.login.hint.isEmpty {
                     Text(card.login.hint)
-                        .font(Tokens.Font.small)
+                        .font(Tokens.Font.Panel.small)
                         .foregroundStyle(.secondary)
                 }
             }
             .frame(minHeight: 40)
             .overlay(alignment: .top) {
-                Rectangle().fill(Tokens.separator).frame(height: 1)
+                Rectangle().fill(Tokens.Border.separator).frame(height: 1)
             }
             if card.notificationsOff {
                 HStack(spacing: 4) {
@@ -201,7 +201,7 @@ struct WelcomeCardView: View {
                     Button("Open Notification Settings", action: openNotificationSettings)
                         .buttonStyle(.link)
                 }
-                .font(Tokens.Font.small)
+                .font(Tokens.Font.Panel.small)
                 .foregroundStyle(.secondary)
             }
             HStack {

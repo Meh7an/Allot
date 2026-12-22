@@ -18,9 +18,9 @@ struct ResourcesCard: View {
             Button(action: toggle) {
                 HStack(spacing: 8) {
                     Text("Resources")
-                        .font(Tokens.Font.heading)
+                        .font(Tokens.Font.Panel.heading)
                     Text(view.summary)
-                        .font(Tokens.Font.body)
+                        .font(Tokens.Font.Panel.detail)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -51,7 +51,7 @@ struct ResourcesCard: View {
         }
         .clipped()
         .cardFrame()
-        .animation(reduceMotion ? nil : Tokens.cardMotion, value: view.isExpanded)
+        .animation(reduceMotion ? nil : Tokens.Motion.cardLeave, value: view.isExpanded)
     }
 }
 
@@ -62,7 +62,7 @@ private struct ResourceRows: View {
         VStack(spacing: 0) {
             if view.allOff {
                 Text("All meters are off. Turn them on from More options › Meters.")
-                    .font(Tokens.Font.body)
+                    .font(Tokens.Font.Panel.detail)
                     .foregroundStyle(.secondary)
                     .padding(EdgeInsets(top: 2, leading: 12, bottom: 10, trailing: 12))
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -72,7 +72,7 @@ private struct ResourceRows: View {
             }
             if view.showsSeparator {
                 Rectangle()
-                    .fill(Tokens.separator)
+                    .fill(Tokens.Border.separator)
                     .frame(height: 1)
                     .padding(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
             }
@@ -106,7 +106,7 @@ private struct RowGrid<Middle: View, Value: View>: View {
         let columns = MeterColumns(scale: TextScale.shared.size.scale)
         HStack(spacing: 8) {
             Text(label)
-                .font(Tokens.Font.heading)
+                .font(Tokens.Font.Panel.heading)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(width: columns.label, alignment: .leading)
@@ -134,7 +134,7 @@ private struct MeterRowView: View {
                         .accessibilityHidden(true)
                 }
                 Text(row.value)
-                    .font(Tokens.Font.body)
+                    .font(Tokens.Font.Panel.detail)
                     .monospacedDigit()
                     .lineLimit(1)
             }
@@ -158,14 +158,14 @@ private struct DriveRowView: View {
                     ZStack(alignment: .leading) {
                         RoundedRectangle(cornerRadius: 2).fill(Tokens.track)
                         RoundedRectangle(cornerRadius: 2)
-                            .fill(Tokens.driveBar)
+                            .fill(Tokens.Meter.drive)
                             .frame(width: proxy.size.width * CGFloat(drive.used))
                     }
                 }
                 .frame(height: 4)
                 if !drive.activity.isEmpty {
                     Text(drive.activity)
-                        .font(Tokens.Font.small)
+                        .font(Tokens.Font.Panel.small)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -174,7 +174,7 @@ private struct DriveRowView: View {
             }
         } value: {
             Text(drive.value)
-                .font(Tokens.Font.body)
+                .font(Tokens.Font.Panel.detail)
                 .monospacedDigit()
                 .lineLimit(1)
         }
@@ -191,7 +191,7 @@ private struct DriveRowView: View {
 private struct BulletBar: View {
     private static let barHeight: CGFloat = 6
     private static let tickSize = CGSize(width: 2, height: 14)
-    private static let glide = GlidingFillMotion.easeOut(0.6)
+    private static let glide = GlidingFillMotion.easeOut(Tokens.Duration.meter)
 
     let row: MeterRow
 
@@ -207,7 +207,7 @@ private struct BulletBar: View {
                 start: 0, end: row.used - shared, colour: .accentColor, motion: motion)
             GlidingFill(
                 start: row.used - shared, end: row.used,
-                colour: .accentColor.opacity(Tokens.sharedOpacity), motion: motion)
+                colour: .accentColor.opacity(Tokens.Opacity.gpuShare), motion: motion)
         }
         .frame(height: Self.barHeight)
         .clipShape(RoundedRectangle(cornerRadius: 2))
@@ -242,7 +242,7 @@ private struct BarTrack: View, Equatable {
         let hatch = CGRect(x: start, y: bar.minY, width: bar.width - start, height: bar.height)
         context.saveGState()
         context.clip(to: hatch)
-        context.setFillColor(Tokens.hatchBack.cgColor(in: environment))
+        context.setFillColor(Tokens.Hatch.back.cgColor(in: environment))
         context.fill(hatch)
         let step = 4 * 2.0.squareRoot()
         var x = hatch.minX - bar.height
@@ -251,7 +251,7 @@ private struct BarTrack: View, Equatable {
             context.addLine(to: CGPoint(x: x + bar.height, y: bar.minY))
             x += step
         }
-        context.setStrokeColor(Tokens.hatchLine.cgColor(in: environment))
+        context.setStrokeColor(Tokens.Hatch.line.cgColor(in: environment))
         context.setLineWidth(1.5)
         context.strokePath()
         context.restoreGState()
@@ -272,7 +272,7 @@ private struct ReservedTick: View, Equatable {
             let x = min(max(mid - size.width / 2, 0), canvas.width - size.width)
             let y = (canvas.height - size.height) / 2
             let tick = CGRect(x: x, y: y, width: size.width, height: size.height)
-            context.setFillColor(Tokens.tickRing.cgColor(in: environment))
+            context.setFillColor(Tokens.Meter.tickRing.cgColor(in: environment))
             context.fill(tick.insetBy(dx: -1, dy: -1))
             context.setFillColor(Color.primary.cgColor(in: environment))
             context.fill(tick)
@@ -325,7 +325,7 @@ private struct Legend: View {
             if shared {
                 item("GPU") {
                     RoundedRectangle(cornerRadius: 2)
-                        .fill(Color.accentColor.opacity(Tokens.sharedOpacity))
+                        .fill(Color.accentColor.opacity(Tokens.Opacity.gpuShare))
                         .frame(width: 10, height: 6)
                 }
             }
@@ -335,12 +335,12 @@ private struct Legend: View {
                 }
             }
             item("Headroom") {
-                RoundedRectangle(cornerRadius: 2).fill(Tokens.hatchLine)
+                RoundedRectangle(cornerRadius: 2).fill(Tokens.Hatch.line)
                     .frame(width: 10, height: 6)
             }
             Spacer(minLength: 0)
         }
-        .font(Tokens.Font.small)
+        .font(Tokens.Font.Panel.small)
         .foregroundStyle(.secondary)
         .accessibilityElement(children: .combine)
     }
