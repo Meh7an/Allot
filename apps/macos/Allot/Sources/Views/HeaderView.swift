@@ -1,18 +1,19 @@
 import AllotKit
+import AppKit
 import SwiftUI
 
 /// The header row: the mark, the summary, then Pin (only while Stay open is on), Stay open and
-/// More options. While pinned, its empty space drags the panel.
+/// More options. While pinned, all of it but the buttons drags the panel.
 struct HeaderView: View {
     let model: PanelModel
     let actions: PanelActions
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         let mode = model.mode
-        HStack(spacing: 10) {
+        HStack(spacing: Tokens.Space.s8) {
+            // No hit testing on the mark and the summary, so a drag there reaches the handle.
             HeaderGlyphView(glyph: model.snapshot.header.glyph)
+                .allowsHitTesting(false)
             Text(model.snapshot.header.summary)
                 .font(Tokens.Font.Panel.summary)
                 .monospacedDigit()
@@ -20,37 +21,29 @@ struct HeaderView: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
-            HStack(spacing: 0) {
-                HeaderButton(
+                .allowsHitTesting(false)
+            HeaderButtonRow(showsPin: mode.isStayOpen) {
+                HeaderToggle(
                     symbol: mode.isPinned ? "pin.fill" : "pin",
                     label: mode.isPinned ? "Unpin" : "Pin",
                     isOn: mode.isPinned,
                     action: actions.togglePinned)
-                    // The gap after Pin is part of its reveal, so it closes with the button.
-                    .padding(.trailing, Tokens.buttonGap)
-                    .frame(
-                        width: mode.isStayOpen ? Tokens.Size.Button.header + Tokens.buttonGap : 0,
-                        alignment: .leading)
-                    .clipped()
-                    .opacity(mode.isStayOpen ? 1 : 0)
-                    .disabled(!mode.isStayOpen)
-                    .accessibilityHidden(!mode.isStayOpen)
-                HeaderButton(
+            } stayOpen: {
+                HeaderToggle(
                     symbol: mode.isStayOpen ? "lock.fill" : "lock.open",
                     label: "Stay open",
                     isOn: mode.isStayOpen,
                     action: actions.toggleStayOpen)
-                MoreOptionsMenu(
-                    actions: actions,
-                    service: actions.chooseService == nil
-                        ? nil : ServiceMenu.item(for: model.serviceStatus),
-                    scenarios: actions.scenarios)
-                    .equatable()
-                    .padding(.leading, Tokens.buttonGap)
+            } more: {
+                MoreOptionsButton(model: model, actions: actions)
             }
-            .animation(reduceMotion ? nil : Tokens.Motion.reveal, value: mode.isStayOpen)
         }
-        .padding(EdgeInsets(top: 8, leading: 14, bottom: 6, trailing: 8))
+        // The boards' panel padding plus the header's own 2 2 8 8.
+        .padding(EdgeInsets(
+            top: Tokens.Size.Panel.padding + Tokens.Space.s2,
+            leading: Tokens.Size.Panel.padding + Tokens.Space.s8,
+            bottom: Tokens.Space.s8,
+            trailing: Tokens.Size.Panel.padding + Tokens.Space.s2))
         .background(DragHandle(isEnabled: mode.isPinned))
     }
 }
@@ -78,7 +71,16 @@ private struct HeaderGlyphView: View {
     }
 }
 
-private struct HeaderButton: View {
+private struct HeaderSymbol: View {
+    let name: String
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: 13, weight: .medium))
+    }
+}
+
+private struct HeaderToggle: View {
     let symbol: String
     let label: String
     let isOn: Bool
@@ -86,16 +88,9 @@ private struct HeaderButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(isOn ? Color.white : Color.primary)
-                .frame(width: Tokens.Size.Button.header, height: Tokens.Size.Button.header)
-                .background(
-                    RoundedRectangle(cornerRadius: Tokens.buttonRadius)
-                        .fill(isOn ? Color.accentColor : Color.clear))
-                .contentShape(Rectangle())
+            HeaderSymbol(name: symbol)
         }
-        .buttonStyle(.plain)
+        .headerButtonLook(isOn: isOn)
         .help(label)
         .accessibilityLabel(label)
         .accessibilityValue(isOn ? "On" : "Off")
@@ -103,57 +98,118 @@ private struct HeaderButton: View {
     }
 }
 
-/// More options, shrunk to DESIGN.md section 9: Settings…, Stop or Start Service, Open Logs and
-/// Quit; Debug builds add the handoff scenarios and Test Notifications. Meters, Notifications,
-/// Text Size and Launch at Login live on the Settings window's Panel page.
-///
-/// It is rebuilt only when what it shows changes: every rebuild replaces the native menu, and
-/// the header around it updates with every poll and every second.
-private struct MoreOptionsMenu: View, Equatable {
+/// More options: a header button like the other two that opens a native menu under itself. A
+/// SwiftUI `Menu` draws its own chrome inside the glass, which shifted its symbol (M0.2).
+private struct MoreOptionsButton: View {
+    let model: PanelModel
     let actions: PanelActions
 
-    /// The service item, or `nil` where the menu has none.
-    let service: ServiceMenuItem?
-
-    let scenarios: [String]
-
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.service == rhs.service && lhs.scenarios == rhs.scenarios
-    }
+    @State private var anchor = MenuAnchor()
 
     var body: some View {
-        Menu {
-            if let openSettings = actions.openSettings {
-                Button(ServiceMenu.settingsTitle, systemImage: "gearshape", action: openSettings)
-                    .keyboardShortcut(",")
+        Button {
+            guard let view = anchor.view else {
+                return
             }
-            if let service, let chooseService = actions.chooseService {
-                Button(service.title, action: chooseService)
-                    .disabled(!service.isEnabled)
-            }
-            Divider()
-            Button("Open Logs", systemImage: "doc.text", action: actions.openLogs)
-            if !scenarios.isEmpty {
-                Menu("Scenario") {
-                    ForEach(scenarios, id: \.self) { name in
-                        Button(name) { actions.showScenario(name) }
-                    }
-                }
-            }
-            if let testNotifications = actions.testNotifications {
-                Button("Test Notifications", action: testNotifications)
-            }
-            Divider()
-            Button("Quit Allot", action: actions.quit)
+            // Read on the click, so the header's body never depends on the service status.
+            let service = actions.chooseService == nil
+                ? nil : ServiceMenu.item(for: model.serviceStatus)
+            MoreOptionsMenu.show(actions: actions, service: service, under: view)
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .medium))
+            HeaderSymbol(name: "ellipsis")
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .frame(width: Tokens.Size.Button.header, height: Tokens.Size.Button.header)
+        .headerButtonLook(isOn: false)
+        .background(MenuAnchorView(anchor: anchor))
         .help("More options")
         .accessibilityLabel("More options")
+    }
+}
+
+/// The AppKit view behind the More options button, which its menu opens under.
+@MainActor
+private final class MenuAnchor {
+    weak var view: NSView?
+}
+
+private struct MenuAnchorView: NSViewRepresentable {
+    let anchor: MenuAnchor
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        anchor.view = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        anchor.view = view
+    }
+}
+
+/// More options, shrunk to DESIGN.md section 9: Settings…, Stop or Start Service, Open Logs and
+/// Quit; Debug builds add the handoff scenarios and Test Notifications. Meters, Notifications,
+/// Text Size and Launch at Login live on the Settings window's Panel page. No item has an
+/// image, as macOS 27 menus show none.
+@MainActor
+private enum MoreOptionsMenu {
+    private static let gap: CGFloat = 4
+    private static let target = MenuTarget()
+
+    /// - Parameter service: The service item, or `nil` where the menu has none.
+    static func show(actions: PanelActions, service: ServiceMenuItem?, under view: NSView) {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        if let openSettings = actions.openSettings {
+            menu.addItem(item(ServiceMenu.settingsTitle, key: ",", openSettings))
+        }
+        if let service, let chooseService = actions.chooseService {
+            let serviceItem = item(service.title, chooseService)
+            serviceItem.isEnabled = service.isEnabled
+            menu.addItem(serviceItem)
+        }
+        menu.addItem(.separator())
+        menu.addItem(item("Open Logs", actions.openLogs))
+        if !actions.scenarios.isEmpty {
+            let scenarios = NSMenu()
+            for name in actions.scenarios {
+                scenarios.addItem(item(name) { actions.showScenario(name) })
+            }
+            let scenarioItem = NSMenuItem(title: "Scenario", action: nil, keyEquivalent: "")
+            scenarioItem.submenu = scenarios
+            menu.addItem(scenarioItem)
+        }
+        if let testNotifications = actions.testNotifications {
+            menu.addItem(item("Test Notifications", testNotifications))
+        }
+        menu.addItem(.separator())
+        menu.addItem(item("Quit Allot", actions.quit))
+        let below = view.isFlipped ? view.bounds.maxY + gap : view.bounds.minY - gap
+        _ = menu.popUp(positioning: nil, at: NSPoint(x: view.bounds.minX, y: below), in: view)
+    }
+
+    private static func item(
+        _ title: String, key: String = "", _ action: @escaping () -> Void
+    ) -> NSMenuItem {
+        let item = NSMenuItem(
+            title: title, action: #selector(MenuTarget.run(_:)), keyEquivalent: key)
+        item.target = target
+        item.representedObject = MenuAction(run: action)
+        return item
+    }
+}
+
+/// What a More options item does, carried by the item.
+private final class MenuAction {
+    let run: () -> Void
+
+    init(run: @escaping () -> Void) {
+        self.run = run
+    }
+}
+
+/// The one target every More options item sends its action to.
+@MainActor
+private final class MenuTarget: NSObject {
+    @objc func run(_ sender: NSMenuItem) {
+        (sender.representedObject as? MenuAction)?.run()
     }
 }

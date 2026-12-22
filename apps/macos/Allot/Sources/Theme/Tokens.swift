@@ -324,8 +324,8 @@ enum Tokens {
     static let noticeFill = Color.accentColor.opacity(0.10)
     static let noticeBorder = Color.accentColor.opacity(0.30)
 
-    /// Between header buttons: an on button's fill covers the whole button, so touching
-    /// buttons would merge into one block.
+    /// Between header buttons, and the distance at which their glass merges: a fallback on
+    /// button's fill covers the whole button, so touching buttons would read as one block.
     static let buttonGap = Space.s4
 
     static let chipText = Color(
@@ -336,12 +336,6 @@ enum Tokens {
 
     // Today's values that later milestones replace. Each goes away with its milestone, as
     // PROGRESS.md lists.
-
-    /// M2.1 moves the panel to `Radius.panel` (22, or `Radius.fallbackPanel`).
-    static let panelCornerRadius: CGFloat = 12
-
-    /// M2.1 makes the header buttons glass circles.
-    static let buttonRadius: CGFloat = 6
 
     /// M3.1 moves cards to `Radius.card` (12, or `Radius.fallbackCard`).
     static let cardRadius: CGFloat = 6

@@ -1,5 +1,6 @@
 import AllotKit
 import AppKit
+import Observation
 import SwiftUI
 
 /// Shows the panel under the status item and implements light dismiss, Stay open and Pin.
@@ -12,6 +13,11 @@ final class PanelController: NSObject, NSWindowDelegate {
     private static let gap: CGFloat = 6
     private static let edgeMargin: CGFloat = 8
     private static let reopenGuard = Duration.milliseconds(300)
+
+    // Mehran's picks in the M0.2 probe: the close fade, and unpinning's slide back under the
+    // status item.
+    private static let closeFade = 0.2
+    private static let slideBack = 0.25
 
     weak var statusButton: NSStatusBarButton?
 
@@ -52,8 +58,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     private let offersTestNotifications: Bool
     private let layout = PanelLayout()
     private let panel = AllotPanel()
-    private let effectView = NSVisualEffectView()
     private let container = TopAnchoredView()
+    private var installedLook: PanelLook?
     private var headerHosting: NSHostingView<PanelHeaderView>?
     private var bodyHosting: NSHostingView<PanelView>?
     private var headerHeight: CGFloat = 0
@@ -64,6 +70,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var contentHeight: CGFloat = 0
     private var clickMonitor: Any?
     private var activationObserver: NSObjectProtocol?
+    private var statusMoveObserver: NSObjectProtocol?
     private var lastOutsideClose: ContinuousClock.Instant?
 
     /// - Parameters:
@@ -125,22 +132,23 @@ final class PanelController: NSObject, NSWindowDelegate {
         layout.maxHeight = maxHeight(on: statusScreen)
         measureContent()
 
+        // At once, like the system's own menu bar panels. Through the animator as well, so a
+        // close fade or a slide back still running does not win.
         let frame = anchoredFrame()
         showGeneration += 1
         isShown = true
-        panel.setFrame(reduceMotion ? frame : frame.offsetBy(dx: 0, dy: 8), display: false)
-        panel.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            panel.animator().alphaValue = 1
+            panel.animator().setFrame(frame, display: false)
+        }
+        panel.alphaValue = 1
+        panel.setFrame(frame, display: false)
         panel.orderFrontRegardless()
         panel.makeKey()
         // The handoff starts on the first control, which only keyboard navigation can focus.
         if NSApp.isFullKeyboardAccessEnabled {
             panel.selectNextKeyView(nil)
-        }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.167
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().alphaValue = 1
-            panel.animator().setFrame(frame, display: true)
         }
         installDismissMonitors()
         model.setPanelOpen(true)
@@ -161,7 +169,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         showGeneration += 1
         let generation = showGeneration
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.1
+            context.duration = Self.closeFade
             panel.animator().alphaValue = 0
         } completionHandler: {
             MainActor.assumeIsolated {
@@ -180,7 +188,7 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     /// The view a measuring run's display link follows.
     var measuredView: NSView {
-        effectView
+        container
     }
 
     /// So that a measuring run's open phase survives clicks elsewhere, and no window covers the
@@ -228,8 +236,25 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
     }
 
+    // Through the animator: `setFrame(_:display:animate:)` blocks the main thread while it runs,
+    // which stalls the header buttons' morph.
     private func returnUnderStatusItem() {
-        panel.setFrame(anchoredFrame(), display: true, animate: !reduceMotion)
+        let frame = anchoredFrame()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = reduceMotion ? 0 : Self.slideBack
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            panel.animator().setFrame(frame, display: true)
+        }
+    }
+
+    /// The status item reaches its place in the menu bar in steps after a launch, and moves
+    /// again when other items come and go, so a panel that is open and not pinned follows it. A
+    /// panel that opened by itself right after launch could otherwise sit at the far left.
+    private func statusItemMoved() {
+        guard isShown, !model.mode.isPinned else {
+            return
+        }
+        panel.setFrame(anchoredFrame(), display: true)
     }
 
     private var reduceMotion: Bool {
@@ -392,11 +417,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.onCancel = { [weak self] in self?.cancel() }
         model.onAnnounce = { AccessibilityNotification.Announcement($0).post() }
 
-        effectView.material = .popover
-        effectView.blendingMode = .behindWindow
-        effectView.state = .active
-        effectView.maskImage = Self.roundedMask(radius: Tokens.panelCornerRadius)
-
         let actions = PanelActions(
             toggleStayOpen: { [weak self] in self?.toggleStayOpen() },
             togglePinned: { [weak self] in self?.togglePinned() },
@@ -422,17 +442,54 @@ final class PanelController: NSObject, NSWindowDelegate {
         let header = NSHostingView(rootView: PanelHeaderView(model: model, actions: actions))
         let body = NSHostingView(
             rootView: PanelView(model: model, layout: layout, actions: actions))
-        container.frame = effectView.bounds
-        container.autoresizingMask = [.width, .height]
-        effectView.addSubview(container)
         for hosting in [header, body] as [NSView] {
             hosting.translatesAutoresizingMaskIntoConstraints = false
         }
         header.sizingOptions = [.intrinsicContentSize]
         body.sizingOptions = [.intrinsicContentSize]
-        panel.contentView = effectView
         headerHosting = header
         bodyHosting = body
+        followLook()
+        statusMoveObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didMoveNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            let moved = (notification.object as AnyObject?).map(ObjectIdentifier.init)
+            MainActor.assumeIsolated {
+                guard let self, let window = self.statusButton?.window,
+                    moved == ObjectIdentifier(window)
+                else {
+                    return
+                }
+                self.statusItemMoved()
+            }
+        }
+    }
+
+    // Re-arms itself after every change, since observation tracking fires once.
+    private func followLook() {
+        withObservationTracking {
+            installFrame(PanelLook.current)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.followLook() }
+        }
+    }
+
+    /// Moves the content into the frame `look` calls for: on launch, and live when Reduce
+    /// Transparency changes.
+    private func installFrame(_ look: PanelLook) {
+        guard look != installedLook else {
+            return
+        }
+        installedLook = look
+        if let old = panel.contentView {
+            PanelFrame.release(container, from: old)
+        }
+        let frame = PanelFrame.make(look, holding: container)
+        panel.contentView = frame
+        container.frame = frame.bounds
+        // Once more after the new frame has drawn, which shapes the shadow.
+        panel.invalidateShadow()
+        Task { @MainActor [panel] in panel.invalidateShadow() }
     }
 
     // SwiftUI keeps updating and animating views in a window nobody sees, so a closed panel
@@ -472,17 +529,5 @@ final class PanelController: NSObject, NSWindowDelegate {
         attachContent()
         measureContent()
         detachContent()
-    }
-
-    private static func roundedMask(radius: CGFloat) -> NSImage {
-        let edge = radius * 2 + 1
-        let image = NSImage(size: NSSize(width: edge, height: edge), flipped: false) { rect in
-            NSColor.black.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
-            return true
-        }
-        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
-        image.resizingMode = .stretch
-        return image
     }
 }

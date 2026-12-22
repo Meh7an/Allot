@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Header background that drags the panel while enabled, which is only while pinned. Clicks on
-/// the header's controls never reach it.
+/// the header's controls never reach it; the mark and the summary let them through.
 struct DragHandle: NSViewRepresentable {
     let isEnabled: Bool
 

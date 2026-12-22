@@ -35,7 +35,7 @@ Scope: every macOS surface in `apps/macos`. The Windows, GNOME and KDE panels ar
 ### Assumptions
 
 - English only (assumed; the app has no localization today).
-- macOS 27 Golden Gate is the current release (shipped autumn 2026). It keeps Liquid Glass and adds a user glass-opacity setting, more consistent corner radii and menus that hide item symbol images by default. Verify each against the 27 SDK in the code session.
+- macOS 27 Golden Gate is the current release (shipped autumn 2026). It keeps Liquid Glass and adds a user glass-opacity setting, more consistent corner radii and menus that hide item symbol images by default. Checked in the M0.2 glass spike (2026-12-22): the glass opacity setting (Appearance > Liquid Glass) and the hidden menu images are confirmed, the corner radii claim was not found and nothing depends on it.
 - The AppKit app lifecycle (`AppDelegate`, `LSUIElement`) stays; no switch to a SwiftUI `App` with scenes.
 
 ## Decisions
@@ -98,9 +98,9 @@ The system owns chrome, controls and selection: the system accent (`Color.accent
 
 - **Type (D012):** system font (SF Pro), SF Mono for commands, session IDs and keys. Panel roles `type.panel.*`: summary 13 semibold, heading 11 semibold, command 12 mono, detail 11, id 11 mono, chip 11, action 12 semibold, small 10, no initials: the process tile shows the process's app icon at 16 pt when there is one, else the SF Symbol `terminal`. Settings roles `type.settings.*`: title 15 semibold, headline 13 semibold, body 13, callout 12, caption 10, key 10 mono. Every role is multiplied by Text Size (`type.scale`: 1.0, 1.18, 1.35) through one helper. Tabular figures for times, sizes and counts.
 - **Space (D013):** `layout.calm` on a 4 pt grid. Panel 360 wide, at most 640 tall, padding 10, 6 between cards; card padding 8 12 10 (strip 6 12); header buttons 28; Settings window at least 700 x 470 with a 180 sidebar.
-- **Radius (D014):** concentric: panel 22 with padding 10, so cards are 12 (inner = outer minus padding); banner 12, Settings group 10, button 14 (circle), chip 9 (capsule), tile 5, bars 2 and 3. Fallback on 14 and 15: panel 18, card 8.
-- **Depth (D014):** Liquid Glass on the panel frame and on the three header buttons, which sit in one `GlassEffectContainer` so they merge rather than stack. Cards, chips, meters and banners are never glass. No custom shadows on content. Reduce Transparency makes the frame and buttons opaque.
-- **Motion (D016, `motion.b-calm`):** panel opens with a 167 ms fade and 8 pt rise; Pin morphs out of Stay open (`glassEffectID`) on 26+, or reveals 0 to 32 pt over 200 ms `cubic-bezier(.1,.9,.2,1)` with a 150 ms fade on 14 and 15; an ended card holds 4 s then collapses over 240 ms `cubic-bezier(.4,0,.2,1)`; bars glide linearly 900 ms per tick, benchmark steps 700 ms, meters 600 ms. Reduce Motion: no rise, morph or glide; instant swap or a 150 ms crossfade. No motion on Kill, Remove, menu actions or keyboard navigation.
+- **Radius (D014):** concentric: panel 22 with padding 10, so cards are 12 (inner = outer minus padding); banner 12, Settings group 10, button 14 (circle), chip 9 (capsule), tile 5, bars 2 and 3. Fallback on 14 and 15: panel 18, card 8, header buttons 28 x 28 squares with radius 6.
+- **Depth (D014):** Liquid Glass on the panel frame, clipped to its 22 pt continuous corner, and on the three header buttons, which sit in one `GlassEffectContainer` so they merge rather than stack. Cards, chips, meters and banners are never glass. No custom shadows on content. Reduce Transparency makes the frame opaque and gives the buttons the fallback look.
+- **Motion (D016, `motion.b-calm`, amended by the M0.2 spike on 2026-12-22):** the panel appears at once, with no fade or rise, and fades out over 200 ms when it closes, like the system's own menu bar panels; unpinning slides the panel back under its status item over 250 ms. Pin morphs out of Stay open (`glassEffectID` with the matched-geometry transition, a bouncy spring) on 26+, or reveals 0 to 32 pt over 200 ms `cubic-bezier(.1,.9,.2,1)` with a 150 ms fade on 14 and 15; an ended card holds 4 s then collapses over 240 ms `cubic-bezier(.4,0,.2,1)`; bars glide linearly 900 ms per tick, benchmark steps 700 ms, meters 600 ms. Reduce Motion: no morph, slide or glide; instant swap or a 150 ms crossfade. No motion on Kill, Remove, menu actions or keyboard navigation.
 - **Icons (D015):** SF Symbols everywhere; the only custom drawing is the Allot mark. Menu bar: five template images (`MenuBarIdle`, `MenuBarBusy`, `MenuBarQueued`, `MenuBarBenchmark`, `MenuBarDown`), state by shape. Menus follow macOS 27 and show no item symbols except the system's own.
 
 ## Components
@@ -109,7 +109,7 @@ Foundation: `components.native` (D017). Native: buttons, toggles, `NSMenu` menus
 
 | Component | Variants | States built | Canvas board |
 |---|---|---|---|
-| Header glass button (Pin, Stay open, More options) | off `.glass`, on `.glassProminent` with the accent; fallback bordered | default, hover, focus-visible, pressed, on, disabled (Pin while hidden) | FinalComponents, FinalFlyoutLight/Dark, FinalFallbackContrast |
+| Header glass button (Pin, Stay open, More options) | 28 pt circle of interactive glass; on: glass tinted with the accent and a white symbol; More options opens a native menu 4 pt under itself; fallback (14/15 and Reduce Transparency): 28 x 28 square, radius 6, control fill with a hairline edge, accent fill when on | default, pressed, focus-visible, on, hover where the system draws one; Pin is absent (26+) or collapsed and disabled (fallback) while Stay open is off | FinalComponents, FinalFlyoutLight/Dark, FinalFallbackContrast |
 | Job card (strip + row + detail + state bar) | active, over estimate, Kill confirm, stopped, queued (estimate, no estimate, after benchmark, starts next), removed, benchmark (draining, waiting for quiet, running alone, finished), last known (55%) | default, hover on Kill (danger 14% fill), focus-visible, confirm countdown, ended, loading (last known while starting) | FinalComponents, FinalFlyout*, FinalStates |
 | Class chip, Auto chip, Benchmark chip | CPU heavy, GPU heavy, Mixed, Light, Custom; Auto outlined with tooltip "Automatic lease"; Benchmark solid with clock | static | FinalComponents |
 | Process tile | app icon at 16 pt or SF Symbol `terminal` (decorative); dashed queue number `#1` | static | all cards |
@@ -127,7 +127,7 @@ Foundation: `components.native` (D017). Native: buttons, toggles, `NSMenu` menus
 
 ## Patterns
 
-- **Navigation (D021):** the flyout stays Allot's own `NSPanel` (placement under the status item, light dismiss, Stay open, Pin and drag, height follows content, scroll to a notification's row). Settings is one window with a sidebar of the 7 pages in the order of `design/settings` D3; each page is one grouped `Form`. More options and the right-click menu are native menus.
+- **Navigation (D021):** the flyout stays Allot's own `NSPanel` (placement under the status item, light dismiss, Stay open, Pin and drag, height follows content, scroll to a notification's row). While pinned, the header drags the panel from its empty space, the summary and the mark. Settings is one window with a sidebar of the 7 pages in the order of `design/settings` D3; each page is one grouped `Form`. More options and the right-click menu are native menus.
 - **Flow (D006):** unchanged: open, read, Kill with the two-step confirm, Remove, Stay open, Pin, first run, Settings apply model of design/settings D2.
 - **Disclosure (D009):** L0 in the flyout, L1 in the menus, L2 in Settings with Advanced groups last.
 
@@ -166,7 +166,7 @@ None. The design uses no imagery, logos or invented figures; all numbers on the 
 
 - **Level (D004):** `a11y.aa-plus`. WCAG 2.2 AA gates every pair; primary text aims for 7:1.
 - **Contrast:** 63 pairs pass (see Color). Increase Contrast: muted becomes ink, borders 1.5 pt solid, darker state colors (`tokens.hc.json`). Increase Contrast in dark keeps dark values with solid borders.
-- **Transparency:** text never sits on clear glass; cards are 72% white (7% in dark) and become solid white under Increase Contrast. Reduce Transparency (`accessibilityReduceTransparency`) makes the frame and buttons opaque. macOS 27's glass opacity setting is respected by using system glass only.
+- **Transparency:** text never sits on clear glass; cards are 72% white (7% in dark) and become solid white under Increase Contrast. Reduce Transparency makes the frame opaque and the buttons take the fallback look, live when the setting changes. macOS 27's glass opacity setting is respected by using system glass only.
 - **Keyboard and focus:** today's order holds (Stay open, More options, each card's action top to bottom, the Resources header); every control keeps the system focus ring (solid accent, 3:1 or more against the glass; the mockups draw it 2 pt solid with a 2 pt gap); Kill? takes focus and Esc reverts it. Pin exists only while Stay open is on, and is hidden from assistive tech otherwise.
 - **Targets:** header and row buttons 28 pt; minimum hit area 24 pt.
 - **Motion:** Reduce Motion as in Foundations.
@@ -181,18 +181,18 @@ Format `handoff.code-first` (D020). The code session plans milestones from this 
 
 | Need | macOS 26 and 27 | macOS 14 and 15 fallback |
 |---|---|---|
-| Panel frame glass | AppKit `NSGlassEffectView` as the panel's content view (corner radius 22), hosting today's two `NSHostingView`s | `NSVisualEffectView` `.popover` material, radius 18 |
-| Header buttons | SwiftUI `.buttonStyle(.glass)`; on state `.buttonStyle(.glassProminent)` with `.tint(.accentColor)`; all three in `GlassEffectContainer(spacing: 4)` | `.buttonStyle(.bordered)`, `.controlSize(.small)`; on state filled with the accent |
-| Pin reveal | `.glassEffectID("pin", in: namespace)` inside the container, animated with the Stay open change | today's width reveal (`Tokens.reveal`, 200 ms) |
-| Reduce Transparency | `@Environment(\.accessibilityReduceTransparency)`: opaque frame (`windowBackgroundColor`) and bordered buttons | same |
+| Panel frame glass | AppKit `NSGlassEffectView` (`cornerRadius` 22, content in its `contentView`, never added as a subview) inside a plain layer-backed view with `cornerRadius` 22, `cornerCurve = .continuous` and `masksToBounds`, which is the panel's content view; it hosts today's two `NSHostingView`s. Unclipped glass showed a dark square rim at the corners on 27. Not `effectIsInteractive` (27 SDK only) | `NSVisualEffectView` `.popover` material, radius 18 |
+| Header buttons | plain `Button`s (label framed 28 x 28 with `.contentShape(Circle())`) with `.glassEffect(Glass.regular.interactive(), in: Circle())`; on state `Glass.regular.tint(.accentColor).interactive()`; all three in `GlassEffectContainer(spacing: 4)`. More options is the same button opening an `NSMenu` 4 pt under itself. Not `.buttonStyle(.glass)` or `.glassProminent`: on 27 they drew a rounded square and a 23 x 13 menu | a custom `ButtonStyle`: 28 x 28, radius 6, control fill with a hairline edge, accent fill when on, 4 apart; More options the same button with the `NSMenu` |
+| Pin reveal | `.glassEffectID("pin", in: namespace)` with `.glassEffectTransition(.matchedGeometry)` inside the container, animated with a bouncy spring on the Stay open change | today's width reveal (`Tokens.reveal`, 200 ms) |
+| Reduce Transparency | `NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency` and `NSWorkspace.accessibilityDisplayOptionsDidChangeNotification` feed one switch in `Theme/Glass.swift`: an opaque frame (`windowBackgroundColor`, radius 22) and the fallback buttons, swapped live | same, radius 18 |
 | Increase Contrast | per-appearance colors (today's `Color(light:dark:lightContrast:darkContrast:)`) with the `tokens.hc.json` values; `colorSchemeContrast` for 1.5 pt borders | same |
 | Settings sidebar | `NavigationSplitView` with a sidebar `List(selection:)` of the 7 pages, `.navigationSplitViewColumnWidth(180)`, hosted in today's `NSWindow`; the system draws the glass sidebar (edge to edge on 27) | same API; sidebar draws with the 14/15 material |
 | Settings pages | `Form` with `.formStyle(.grouped)` (today) | same |
 | Menus | `NSMenu`; set no item images (27 hides symbol images by default; Settings… keeps the system's) | same |
-| Stop Service alert | `NSAlert` with `hasDestructiveAction = true` on Stop Service | same |
+| Stop Service alert | `NSAlert`; set `hasDestructiveAction = true` on the `NSButton` that `addButton(withTitle:)` returns for Stop Service (`NSAlert` has no such property) | same |
 | Type | one font helper with the `type.panel.*` and `type.settings.*` roles times Text Size | same |
 
-Verify every API name and signature above against the current SDK before writing code; the names come from Apple's macOS 26 releases and were not compiled here.
+The M0.2 glass spike (2026-12-22) checked every name above against Apple's documentation and compiled it against the macOS 26.5 SDK (CI's) and the 27.3 SDK, with deployment target 14.0, for arm64 and x86_64.
 
 ### Per-file changes in `apps/macos`
 
@@ -201,10 +201,10 @@ Verify every API name and signature above against the current SDK before writing
 | `project.yml` | Keep deployment target 14.0; build with the macOS 26 or 27 SDK (Xcode with the 26+ SDK) so the glass APIs compile behind `#available(macOS 26, *)`. No new package. |
 | `Allot/Sources/Theme/Tokens.swift` | Replace values with the tokens: new state colors (running `#0a700a`, waiting `#8a5300`, danger text `#b8281a`, muted `#5c5c60` / `#aeaeb2`), card 72% white, radii (panel 22 or 18 fallback, card 12 or 8 fallback, chip 9, button 14, banner 12), Increase Contrast pairs from `tokens.hc.json`. Rename the font roles to the `type.panel.*` names and sizes (13/11/12/11); keep `TextScale`. Remove tokens that only served the old chrome (`notchDepth` if the notch clip goes, `buttonGap` stays 4). |
 | `Allot/Sources/Settings/SettingsFont.swift` | Merge into the same type helper as `Tokens.Font` (one helper for panel and Settings, D012); sizes unchanged. |
-| `Allot/Sources/Panel/PanelController.swift` | Swap `NSVisualEffectView` for `NSGlassEffectView` on 26+ (fallback today's), radius 22 (fallback 18), keep placement, light dismiss, Stay open, Pin, drag, measuring and the open animation; apply Reduce Transparency. |
-| `Allot/Sources/Panel/AllotPanel.swift` | Keep the borderless non-activating panel; check the shadow and corner mask with the glass view. |
+| `Allot/Sources/Panel/PanelController.swift` | Swap `NSVisualEffectView` for the clipped `NSGlassEffectView` on 26+ (fallback today's), radius 22 (fallback 18), keep placement, light dismiss, Stay open, Pin, drag and measuring; the panel opens at once and fades out over 200 ms; unpinning slides it back through the animator (the `animate:` form of `setFrame` blocks the button morph); apply Reduce Transparency live. When the frame view is swapped, clear the old glass view's `contentView` and set `translatesAutoresizingMaskIntoConstraints` back to true on the content, which the glass view turns off. |
+| `Allot/Sources/Panel/AllotPanel.swift` | Keep the borderless non-activating panel and its window shadow; the clip view shapes the corners. |
 | `Allot/Sources/Panel/DragHandle.swift` | No change in behavior; check dragging still works on the glass view. |
-| `Allot/Sources/Views/HeaderView.swift` | Header buttons become glass buttons in a `GlassEffectContainer` with the Pin `glassEffectID` morph (26+), today's reveal as fallback; More options stays a native menu (Settings…, Stop or Start Service, Open Logs, Quit Allot, Debug items) with no item images. |
+| `Allot/Sources/Views/HeaderView.swift` | Header buttons become glass buttons in a `GlassEffectContainer` with the Pin `glassEffectID` morph (26+), today's reveal as fallback; the mark and summary let drags through to the handle; More options becomes a button that opens a native `NSMenu` (Settings…, Stop or Start Service, Open Logs, Quit Allot, Debug items) with no item images. |
 | `Allot/Sources/Views/PanelView.swift` | Restyle spacing and radii from tokens; review `NotchClip` and `DockLayout` against the 12 pt card radius and the glass frame (keep the docked Resources card). |
 | `Allot/Sources/Views/CardParts.swift` | `CardFrame`: radius 12, card fill 72% / 7%, no border except Increase Contrast; the strip keeps its tone with no bottom rule; the tile shows the process icon or `terminal` instead of initials (`ProcessIcon` in AllotKit); chips 18 tall (Auto with a 1 pt inset ring); Kill and Kill?, Remove (native small bordered capsule) restyled from tokens; ended and last-known cards use muted text, not opacity; state bar becomes a 4 pt capsule inset under the detail line. |
 | `Allot/Sources/Views/JobListView.swift` | Group headings (11 semibold, state icon), card spacing 6, Idle line, Recently finished list restyled; no structural change (D008). |
@@ -212,7 +212,7 @@ Verify every API name and signature above against the current SDK before writing
 | `Allot/Sources/Views/ResourcesCard.swift` | Keep the bullet bars, drive rows, sparkline and legend (D017); restyle: 6 pt capsule track, hatch from tokens, reserved tick 2 x 14 with a surface ring, legend with swatches for Used, GPU share, Reserved and Kept free; the sparkline sits in the Resources header beside "CPU, 2 min"; collapsed header shows the summary; each meter gets an accessibility value sentence. |
 | `Allot/Sources/Views/GlidingFill.swift`, `Motion.swift` | Keep; durations and curves from the motion tokens; confirm every animation checks Reduce Motion. |
 | `Allot/Sources/Views/AllotMark.swift`, `DrawingView.swift` | No change (the header glyph and the mark shape stay). |
-| `Allot/Sources/StatusItemController.swift` | Right-click menu unchanged in items; no item images (27 default); Stop Service alert sets `hasDestructiveAction`. |
+| `Allot/Sources/StatusItemController.swift` | Right-click menu unchanged in items; no item images (27 default); the Stop Service alert sets `hasDestructiveAction` on its Stop Service button. |
 | `Allot/Sources/Settings/SettingsWindowController.swift` | Replace the `NSTabViewController` toolbar tabs with one `NSHostingController` holding a `NavigationSplitView` sidebar (D021); keep the window reuse, frame autosave, per-page sizing becomes a minimum of 700 x 470; window title follows the selected page. |
 | `Allot/Sources/Settings/SettingsWindowModel.swift` | `pages` keeps id, label and SF Symbol for the sidebar rows; add the selected page as observable state. |
 | `Allot/Sources/Settings/SettingsPage.swift` | Page title from the sidebar; undo toast restyled (capsule, regular material, or glass on 26+ only if it floats over content without text behind it). |
@@ -239,5 +239,6 @@ Change a decision with the design wizard in change mode against `design/macos/`;
 
 ## Change log
 
+- 2026-12-22: M2.1 brings Motion, Depth, the header button component and Handoff in line with the M0.2 glass spike (Mehran's checks on macOS 27): clipped glass frame, instant open with a 200 ms fade-out, slide back on unpin, `glassEffect` header buttons (tinted when on) with the matched-geometry Pin morph, fallback buttons as 28 pt squares, More options as a button that opens an `NSMenu`, drag from the summary and mark, `NSButton.hasDestructiveAction`.
 - 2026-12-21: S20 review fixes (D022): concentric radii (panel 22), no opacity on ended or last-known text, solid focus ring, meter legend swatches, process icon instead of initials, 24 pt hit areas, consistent sample data.
 - 2026-12-21: created by the design wizard (D001-D021). Supersedes `design/settings/DESIGN.md` D8 (toolbar tabs) on macOS with a sidebar (D021). Repairs two failing light tokens of `plan/design handoff` (waiting amber, subtle text) and darkens running, danger and muted text one step for glass (S20 check).
