@@ -148,6 +148,63 @@ enum RowText {
     }
 }
 
+/// An error line in a row's style: the icon, then the sentence.
+struct IssueLine: View {
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .accessibilityHidden(true)
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(Tokens.Font.Settings.callout)
+        .foregroundStyle(Tokens.Status.danger)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Error: \(text)")
+    }
+}
+
+extension View {
+    /// Gives a small symbol the smallest area a click should have to hit.
+    func minimumTarget() -> some View {
+        frame(minWidth: Tokens.Size.Target.min, minHeight: Tokens.Size.Target.min)
+            .contentShape(Rectangle())
+    }
+}
+
+/// A button that is only a symbol, named for a screen reader and in its tooltip.
+struct IconButton: View {
+    let symbol: String
+    let name: String
+
+    /// Whether the press takes the button away. The keyboard then goes back to the control before
+    /// it, since focus on a removed button is lost.
+    var disappears = false
+    let action: @MainActor () -> Void
+
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Button {
+            let hadFocus = focused
+            action()
+            if disappears && hadFocus {
+                NSApp.keyWindow?.selectPreviousKeyView(nil)
+            }
+        } label: {
+            Image(systemName: symbol)
+                .minimumTarget()
+                .accessibilityHidden(true)
+        }
+        .buttonStyle(.borderless)
+        .focused($focused)
+        .help(name)
+        .accessibilityLabel(name)
+    }
+}
+
 /// A row's reset button (DESIGN.md section 3): shown only while the value differs from its
 /// default.
 struct ResetButton {
@@ -158,11 +215,6 @@ struct ResetButton {
 /// A row: label and help on the left with the key at the end of the help (D4), the control and
 /// its reset button on the right, and any notes under the help.
 struct SettingRow<Control: View>: View {
-    // Keeps the controls lined up whether or not a row shows its reset button.
-    private static var resetWidth: CGFloat {
-        22
-    }
-
     let label: String
     let help: String
     var key: String?
@@ -183,54 +235,44 @@ struct SettingRow<Control: View>: View {
                     \.settingHint, RowText.hint(help: help, key: key, notes: notes))
             Group {
                 if let reset {
-                    Button {
-                        reset.action()
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .accessibilityHidden(true)
-                    }
-                    .buttonStyle(.borderless)
-                    .help(reset.name)
-                    .accessibilityLabel(reset.name)
+                    IconButton(
+                        symbol: "arrow.counterclockwise", name: reset.name, disappears: true,
+                        action: reset.action)
                 } else {
                     Color.clear
                         .accessibilityHidden(true)
                 }
             }
-            .frame(width: Self.resetWidth)
+            // Keeps the controls lined up whether or not a row shows its reset button.
+            .frame(width: Tokens.Size.Target.min)
         }
     }
 
-    // The label, help with the key, and notes. A control's row hides them from a screen reader,
-    // since the control says the same as its name and hint.
+    // The label, help with the key, and notes. A control's row hides the label and help from a
+    // screen reader, since the control says the same as its name and hint. The notes stay
+    // readable: they say what is wrong, and hints can be turned off.
     @ViewBuilder private var texts: some View {
         let column = VStack(alignment: .leading, spacing: 3) {
-            Text(label)
-                .font(Tokens.Font.Settings.body)
-                .fixedSize(horizontal: false, vertical: true)
-            if !help.isEmpty || key != nil {
-                helpText
-                    .font(Tokens.Font.Settings.callout)
-                    .foregroundStyle(.secondary)
+            Group {
+                Text(label)
+                    .font(Tokens.Font.Settings.body)
                     .fixedSize(horizontal: false, vertical: true)
+                if !help.isEmpty || key != nil {
+                    helpText
+                        .font(Tokens.Font.Settings.callout)
+                        .foregroundStyle(Tokens.Fg.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
+            .accessibilityHidden(!standalone)
             ForEach(notes, id: \.self) { note in
                 switch note {
                 case .issue(let text):
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .accessibilityHidden(true)
-                        Text(text)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .font(Tokens.Font.Settings.callout)
-                    .foregroundStyle(.red)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Error: \(text)")
+                    IssueLine(text: text)
                 case .info(let text):
                     Text(text)
                         .font(Tokens.Font.Settings.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Tokens.Fg.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -238,7 +280,7 @@ struct SettingRow<Control: View>: View {
         if standalone {
             column.accessibilityElement(children: .combine)
         } else {
-            column.accessibilityHidden(true)
+            column
         }
     }
 
@@ -279,23 +321,24 @@ struct NumberEditor: View {
                     .accessibilityHidden(true)
             case .runs, .days, .cores:
                 NumberField(model: model, autofocus: autofocus)
-                Stepper(model.label, onIncrement: { step(1) }, onDecrement: { step(-1) })
-                    .labelsHidden()
-                    .accessibilityLabel("\(model.label) stepper")
+                Stepper(
+                    "\(model.label) stepper",
+                    onIncrement: { step(1) }, onDecrement: { step(-1) }
+                )
+                .labelsHidden()
                 Text(countUnit)
                     .font(Tokens.Font.Settings.body)
                     .fixedSize()
                     .accessibilityHidden(true)
             case .seconds, .megabytes:
                 NumberField(model: model, autofocus: autofocus)
-                Picker(model.label, selection: unit) {
+                Picker("\(model.label) unit", selection: unit) {
                     ForEach(model.units, id: \.name) { option in
                         Text(option.name).tag(option.name)
                     }
                 }
                 .labelsHidden()
                 .fixedSize()
-                .accessibilityLabel("\(model.label) unit")
             case .port:
                 NumberField(model: model, grouped: false, autofocus: autofocus)
             }
@@ -348,6 +391,9 @@ struct NumberField: View {
     var autofocus = false
 
     @State private var text = ""
+
+    // The saved value as last written into the box; text that still equals it is not the user's.
+    @State private var filled = ""
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -361,7 +407,7 @@ struct NumberField: View {
             .onSubmit { commit() }
             .onExitCommand {
                 model.undo()
-                text = shownText
+                fill()
             }
             .onChange(of: focused) {
                 if !focused {
@@ -371,16 +417,18 @@ struct NumberField: View {
             // Leaving the page removes the box before it loses focus.
             .onDisappear { commit() }
             .onChange(of: model.value) {
-                // A value the user typed that cannot be saved stays as typed.
-                if !focused && model.issue == nil {
-                    text = shownText
+                // What the user typed stays: a value that cannot be saved, or one still being
+                // typed. An untouched box follows even with focus, as after a keyboard reset;
+                // leaving it would otherwise save the old number again.
+                if model.issue == nil && (!focused || text == filled) {
+                    fill()
                 }
             }
             .onChange(of: model.unit) {
-                text = shownText
+                fill()
             }
             .onAppear {
-                text = shownText
+                fill()
                 if autofocus {
                     Task { @MainActor in
                         focused = true
@@ -396,13 +444,18 @@ struct NumberField: View {
         return grouped ? NumberText.format(shown) : NumberText.plain(shown)
     }
 
+    private func fill() {
+        text = shownText
+        filled = text
+    }
+
     private func commit() {
         guard text != shownText else {
             return
         }
         model.commit(NumberText.parse(text) ?? .nan)
         if model.issue == nil {
-            text = shownText
+            fill()
         }
     }
 }

@@ -15,7 +15,7 @@ struct PinListSection: View {
             if rows.isEmpty {
                 Text(PinsText.empty)
                     .font(Tokens.Font.Settings.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Tokens.Fg.muted)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
@@ -62,12 +62,13 @@ private struct PinRowView: View {
                 if !row.project.isEmpty {
                     Text(row.project)
                         .font(Tokens.Font.Settings.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Tokens.Fg.muted)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
             }
-            .accessibilityHidden(true)
+            // Read by itself: SwiftUI drops the label of a row that is alone in its list.
+            .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
             VStack(alignment: .leading, spacing: 4) {
                 coresEditor
@@ -81,7 +82,7 @@ private struct PinRowView: View {
                     } else if row.ramMb == nil {
                         Text(PinsText.coresOnly)
                             .font(Tokens.Font.Settings.callout)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Tokens.Fg.muted)
                     }
                 }
             }
@@ -103,9 +104,11 @@ private struct PinRowView: View {
                 shown: { pins.row(row.job)?.cores },
                 hasIssue: { pins.coresIssue(row.job) != nil },
                 commit: { pins.setCores(row.job, $0 ?? .nan) })
-            Stepper(row.command, onIncrement: { step(1) }, onDecrement: { step(-1) })
-                .labelsHidden()
-                .accessibilityLabel("Cores stepper for \(row.command)")
+            Stepper(
+                "Cores stepper for \(row.command)",
+                onIncrement: { step(1) }, onDecrement: { step(-1) }
+            )
+            .labelsHidden()
             Text("cores")
                 .font(Tokens.Font.Settings.body)
                 .accessibilityHidden(true)
@@ -185,7 +188,6 @@ private struct PinNumberField: View {
             .onAppear {
                 text = shownText
             }
-            .accessibilityLabel(label)
     }
 
     private var shownText: String {
@@ -202,23 +204,5 @@ private struct PinNumberField: View {
         if !hasIssue() {
             text = shownText
         }
-    }
-}
-
-/// An error line in a row's style: the icon, then the sentence in red.
-private struct IssueLine: View {
-    let text: String
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Image(systemName: "exclamationmark.circle.fill")
-                .accessibilityHidden(true)
-            Text(text)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .font(Tokens.Font.Settings.callout)
-        .foregroundStyle(.red)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Error: \(text)")
     }
 }

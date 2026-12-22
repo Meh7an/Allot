@@ -85,7 +85,7 @@ struct AppUpdateSection: View {
         return ForEach(texts, id: \.self) { text in
             Text(text)
                 .font(Tokens.Font.Settings.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Tokens.Fg.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
         }
@@ -103,7 +103,7 @@ struct FilesSection: View {
                 Text("Config file")
                 Text((file.path as NSString).abbreviatingWithTildeInPath)
                     .font(Tokens.Font.Settings.calloutMono)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Tokens.Fg.muted)
                     .textSelection(.enabled)
                 HStack(spacing: 8) {
                     Button("Open File") { ConfigFile.open(file) }

@@ -31,7 +31,7 @@ struct RuleListSections: View {
                 + Text(rules.key).font(Tokens.Font.Settings.key))
                 .font(Tokens.Font.Settings.callout)
                 .fixedSize(horizontal: false, vertical: true)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Tokens.Fg.muted)
             if list.isEmpty {
                 Text(RulesText.empty)
                     .fixedSize(horizontal: false, vertical: true)
@@ -74,7 +74,7 @@ struct RuleListSections: View {
         // hidden from a screen reader, and the menu stays its own named control.
         return HStack(spacing: 12) {
             Text("\(index + 1)")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Tokens.Fg.muted)
                 .frame(width: 24 * Tokens.Font.scale, alignment: .trailing)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -82,7 +82,7 @@ struct RuleListSections: View {
                     .font(Tokens.Font.Settings.bodyMono)
                 Text(RulesText.arguments(rule))
                     .font(Tokens.Font.Settings.calloutMono)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Tokens.Fg.muted)
             }
             .accessibilityHidden(true)
             Spacer(minLength: 8)
@@ -113,15 +113,18 @@ struct RuleListSections: View {
                     delete(index)
                 }
             } label: {
-                Image(systemName: "ellipsis.circle")
-                    .accessibilityHidden(true)
+                // The label names the menu: macOS 27 reads a bare symbol's own name, "More",
+                // over an accessibility label set on the menu.
+                Label(RulesText.moreOptionsName(index), systemImage: "ellipsis.circle")
+                    .labelStyle(.iconOnly)
+                    .minimumTarget()
             }
             .menuStyle(.button)
-            .buttonStyle(.borderless)
+            // A borderless menu draws natively, at the symbol's size whatever its label asks for.
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
             .disabled(!editable)
-            .accessibilityLabel(RulesText.moreOptionsName(index))
         }
         .padding(EdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4))
         .background(
@@ -209,7 +212,7 @@ struct RuleListSections: View {
     private func useBuiltIn() async {
         let confirmation = RulesText.useBuiltIn(
             current: rules.ruleList.count, builtIn: rules.control.default.count)
-        if await window.confirm(confirmation) {
+        if await window.confirm(confirmation, isDestructive: true) {
             rules.reset()
             await window.session.flush()
         }
@@ -377,7 +380,7 @@ private struct CommandTestBox: View {
             Text("Command line")
             Text(help)
                 .font(Tokens.Font.Settings.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Tokens.Fg.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityHidden(true)
             TextField("Command line", text: $line, prompt: Text("cargo build --release"))
@@ -388,7 +391,7 @@ private struct CommandTestBox: View {
             if !result.isEmpty {
                 Text(result)
                     .font(Tokens.Font.Settings.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Tokens.Fg.muted)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }

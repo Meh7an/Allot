@@ -70,18 +70,13 @@ private struct Chip: View {
         HStack(spacing: 2) {
             Text(text)
                 .font(Tokens.Font.Settings.bodyMono)
-            Button {
-                remove()
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-            }
-            .buttonStyle(.borderless)
-            .help("Remove \(text)")
-            .accessibilityLabel("Remove \(text)")
+            IconButton(
+                symbol: "xmark.circle.fill", name: "Remove \(text)", disappears: true,
+                action: remove
+            )
+            .foregroundStyle(Tokens.Fg.muted)
         }
-        .padding(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 4))
+        .padding(.leading, Tokens.Space.s8)
         .background(.quaternary, in: Capsule())
     }
 }

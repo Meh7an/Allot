@@ -45,8 +45,12 @@ struct ResourcesCard: View {
             .buttonStyle(.plain)
             .help(view.isExpanded ? "Collapse resources" : "Expand resources")
             .accessibilityLabel("Resources")
-            .accessibilityValue(view.isExpanded ? "Expanded" : "Collapsed")
-            .accessibilityHint(view.summary)
+            .accessibilityValue(view.isExpanded ? "Expanded" : "Collapsed, \(view.summary)")
+            // The card clips to its edge, which the button fills, so the ring goes inside.
+            .contentShape(
+                .focusEffect,
+                RoundedRectangle(cornerRadius: PanelLook.cardRadius)
+                    .inset(by: Tokens.Size.Focus.ring))
 
             ResourceRows(view: view)
                 .folded(view.isExpanded ? 1 : 0)
@@ -83,7 +87,7 @@ private struct ResourceRows: View {
     var body: some View {
         VStack(spacing: 0) {
             if view.allOff {
-                Text("All meters are off. Turn them on from More options › Meters.")
+                Text("All meters are off. Turn them on in Settings › Panel.")
                     .font(Tokens.Font.Panel.detail)
                     .foregroundStyle(Tokens.Fg.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -168,6 +172,7 @@ private struct MeterRowView: View {
         .accessibilityLabel(row.label)
         .accessibilityValue(row.spokenUse)
         .accessibilityHint(row.spokenValue)
+        .accessibilityCustomContent("Details", row.spokenValue)
     }
 }
 
@@ -210,6 +215,7 @@ private struct DriveRowView: View {
         .accessibilityLabel(drive.label)
         .accessibilityValue(drive.spokenUse)
         .accessibilityHint(drive.spokenValue)
+        .accessibilityCustomContent("Details", drive.spokenValue)
     }
 
     private var activity: some View {

@@ -74,6 +74,15 @@ extension View {
         .clipped()
     }
 
+    /// Clips this view as `clipped()` does, but leaves room around it for the focus ring of a
+    /// control at its edge.
+    func clippedAroundFocusRing() -> some View {
+        let room = Tokens.Size.Focus.ring + Tokens.Size.Focus.gap
+        return padding(room)
+            .clipped()
+            .padding(-room)
+    }
+
     /// A list row: the 6 pt gap above it belongs to the row, so it collapses with it.
     func listRow(_ transition: AnyTransition = .reveal) -> some View {
         padding(.top, Tokens.Size.Panel.gap)

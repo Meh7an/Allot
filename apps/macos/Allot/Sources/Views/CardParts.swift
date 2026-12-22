@@ -70,7 +70,7 @@ extension View {
     func cardTextButton() -> some View {
         font(Tokens.Font.Panel.detail)
             .lineLimit(1)
-            .buttonStyle(.bordered)
+            .buttonStyle(MinimumTargetStyle(base: .bordered))
             .buttonBorderShape(.capsule)
             .controlSize(.small)
     }
@@ -81,9 +81,39 @@ extension View {
         font(Tokens.Font.Panel.action)
             .lineLimit(1)
             .fixedSize()
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(MinimumTargetStyle(base: .borderedProminent))
             .buttonBorderShape(.capsule)
             .controlSize(.regular)
+    }
+}
+
+/// A system button style whose button also takes clicks just above and below it: macOS draws
+/// these capsules lower than the smallest hit area. Neither look nor layout changes.
+private struct MinimumTargetStyle<Base: PrimitiveButtonStyle>: PrimitiveButtonStyle {
+    let base: Base
+
+    // In front of the button, since the native one takes clicks in its margin and drops them;
+    // the button itself is cut out, so it keeps its own press.
+    func makeBody(configuration: Configuration) -> some View {
+        Button(configuration)
+            .buttonStyle(base)
+            .overlay {
+                Color.clear
+                    .contentShape(TargetMargin(), eoFill: true)
+                    .onTapGesture { configuration.trigger() }
+                    .accessibilityHidden(true)
+            }
+    }
+}
+
+/// What a control lower than the smallest hit area lacks: the strips above and below it, when
+/// filled by the even-odd rule.
+private struct TargetMargin: Shape {
+    func path(in rect: CGRect) -> Path {
+        let missing = max(0, Tokens.Size.Target.min - rect.height)
+        var path = Path(rect.insetBy(dx: 0, dy: -missing / 2))
+        path.addRect(rect)
+        return path
     }
 }
 
@@ -105,6 +135,9 @@ struct CardActionView: View {
     // this stays empty, and Esc, the countdown and the panel closing still cancel a Kill?.
     @FocusState private var focused: CardAction?
 
+    // Where the VoiceOver cursor is, apart from the keyboard's focus.
+    @AccessibilityFocusState private var spoken: CardAction?
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The Windows morph: Kill? grows in a little slower than the others.
@@ -124,6 +157,7 @@ struct CardActionView: View {
                     .fixedSize()
                     .onGeometryChange(for: CGFloat.self, of: \.size.width) { widths[action] = $0 }
                     .focused($focused, equals: action)
+                    .accessibilityFocused($spoken, equals: action)
                     .opacity(isShown ? 1 : 0)
                     .disabled(!isShown)
                     .accessibilityHidden(!isShown)
@@ -133,7 +167,7 @@ struct CardActionView: View {
             reduceMotion ? Tokens.Motion.crossfade : Self.morph(to: card.action),
             value: card.action)
         .frame(width: width, alignment: .trailing)
-        .clipped()
+        .clippedAroundFocusRing()
         .buttonStyle(.plain)
         .help(card.actionName)
         .onHover { isHovered = $0 }
@@ -154,6 +188,9 @@ struct CardActionView: View {
     // The buttons are separate views, so the focus has to follow the one that is shown. A Kill just
     // sent is no control any more, so the keyboard goes on to the next one.
     private func followFocus(from previous: CardAction, to action: CardAction) {
+        if spoken == previous && action != .none {
+            spoken = action
+        }
         if action == .confirm {
             focused = .confirm
         } else if focused == previous {
@@ -195,6 +232,7 @@ struct CardActionView: View {
                         .frame(width: Tokens.Size.Button.row, height: Tokens.Size.Button.row)
                         .background(Circle().fill(isHovered ? Tokens.Status.killHover : .clear))
                         .contentShape(Rectangle())
+                        .contentShape(.focusEffect, Circle())
                 }
             case .confirm:
                 Button {
@@ -213,6 +251,7 @@ struct CardActionView: View {
                         Capsule().fill(
                             isHovered ? Tokens.Status.dangerFillHover : Tokens.Status.dangerFill))
                     .contentShape(Rectangle())
+                    .contentShape(.focusEffect, Capsule().inset(by: -Tokens.Size.Focus.gap))
                 }
                 .accessibilityHint("Stops the command and its child processes")
             case .remove:

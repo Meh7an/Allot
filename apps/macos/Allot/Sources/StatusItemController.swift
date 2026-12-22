@@ -35,11 +35,33 @@ struct ServiceControls {
         alert.alertStyle = .warning
         alert.messageText = ServiceMenu.confirmTitle
         alert.informativeText = text
-        alert.addButton(withTitle: "Stop Service")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButtons(action: "Stop Service", isDestructive: true)
         // A menu bar app is never frontmost by itself, and the alert must not open behind.
         NSApp.activate()
+        alert.keepReturn()
         return alert.runModal() == .alertFirstButtonReturn
+    }
+}
+
+extension NSAlert {
+    /// Adds the button that goes ahead and then Cancel. A destructive one also needs
+    /// ``keepReturn()``.
+    func addButtons(action title: String, isDestructive: Bool) {
+        let button = addButton(withTitle: title)
+        if isDestructive {
+            button.hasDestructiveAction = true
+            // The default button's accent would win over the destructive red.
+            button.bezelColor = NSColor(Tokens.Status.dangerFill)
+        }
+        addButton(withTitle: "Cancel")
+    }
+
+    /// Lets Return answer the first button, which the design keeps the default. An alert's layout
+    /// takes Return from a destructive button, and opening a sheet lays the alert out again: call
+    /// this right before `runModal()`, or right after a sheet has begun.
+    func keepReturn() {
+        layout()
+        buttons.first?.keyEquivalent = "\r"
     }
 }
 

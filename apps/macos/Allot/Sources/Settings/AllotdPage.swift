@@ -21,7 +21,7 @@ struct AllotdPage: View {
                 if let intro = page.spec.intro, !intro.isEmpty {
                     Section {
                         Text(intro)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Tokens.Fg.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -68,7 +68,7 @@ struct AllotdPage: View {
                 ResetSection(items: resetItems(page))
             } else if session.status == .loading {
                 Text(SettingsText.loading)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Tokens.Fg.muted)
             }
             // Without allotd's settings, the app's own update still shows how it went.
             if page == nil && pageId == SettingsBanners.servicePage {
@@ -163,7 +163,7 @@ struct AllotdPage: View {
         guard !changed.isEmpty else {
             return
         }
-        if await model.confirm(SettingsText.resetAll(changed.count)) {
+        if await model.confirm(SettingsText.resetAll(changed.count), isDestructive: true) {
             model.session.resetChanged(nil)
         }
     }
@@ -187,7 +187,7 @@ private struct WhatFitsSection: View {
                         Text("When idle").accessibilityHidden(true)
                     }
                     .font(Tokens.Font.Settings.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Tokens.Fg.muted)
                     ForEach(preview.classes, id: \.name) { fit in
                         let now = LiveText.fits(fit.now, of: fit, number: model.number)
                         let idle = LiveText.fits(fit.idle, of: fit, number: model.number)

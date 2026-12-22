@@ -35,7 +35,7 @@ struct SizeTableSection: View {
                             .accessibilityHidden(true)
                     }
                     .font(Tokens.Font.Settings.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Tokens.Fg.muted)
                     ForEach(table.rows, id: \.row.name) { view in
                         row(view, editable: editable)
                     }
@@ -91,14 +91,17 @@ struct SizeTableSection: View {
                 }
                 .accessibilityLabel(SizesText.editName(table, view))
                 if view.builtIn {
-                    iconButton("arrow.counterclockwise", SizesText.resetName(table, view)) {
+                    IconButton(
+                        symbol: "arrow.counterclockwise", name: SizesText.resetName(table, view),
+                        disappears: true
+                    ) {
                         remove(view)
                     }
                     .opacity(view.changed ? 1 : 0)
                     .disabled(!view.changed)
                     .accessibilityHidden(!view.changed)
                 } else {
-                    iconButton("trash", SizesText.deleteName(view)) {
+                    IconButton(symbol: "trash", name: SizesText.deleteName(view)) {
                         Task { await delete(view) }
                     }
                 }
@@ -121,30 +124,14 @@ struct SizeTableSection: View {
                     .font(Tokens.Font.Settings.bodyMono)
                 Text(view.builtIn ? "built in" : "yours")
                     .font(Tokens.Font.Settings.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Tokens.Fg.muted)
             } else {
                 Text(view.label)
                 Text(view.row.name)
                     .font(Tokens.Font.Settings.key)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Tokens.Fg.muted)
             }
         }
-    }
-
-    private func iconButton(
-        _ symbol: String,
-        _ name: String,
-        action: @escaping @MainActor () -> Void
-    ) -> some View {
-        Button {
-            action()
-        } label: {
-            Image(systemName: symbol)
-                .accessibilityHidden(true)
-        }
-        .buttonStyle(.borderless)
-        .help(name)
-        .accessibilityLabel(name)
     }
 
     private func current(_ name: String) -> SizeRowView? {
@@ -161,7 +148,8 @@ struct SizeTableSection: View {
     }
 
     private func delete(_ view: SizeRowView) async {
-        if await window.confirm(SizesText.deletePreset(view.row.name)) {
+        let confirmation = SizesText.deletePreset(view.row.name)
+        if await window.confirm(confirmation, isDestructive: true) {
             remove(view)
         }
     }
@@ -253,7 +241,7 @@ private struct SizeSheetView: View {
             }
             Text(live)
                 .font(Tokens.Font.Settings.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Tokens.Fg.muted)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 if offerReset {
@@ -370,6 +358,7 @@ private struct MinimumEditor: View {
             .labelsHidden()
             // Radio labels never wrap, so a squeezed one would be cut off.
             .fixedSize()
+            .rowHint()
             NumberEditor(model: field)
                 .padding(.leading, 20)
                 .disabled(field.automatic)

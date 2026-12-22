@@ -196,7 +196,10 @@ final class SettingsWindowModel {
     }
 
     /// Asks with a sheet on the window; `false` when it is cancelled or there is no window.
-    func confirm(_ confirmation: Confirmation) async -> Bool {
+    ///
+    /// - Parameter isDestructive: Whether going ahead stops running work or drops what the user
+    ///   made, which gives the button the system's destructive look.
+    func confirm(_ confirmation: Confirmation, isDestructive: Bool = false) async -> Bool {
         guard let window, window.attachedSheet == nil else {
             return false
         }
@@ -204,9 +207,13 @@ final class SettingsWindowModel {
         alert.alertStyle = .warning
         alert.messageText = confirmation.title
         alert.informativeText = confirmation.body
-        alert.addButton(withTitle: confirmation.button)
-        alert.addButton(withTitle: "Cancel")
-        return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
+        alert.addButtons(action: confirmation.button, isDestructive: isDestructive)
+        return await withCheckedContinuation { continuation in
+            alert.beginSheetModal(for: window) { answer in
+                continuation.resume(returning: answer == .alertFirstButtonReturn)
+            }
+            alert.keepReturn()
+        }
     }
 
     /// Stop Service, asking first while jobs run or wait.
@@ -214,7 +221,7 @@ final class SettingsWindowModel {
         if let confirmation = actions.stopConfirmation() {
             let asked = Confirmation(
                 title: ServiceMenu.confirmTitle, body: confirmation, button: "Stop Service")
-            guard await confirm(asked) else {
+            guard await confirm(asked, isDestructive: true) else {
                 return
             }
         }

@@ -37,7 +37,7 @@ struct SettingsPage: View {
             // only errors and outcomes).
             Text(model.saveStatus)
                 .font(Tokens.Font.Settings.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Tokens.Fg.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
         }
@@ -105,8 +105,8 @@ private struct BannerView: View {
     private var tint: Color {
         switch banner.severity {
         case .informational: .accentColor
-        case .warning: .orange
-        case .error: .red
+        case .warning: Tokens.Status.waiting
+        case .error: Tokens.Status.danger
         }
     }
 }
@@ -150,7 +150,7 @@ struct SettingsSection<Content: View>: View {
             if let live, !live.isEmpty {
                 Text(live)
                     .font(Tokens.Font.Settings.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Tokens.Fg.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
         } header: {
@@ -167,7 +167,7 @@ struct SettingsSection<Content: View>: View {
                 if !help.isEmpty {
                     Text(help)
                         .font(Tokens.Font.Settings.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Tokens.Fg.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -202,7 +202,7 @@ struct ResetSection: View {
                 if !items.contains(where: \.isEnabled) {
                     Text(SettingsText.nothingToReset)
                         .font(Tokens.Font.Settings.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Tokens.Fg.muted)
                 }
             }
         }

@@ -166,8 +166,8 @@ private class RoundedClipView: NSView {
     }
 }
 
-/// The frame under Reduce Transparency: the window background color, redrawn when the
-/// appearance changes.
+/// The frame under Reduce Transparency: the window background color, with an edge under Increase
+/// Contrast. Redrawn when the appearance changes, which turning Increase Contrast on or off does.
 private final class OpaqueFrameView: RoundedClipView {
     override var wantsUpdateLayer: Bool {
         true
@@ -176,7 +176,16 @@ private final class OpaqueFrameView: RoundedClipView {
     override func updateLayer() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+            layer?.borderColor = NSColor(Tokens.Border.card).cgColor
         }
+        let isHighContrast = [
+            NSAppearance.Name.accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
+        ].contains(
+            effectiveAppearance.bestMatch(from: [
+                .aqua, .darkAqua, .accessibilityHighContrastAqua,
+                .accessibilityHighContrastDarkAqua,
+            ]))
+        layer?.borderWidth = isHighContrast ? Tokens.Size.Border.hc : 0
     }
 }
 
@@ -201,6 +210,8 @@ private struct HeaderButtonLook: ViewModifier {
                 let glass = isOn ? Glass.regular.tint(.accentColor) : Glass.regular
                 content
                     .buttonStyle(GlassLabelStyle(isOn: isOn))
+                    // Apart from the button, or the ring would vanish into its accent while on.
+                    .contentShape(.focusEffect, Circle().inset(by: -Tokens.Size.Focus.gap))
                     .glassEffect(glass.interactive(), in: Circle())
             } else {
                 content.buttonStyle(FallbackButtonStyle(isOn: isOn))
@@ -231,8 +242,12 @@ private struct FallbackButtonStyle: ButtonStyle {
 
     let isOn: Bool
 
+    @Environment(\.colorSchemeContrast) private var contrast
+
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+        let isHighContrast = contrast == .increased
+        let edge = isHighContrast ? Tokens.Border.card : Color(nsColor: .separatorColor)
         configuration.label
             .foregroundStyle(isOn ? Tokens.Fg.onAccent : Color.primary)
             .frame(width: Tokens.Size.Button.header, height: Tokens.Size.Button.header)
@@ -243,8 +258,10 @@ private struct FallbackButtonStyle: ButtonStyle {
                     .shadow(color: .black.opacity(isOn ? 0 : 0.08), radius: 0.5, y: 1))
             .overlay(
                 shape.strokeBorder(
-                    isOn ? Color.clear : Color(nsColor: .separatorColor), lineWidth: 0.5))
+                    isOn ? Color.clear : edge,
+                    lineWidth: isHighContrast ? Tokens.Size.Border.hc : 0.5))
             .contentShape(shape)
+            .contentShape(.focusEffect, shape.inset(by: -Tokens.Size.Focus.gap))
     }
 }
 
@@ -333,7 +350,7 @@ private struct FallbackRow<Pin: View, StayOpen: View, More: View>: View {
                 .frame(
                     width: showsPin ? Tokens.Size.Button.header + Tokens.buttonGap : 0,
                     alignment: .leading)
-                .clipped()
+                .clippedAroundFocusRing()
                 .opacity(showsPin ? 1 : 0)
                 .disabled(!showsPin)
                 .accessibilityHidden(!showsPin)

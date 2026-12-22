@@ -201,6 +201,10 @@ enum Tokens {
 
         enum Focus {
             static let ring: CGFloat = 3
+
+            /// Between a control and its ring, as DESIGN.md's Accessibility section has it. Not in
+            /// the token files.
+            static let gap: CGFloat = 2
         }
 
         enum Menubar {

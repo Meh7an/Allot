@@ -181,7 +181,7 @@ private enum MoreOptionsMenu {
             menu.addItem(item("Test Notifications", testNotifications))
         }
         menu.addItem(.separator())
-        menu.addItem(item("Quit Allot", actions.quit))
+        menu.addItem(item("Quit Allot", key: "q", actions.quit))
         let below = view.isFlipped ? view.bounds.maxY + gap : view.bounds.minY - gap
         _ = menu.popUp(positioning: nil, at: NSPoint(x: view.bounds.minX, y: below), in: view)
     }
