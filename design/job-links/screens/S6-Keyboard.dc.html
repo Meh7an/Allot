@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Step 6: keyboard and screen readers</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width:2010px;height:1320px;box-sizing:border-box;padding:40px;display:flex;flex-direction:column;gap:24px;background:#fafafa;color:#1d1d1f;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif">
+<div style="display:flex;align-items:baseline;gap:16px">
+<h1 style="margin:0;font-size:30px;line-height:36px;font-weight:700">Step 6 · Keyboard and screen readers</h1>
+<p style="margin:0;font-size:15px;line-height:22px;color:#3a3a3c">Red numbers are the Tab order inside one card. Today each card has one stop, Kill.</p>
+</div>
+<div style="display:grid;grid-template-columns:150px repeat(3, 580px);column-gap:12px">
+<span></span>
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+<div style="display:flex;flex-direction:column;gap:4px;padding-top:10px;border-top:2px solid #1d1d1f">
+<div style="display:flex;align-items:center;gap:10px">
+<span style="font-size:17px;font-weight:700">{{g.label}}</span>
+<sc-if value="{{g.rec}}" hint-placeholder-val="{{ false }}">
+<span style="font-size:12px;font-weight:600;line-height:20px;padding:0 9px;border-radius:10px;background:#1d1d1f;color:#ffffff">Recommended</span>
+</sc-if>
+</div>
+<span style="font-size:13px;line-height:19px;color:#3a3a3c">{{g.desc}}</span>
+<div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));column-gap:12px;padding-top:6px">
+<span style="font-size:12px;font-weight:600;color:#5c5c60">{{g.col1}}</span>
+<span style="font-size:12px;font-weight:600;color:#5c5c60">What the screen reader says</span>
+</div>
+</div>
+</sc-for>
+</div>
+<div style="display:flex;flex-direction:column;gap:10px">
+<sc-for list="{{platforms}}" as="p" hint-placeholder-count="4">
+<div style="display:grid;grid-template-columns:150px repeat(6, 284px);column-gap:12px;align-items:stretch">
+<div style="display:flex;flex-direction:column;justify-content:center;gap:2px">
+<span style="font-size:14px;font-weight:600">{{p.name}}</span>
+<span style="font-size:12px;color:#5c5c60">{{p.style}}</span>
+</div>
+<sc-for list="{{p.cells}}" as="c" hint-placeholder-count="3">
+<div style="padding:16px 12px 12px;border-radius:10px;background:{{p.bg}};height:250px;box-sizing:border-box;display:flex;flex-direction:column;gap:12px">
+<dc-import name="Card" platform="{{p.id}}" option="B" focus-style="B" not-click="A" tip="A" state="{{c.state}}" kind="active" keys="{{c.keys}}" hint-size="260px,96px"></dc-import>
+<div style="display:flex;flex-wrap:wrap;gap:6px">
+<sc-for list="{{c.keyList}}" as="k" hint-placeholder-count="3">
+<span style="font-size:11px;line-height:18px;padding:0 6px;border-radius:5px;background:#ffffff;color:#1d1d1f;box-shadow:inset 0 0 0 1px rgba(0,0,0,.25)">{{k.key}}</span>
+</sc-for>
+</div>
+</div>
+<div style="padding:14px;border-radius:10px;background:#1d1d1f;color:#ffffff;height:250px;box-sizing:border-box;display:flex;flex-direction:column;gap:10px">
+<span style="font-size:12px;font-weight:600;color:#c7c7cc">{{p.reader}}</span>
+<sc-for list="{{c.speech}}" as="s" hint-placeholder-count="2">
+<div style="display:flex;flex-direction:column;gap:2px">
+<span style="font-size:11px;color:#c7c7cc">{{s.on}}</span>
+<span style="font-size:13px;line-height:18px">“{{s.text}}”</span>
+</div>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2010,"height":1320}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const groups = [
+      { id: 'A', label: 'A · Two more buttons', rec: true, desc: 'The project name and the command are buttons in the Tab order, before Kill. Enter or Space acts; the menu key or Shift+F10 opens the card menu.', col1: 'Focus on the command' },
+      { id: 'B', label: 'B · One stop per card', rec: false, desc: 'Tab reaches the whole card; arrow keys move between project, command and Kill. Enter shows the app. Fewer stops, but new for every panel.', col1: 'Focus on the card' },
+      { id: 'C', label: 'C · Menu only', rec: false, desc: 'No new stops. From Kill, the menu key or Shift+F10 opens the card menu with both actions. Nothing to tab to.', col1: 'Focus on Kill' }
+    ];
+    const rows = [
+      { id: 'win', name: 'Windows tray', style: 'Narrator', reader: 'Narrator', bg: '#f3f3f3', app: 'Windows Terminal', folder: 'Open in File Explorer', menuKeys: ['Shift+F10', 'Menu key'], press: 'Enter or Space' },
+      { id: 'mac', name: 'macOS', style: 'VoiceOver', reader: 'VoiceOver', bg: 'linear-gradient(135deg,#e2cdb8,#b3c6da)', app: 'Terminal', folder: 'Open in Finder', menuKeys: ['VO+Shift+M'], press: 'Space' },
+      { id: 'gnome', name: 'GNOME', style: 'Orca', reader: 'Orca', bg: '#2e2e32', app: 'Ptyxis', folder: 'Open Folder', menuKeys: ['Shift+F10', 'Menu key'], press: 'Enter or Space' },
+      { id: 'kde', name: 'KDE', style: 'Orca', reader: 'Orca', bg: '#eff0f1', app: 'Konsole', folder: 'Open Folder', menuKeys: ['Shift+F10', 'Menu key'], press: 'Enter or Space' }
+    ];
+    const cmd = 'cargo test --release -p allot-core';
+    const platforms = rows.map((r) => ({
+      ...r,
+      cells: [
+        { keys: 'A', state: 'focusCmd', keyList: [{ key: 'Tab' }, { key: r.press }].concat(r.menuKeys.map((k) => ({ key: k }))), speech: [
+          { on: 'On the project name', text: 'allot, button. ' + r.folder + '.' },
+          { on: 'On the command', text: cmd + ', button. Show ' + r.app + '.' }
+        ] },
+        { keys: 'B', state: 'rest', keyList: [{ key: 'Tab' }, { key: 'Left' }, { key: 'Right' }, { key: 'Enter' }].concat(r.menuKeys.map((k) => ({ key: k }))), speech: [
+          { on: 'On the card', text: 'Job, ' + cmd + ', running 3 minutes of about 5. allot. Show ' + r.app + '.' },
+          { on: 'Right arrow', text: 'allot, ' + r.folder + '.' }
+        ] },
+        { keys: 'C', state: 'rest', keyList: [{ key: 'Tab' }].concat(r.menuKeys.map((k) => ({ key: k }))), speech: [
+          { on: 'On Kill', text: 'Kill cargo, button.' },
+          { on: 'Menu key', text: 'Menu. Show ' + r.app + ', 1 of 4.' }
+        ] }
+      ]
+    }));
+    return { groups, platforms };
+  }
+}
+</script>
+</body>
+</html>

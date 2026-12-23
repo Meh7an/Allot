@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Step 7: when bringing forward fails</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width:2010px;height:920px;box-sizing:border-box;padding:40px;display:flex;flex-direction:column;gap:24px;background:#fafafa;color:#1d1d1f;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif">
+<div style="display:flex;align-items:baseline;gap:16px">
+<h1 style="margin:0;font-size:30px;line-height:36px;font-weight:700">Step 7 · When bringing forward fails</h1>
+<p style="margin:0;font-size:15px;line-height:22px;color:#3a3a3c">Two cases: the host app has closed, or it runs with no window to show. Either way the note is also read out to screen readers.</p>
+</div>
+<div style="display:grid;grid-template-columns:150px repeat(3, 580px);column-gap:12px">
+<span></span>
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+<div style="display:flex;flex-direction:column;gap:4px;padding-top:10px;border-top:2px solid #1d1d1f">
+<div style="display:flex;align-items:center;gap:10px">
+<span style="font-size:17px;font-weight:700">{{g.label}}</span>
+<sc-if value="{{g.rec}}" hint-placeholder-val="{{ false }}">
+<span style="font-size:12px;font-weight:600;line-height:20px;padding:0 9px;border-radius:10px;background:#1d1d1f;color:#ffffff">Recommended</span>
+</sc-if>
+</div>
+<span style="font-size:13px;line-height:19px;color:#3a3a3c">{{g.desc}}</span>
+<div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));column-gap:12px;padding-top:6px">
+<span style="font-size:12px;font-weight:600;color:#5c5c60">The app has closed</span>
+<span style="font-size:12px;font-weight:600;color:#5c5c60">No window to show</span>
+</div>
+</div>
+</sc-for>
+</div>
+<div style="display:flex;flex-direction:column;gap:10px">
+<sc-for list="{{platforms}}" as="p" hint-placeholder-count="4">
+<div style="display:grid;grid-template-columns:150px repeat(6, 284px);column-gap:12px;align-items:stretch">
+<div style="display:flex;flex-direction:column;justify-content:center;gap:2px">
+<span style="font-size:14px;font-weight:600">{{p.name}}</span>
+<span style="font-size:12px;color:#5c5c60">{{p.style}}</span>
+</div>
+<sc-for list="{{p.cells}}" as="c" hint-placeholder-count="6">
+<div style="padding:12px;border-radius:10px;background:{{p.bg}};height:150px;box-sizing:border-box">
+<sc-if value="{{c.isCard}}" hint-placeholder-val="{{ true }}">
+<dc-import name="Card" platform="{{p.id}}" option="B" focus-style="B" not-click="A" tip="A" state="rest" kind="active" fail="{{c.fail}}" fail-case="{{c.failCase}}" hint-size="260px,96px"></dc-import>
+</sc-if>
+<sc-if value="{{c.isNote}}" hint-placeholder-val="{{ false }}">
+<div role="status" style="display:flex;flex-direction:column;gap:3px;padding:{{p.n.pad}};border-radius:{{p.n.radius}};background:{{p.n.bg}};border:{{p.n.border}};box-shadow:{{p.n.shadow}};color:{{p.n.fg}};font-family:{{p.n.font}}">
+<span style="font-size:12px;color:{{p.n.muted}}">Allot</span>
+<span style="font-size:{{p.n.size}};font-weight:600;line-height:19px">{{c.title}}</span>
+<span style="font-size:{{p.n.size}};line-height:19px;color:{{p.n.muted}}">{{c.body}}</span>
+</div>
+</sc-if>
+</div>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2010,"height":920}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const groups = [
+      { id: 'A', label: 'A · Note on the card', rec: true, desc: 'The card\u2019s detail line turns into the note for 4 seconds, then the line comes back. If the app has closed, the command stops acting.' },
+      { id: 'B', label: 'B · System notification', rec: false, desc: 'A desktop notification from Allot. It stays in the notification list, but it is noisy for a small miss, and the panel may be closed.' },
+      { id: 'C', label: 'C · Bubble at the command', rec: false, desc: 'A small bubble under the command for 4 seconds, like a tooltip. Right where you clicked, but it covers the card under it.' }
+    ];
+    const rows = [
+      { id: 'win', name: 'Windows tray', style: 'Fluent 2', bg: '#f3f3f3', app: 'Windows Terminal', n: { font: '"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif', size: '14px', pad: '12px 14px', radius: '8px', bg: '#ffffff', border: '1px solid rgba(0,0,0,.08)', shadow: '0 8px 16px rgba(0,0,0,.14)', fg: '#1a1a1a', muted: '#5d5d5d' } },
+      { id: 'mac', name: 'macOS', style: 'The redesign', bg: 'linear-gradient(135deg,#e2cdb8,#b3c6da)', app: 'Terminal', n: { font: '-apple-system,BlinkMacSystemFont,system-ui,sans-serif', size: '13px', pad: '11px 14px', radius: '16px', bg: 'rgba(246,246,246,.94)', border: '0.5px solid rgba(0,0,0,.15)', shadow: '0 6px 18px rgba(0,0,0,.18)', fg: '#1d1d1f', muted: '#5c5c60' } },
+      { id: 'gnome', name: 'GNOME', style: 'HIG, dark shell', bg: '#2e2e32', app: 'Ptyxis', n: { font: '"Adwaita Sans",Cantarell,system-ui,sans-serif', size: '14px', pad: '12px 14px', radius: '12px', bg: '#3a3a3e', border: '1px solid rgba(255,255,255,.1)', shadow: '0 4px 12px rgba(0,0,0,.4)', fg: '#ffffff', muted: 'rgba(255,255,255,.78)' } },
+      { id: 'kde', name: 'KDE', style: 'Breeze', bg: '#eff0f1', app: 'Konsole', n: { font: '"Noto Sans",system-ui,sans-serif', size: '13px', pad: '10px 12px', radius: '5px', bg: '#ffffff', border: '1px solid rgba(35,38,41,.2)', shadow: '0 4px 12px rgba(0,0,0,.2)', fg: '#232629', muted: '#565b61' } }
+    ];
+    const platforms = rows.map((r) => ({
+      ...r,
+      cells: [
+        { isCard: true, isNote: false, fail: 'A', failCase: 'closed' },
+        { isCard: true, isNote: false, fail: 'A', failCase: 'nowin' },
+        { isCard: false, isNote: true, title: 'Couldn\u2019t show ' + r.app, body: r.app + ' is no longer running.' },
+        { isCard: false, isNote: true, title: 'Couldn\u2019t show ' + r.app, body: r.app + ' has no window to show.' },
+        { isCard: true, isNote: false, fail: 'C', failCase: 'closed' },
+        { isCard: true, isNote: false, fail: 'C', failCase: 'nowin' }
+      ]
+    }));
+    return { groups, platforms };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Job card links: overview</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width:760px;height:700px;box-sizing:border-box;padding:48px;display:flex;flex-direction:column;gap:28px;background:#fafafa;color:#1d1d1f;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif">
+<div style="display:flex;flex-direction:column;gap:8px">
+<p style="margin:0;font-size:13px;font-weight:600;color:#5c5c60">Allot 0.11.0 · M0.1 design</p>
+<h1 style="margin:0;font-size:36px;line-height:42px;font-weight:700">Job card links</h1>
+<p style="margin:0;font-size:15px;line-height:22px;color:#3a3a3c">Two clicks on each job card, on the Windows tray, macOS, GNOME and KDE panels.</p>
+</div>
+<div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:24px">
+<section style="display:flex;flex-direction:column;gap:10px">
+<h2 style="margin:0;font-size:13px;font-weight:600;color:#5c5c60">Already decided by Mehran</h2>
+<ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:8px;font-size:14px;line-height:20px">
+<li>Command line: brings forward the app that hosts the job. That means the terminal, the Claude desktop app or the IDE, not a tab or a chat.</li>
+<li>Project name in the session strip: opens that folder.</li>
+<li>Both actions are also in a right-click menu on each card.</li>
+<li>macOS brings the app forward only, with no Accessibility permission.</li>
+<li>Several windows: the one whose title has the folder name wins, else the most recent one.</li>
+</ul>
+</section>
+<section style="display:flex;flex-direction:column;gap:10px">
+<h2 style="margin:0;font-size:13px;font-weight:600;color:#5c5c60">Picked on 2026-12-23</h2>
+<ol style="margin:0;padding-left:22px;display:flex;flex-direction:column;gap:6px;font-size:14px;line-height:19px">
+<li><strong>Hover:</strong> B, the panel’s own tint</li>
+<li><strong>Focus:</strong> B, ring and tint</li>
+<li><strong>Cannot work:</strong> A, plain text</li>
+<li><strong>Tooltips:</strong> A, full text, then the action</li>
+<li><strong>Menu:</strong> B, two actions and two copies</li>
+<li><strong>Keyboard:</strong> A, two more buttons</li>
+<li><strong>Failure:</strong> A, a note on the card</li>
+<li><strong>After a click:</strong> A, close when it works</li>
+</ol>
+</section>
+</div>
+<p style="margin:0;margin-top:auto;font-size:13px;line-height:19px;color:#5c5c60">Each panel keeps its own style: Fluent 2 on the Windows tray, the macOS redesign, GNOME HIG (shell popups are dark by default), and Breeze on KDE. The sample data here is made up.</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":760,"height":700}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

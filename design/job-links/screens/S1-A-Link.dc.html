@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Step 1, option A: link</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width:1420px;height:700px;box-sizing:border-box;padding:40px;display:flex;flex-direction:column;gap:24px;background:#fafafa;color:#1d1d1f;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif">
+<div style="display:flex;align-items:baseline;gap:16px">
+<h1 style="margin:0;font-size:30px;line-height:36px;font-weight:700">A · Link</h1>
+<p style="margin:0;font-size:15px;line-height:22px;color:#3a3a3c">Hand cursor and an underline on hover. The text keeps its colour and turns muted while pressed.</p>
+</div>
+<div style="display:grid;grid-template-columns:150px repeat(4, 284px);column-gap:12px;row-gap:10px;align-items:center">
+<span></span>
+<sc-for list="{{states}}" as="s" hint-placeholder-count="4">
+<span style="font-size:12px;font-weight:600;color:#5c5c60">{{s.label}}</span>
+</sc-for>
+</div>
+<div style="display:flex;flex-direction:column;gap:10px">
+<sc-for list="{{platforms}}" as="p" hint-placeholder-count="4">
+<div style="display:grid;grid-template-columns:150px repeat(4, 284px);column-gap:12px;align-items:stretch">
+<div style="display:flex;flex-direction:column;justify-content:center;gap:2px">
+<span style="font-size:14px;font-weight:600">{{p.name}}</span>
+<span style="font-size:12px;color:#5c5c60">{{p.style}}</span>
+</div>
+<sc-for list="{{p.cells}}" as="c" hint-placeholder-count="4">
+<div style="padding:12px;border-radius:10px;background:{{p.bg}}">
+<dc-import name="Card" platform="{{c.platform}}" option="A" state="{{c.state}}" kind="active" hint-size="260px,88px"></dc-import>
+</div>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1420,"height":700}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const states = [
+      { id: 'rest', label: 'At rest' },
+      { id: 'hoverCmd', label: 'Hover on the command' },
+      { id: 'pressedCmd', label: 'Pressed on the command' },
+      { id: 'hoverProj', label: 'Hover on the project name' }
+    ];
+    const rows = [
+      { id: 'win', name: 'Windows tray', style: 'Fluent 2', bg: '#f3f3f3' },
+      { id: 'mac', name: 'macOS', style: 'The redesign', bg: 'linear-gradient(135deg,#e2cdb8,#b3c6da)' },
+      { id: 'gnome', name: 'GNOME', style: 'HIG, dark shell', bg: '#2e2e32' },
+      { id: 'kde', name: 'KDE', style: 'Breeze', bg: '#eff0f1' }
+    ];
+    const platforms = rows.map((r) => ({ ...r, cells: states.map((s) => ({ platform: r.id, state: s.id })) }));
+    return { states, platforms };
+  }
+}
+</script>
+</body>
+</html>

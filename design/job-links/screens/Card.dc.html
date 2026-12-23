@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Job card sample</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position:relative;width:260px;box-sizing:border-box;font-family:{{t.font}};color:{{t.fg}};background:{{t.cardBg}};border:{{t.cardBorder}};border-radius:{{t.radius}}">
+<div style="display:flex;align-items:center;gap:8px;padding:5px 10px;font-size:11px;line-height:14px;background:{{t.stripBg}};border-radius:{{t.stripRadius}};color:{{t.muted}}">
+<span style="font-family:{{t.mono}};color:{{t.fg}}">a3f9c2e1</span>
+<span style="flex:1;min-width:0;display:flex">
+<span style="display:inline-flex;align-items:center;gap:4px;padding:1px 4px;margin:-1px -4px;border-radius:{{t.tintRadius}};background:{{projBg}};box-shadow:{{projRing}};text-decoration:{{projDeco}};color:{{projFg}};white-space:nowrap">
+<sc-if value="{{projGlyph}}" hint-placeholder-val="{{ false }}">
+<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.2l2 2.2h8.8A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>
+</sc-if>{{project}}</span>
+</span>
+<span style="font-variant-numeric:tabular-nums">7.8 cores · 2.9 GB</span>
+</div>
+<div style="padding:6px 6px 8px 10px">
+<div style="display:flex;align-items:center;gap:8px;min-height:28px">
+<span aria-hidden="true" style="width:20px;height:20px;border-radius:5px;background:{{t.tileBg}};display:flex;align-items:center;justify-content:center;flex:none;color:{{t.muted}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg></span>
+<span style="flex:1;min-width:0;display:flex">
+<span style="display:inline-flex;align-items:center;gap:5px;min-width:0;padding:2px 4px;margin:-2px -4px;border-radius:{{t.tintRadius}};background:{{cmdBg}};box-shadow:{{cmdRing}};color:{{cmdFg}};font-family:{{t.mono}};font-size:12px;line-height:16px">
+<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:{{cmdDeco}}">{{command}}</span>
+<sc-if value="{{cmdGlyph}}" hint-placeholder-val="{{ false }}">
+<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="{{t.muted}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M14 4h6v6M20 4l-8 8M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/></svg>
+</sc-if>
+</span>
+</span>
+<span style="font-size:11px;line-height:18px;padding:0 7px;border-radius:9px;background:{{t.stripBg}};color:{{t.fg}};flex:none">CPU heavy</span>
+<sc-if value="{{showKill}}" hint-placeholder-val="{{ true }}">
+<span aria-hidden="true" style="width:24px;height:24px;display:flex;align-items:center;justify-content:center;flex:none;color:{{t.muted}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9.5"/><path d="M9 9l6 6M15 9l-6 6"/></svg></span>
+</sc-if>
+</div>
+<sc-if value="{{showFailLine}}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;align-items:center;gap:5px;padding:2px 0 0 28px;font-size:11px;line-height:16px;color:{{t.fg}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="{{t.warn}}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17.5v.01"/></svg>{{failText}}</div>
+</sc-if>
+<sc-if value="{{showDetail}}" hint-placeholder-val="{{ true }}">
+<div style="padding:2px 0 0 28px;font-size:11px;line-height:16px;color:{{t.muted}};font-variant-numeric:tabular-nums">{{detail}}</div>
+</sc-if>
+<div style="margin:6px 4px 0 28px;height:3px;border-radius:2px;background:{{barBg}}"></div>
+</div>
+<sc-if value="{{showTip}}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute;left:{{tipX}};top:{{tipY}};z-index:2;max-width:232px;box-sizing:border-box;padding:{{t.tipPad}};border-radius:{{t.tipRadius}};background:{{t.tipBg}};border:{{t.tipBorder}};box-shadow:{{t.tipShadow}};color:{{t.tipFg}};font-family:{{t.font}};font-size:{{t.tipSize}};line-height:16px;display:flex;flex-direction:column;gap:1px">
+<sc-if value="{{tipHasLine1}}" hint-placeholder-val="{{ true }}">
+<span style="font-family:{{tipLine1Font}};overflow-wrap:anywhere">{{tipLine1}}</span>
+</sc-if>
+<sc-if value="{{tipHasLine2}}" hint-placeholder-val="{{ true }}">
+<span style="color:{{tipLine2Color}}">{{tipLine2}}</span>
+</sc-if>
+</div>
+</sc-if>
+<sc-if value="{{showFailBubble}}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute;left:24px;top:64px;z-index:2;display:flex;align-items:center;gap:6px;box-sizing:border-box;padding:{{t.tipPad}};border-radius:{{t.tipRadius}};background:{{t.tipBg}};border:{{t.tipBorder}};box-shadow:{{t.tipShadow}};color:{{t.tipFg}};font-family:{{t.font}};font-size:{{t.tipSize}};line-height:16px;max-width:232px"><svg style="flex:none" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="{{t.tipWarn}}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17.5v.01"/></svg>{{failText}}</div>
+</sc-if>
+<sc-if value="{{showCardRing}}" hint-placeholder-val="{{ false }}">
+<div aria-hidden="true" style="position:absolute;inset:-1px;border-radius:{{t.radius}};box-shadow:{{t.ring}};pointer-events:none"></div>
+</sc-if>
+<sc-for list="{{badges}}" as="b" hint-placeholder-count="0">
+<span aria-hidden="true" style="position:absolute;z-index:4;left:{{b.x}};top:{{b.y}};width:18px;height:18px;border-radius:9px;background:#d4380d;color:#ffffff;font:700 11px/18px -apple-system,system-ui,sans-serif;text-align:center;box-shadow:0 0 0 2px #ffffff">{{b.n}}</span>
+</sc-for>
+<sc-if value="{{showHand}}" hint-placeholder-val="{{ false }}">
+<svg width="16" height="19" viewBox="0 0 18 21" aria-hidden="true" style="position:absolute;z-index:3;left:{{cursorX}};top:{{cursorY}}"><path d="M6 1.5c.8 0 1.5.7 1.5 1.5v5.2l.6-.1c.7-.1 1.3.3 1.5.9l.1.3.5-.1c.7-.1 1.3.3 1.5 1l.6-.1c.8-.1 1.5.5 1.5 1.3V15c0 2.5-2 4.5-4.5 4.5H8.6c-1.3 0-2.5-.6-3.3-1.6L2.4 14c-.5-.7-.4-1.6.3-2.1.6-.4 1.4-.4 1.9.1l.9.9V3c0-.8.7-1.5 1.5-1.5z" fill="#ffffff" stroke="#000000" stroke-width="1.2" stroke-linejoin="round"/></svg>
+</sc-if>
+<sc-if value="{{showArrow}}" hint-placeholder-val="{{ false }}">
+<svg width="13" height="19" viewBox="0 0 13 19" aria-hidden="true" style="position:absolute;z-index:3;left:{{arrowX}};top:{{cursorY}}"><path d="M1 1v15l3.8-3.6 2.6 5.6 2.4-1.1-2.6-5.5H12z" fill="#ffffff" stroke="#000000" stroke-width="1.2" stroke-linejoin="round"/></svg>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"platform":{"editor":"enum","options":["win","mac","gnome","kde"],"default":"mac"},"option":{"editor":"enum","options":["A","B","C"],"default":"B"},"focusStyle":{"editor":"enum","options":["A","B","C"],"default":"B"},"notClick":{"editor":"enum","options":["A","B","C"],"default":"A"},"tip":{"editor":"enum","options":["A","B","C"],"default":"A"},"state":{"editor":"enum","options":["rest","hoverCmd","pressedCmd","hoverProj","focusCmd","focusProj","tipCmd","tipProj"],"default":"rest"},"kind":{"editor":"enum","options":["active","recent","clipped"],"default":"active"},"keys":{"editor":"enum","options":["none","A","B","C"],"default":"none"},"fail":{"editor":"enum","options":["none","A","C"],"default":"none"},"failCase":{"editor":"enum","options":["closed","nowin"],"default":"closed"},"$preview":{"width":260,"height":96}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const themes = {
+      win: { font: '"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif', mono: '"Cascadia Mono",Consolas,monospace', cardBg: '#ffffff', cardBorder: '1px solid rgba(0,0,0,.0803)', radius: '8px', stripRadius: '7px 7px 0 0', stripBg: 'rgba(0,0,0,.037)', tileBg: 'rgba(0,0,0,.06)', fg: '#1a1a1a', muted: '#5d5d5d', hover: 'rgba(0,0,0,.06)', pressed: 'rgba(0,0,0,.035)', pressedFg: '#5d5d5d', tintRadius: '4px', ring: '0 0 0 1px #ffffff, 0 0 0 3px #1a1a1a', hoverRing: 'none', accent: '#005fb8', running: '#0f7b0f', app: 'Windows Terminal', folderAction: 'Open in File Explorer', path: 'C:\\Users\\Mehran\\Projects\\allot', clippedPath: 'C:\\Users\\Mehran\\…\\allot', tipBg: '#fcfcfc', tipBorder: '1px solid rgba(0,0,0,.0578)', tipRadius: '8px', tipShadow: '0 4px 8px rgba(0,0,0,.14)', tipFg: '#1a1a1a', tipMuted: '#5d5d5d', tipPad: '5px 9px 7px', tipSize: '12px' },
+      mac: { font: '-apple-system,BlinkMacSystemFont,system-ui,sans-serif', mono: 'ui-monospace,"SF Mono",Menlo,monospace', cardBg: 'rgba(255,255,255,.72)', cardBorder: '0', radius: '12px', stripRadius: '12px 12px 0 0', stripBg: 'rgba(0,0,0,.05)', tileBg: 'rgba(0,0,0,.06)', fg: '#1d1d1f', muted: '#5c5c60', hover: 'rgba(0,0,0,.07)', pressed: 'rgba(0,0,0,.13)', pressedFg: '#1d1d1f', tintRadius: '6px', ring: '0 0 0 2px rgba(255,255,255,.9), 0 0 0 4px #0066cc', hoverRing: 'none', accent: '#0066cc', running: '#0a700a', app: 'Terminal', folderAction: 'Open in Finder', path: '~/Projects/allot', clippedPath: '~/…/allot', tipBg: '#f6f6f6', tipBorder: '0.5px solid rgba(0,0,0,.22)', tipRadius: '6px', tipShadow: '0 3px 10px rgba(0,0,0,.18)', tipFg: '#1d1d1f', tipMuted: '#5c5c60', tipPad: '4px 8px 5px', tipSize: '11px' },
+      gnome: { font: '"Adwaita Sans",Cantarell,system-ui,sans-serif', mono: '"Adwaita Mono","Source Code Pro",monospace', cardBg: 'rgba(255,255,255,.055)', cardBorder: '1px solid rgba(0,0,0,.4)', radius: '12px', stripRadius: '11px 11px 0 0', stripBg: 'rgba(255,255,255,.09)', tileBg: 'rgba(255,255,255,.08)', fg: '#ffffff', muted: 'rgba(255,255,255,.78)', hover: 'rgba(255,255,255,.1)', pressed: 'rgba(255,255,255,.17)', pressedFg: '#ffffff', tintRadius: '6px', ring: '0 0 0 2px rgba(53,132,228,.85)', hoverRing: 'none', accent: '#3584e4', running: '#57e389', app: 'Ptyxis', folderAction: 'Open folder', path: '~/Projects/allot', clippedPath: '~/…/allot', tipBg: '#1c1c1f', tipBorder: '1px solid rgba(255,255,255,.12)', tipRadius: '10px', tipShadow: '0 2px 6px rgba(0,0,0,.4)', tipFg: '#ffffff', tipMuted: 'rgba(255,255,255,.75)', tipPad: '5px 10px 6px', tipSize: '12px' },
+      kde: { font: '"Noto Sans",system-ui,sans-serif', mono: 'Hack,"Noto Sans Mono",monospace', cardBg: '#ffffff', cardBorder: '1px solid rgba(35,38,41,.14)', radius: '5px', stripRadius: '4px 4px 0 0', stripBg: 'rgba(35,38,41,.05)', tileBg: 'rgba(35,38,41,.07)', fg: '#232629', muted: '#565b61', hover: 'rgba(61,174,233,.16)', pressed: 'rgba(61,174,233,.32)', pressedFg: '#232629', tintRadius: '3px', ring: '0 0 0 2px #3daee9', hoverRing: 'inset 0 0 0 1px #3daee9', accent: '#3daee9', running: '#1d8f4f', app: 'Konsole', folderAction: 'Open folder', path: '~/Projects/allot', clippedPath: '~/…/allot', tipBg: '#ffffff', tipBorder: '1px solid rgba(35,38,41,.2)', tipRadius: '4px', tipShadow: '0 2px 8px rgba(0,0,0,.2)', tipFg: '#232629', tipMuted: '#565b61', tipPad: '5px 9px 6px', tipSize: '12px' }
+    };
+    const p = this.props.platform ?? 'mac';
+    const t = themes[p] ?? themes.mac;
+    const option = this.props.option ?? 'B';
+    const focusStyle = this.props.focusStyle ?? 'B';
+    const notClick = this.props.notClick ?? 'A';
+    const tip = this.props.tip ?? 'A';
+    const state = this.props.state ?? 'rest';
+    const kind = this.props.kind ?? 'active';
+    const keys = this.props.keys ?? 'none';
+    const fail = this.props.fail ?? 'none';
+    const warns = { win: '#9d5d00', mac: '#8a5300', gnome: '#f8e45c', kde: '#b85a00' };
+    t.warn = warns[p] ?? warns.mac;
+    t.tipWarn = t.warn;
+    const live = kind === 'active';
+    const folderOk = kind !== 'clipped';
+    const cmdLink = (live && (fail === 'none' || this.props.failCase === 'nowin')) || notClick === 'C';
+    const badgeSets = {
+      A: [{ n: 1, x: '58px', y: '-9px' }, { n: 2, x: '20px', y: '30px' }, { n: 3, x: '238px', y: '30px' }],
+      B: [{ n: 1, x: '-9px', y: '-9px' }],
+      C: [{ n: 1, x: '238px', y: '30px' }]
+    };
+    const projLink = folderOk || notClick === 'C';
+
+    const look = (hovered, pressed, focused) => {
+      const out = { bg: 'transparent', ring: 'none', deco: 'none', fg: 'inherit' };
+      if (option === 'A') {
+        if (hovered || pressed) out.deco = 'underline';
+        if (pressed) out.fg = t.muted;
+      } else {
+        if (hovered) { out.bg = t.hover; out.ring = t.hoverRing; out.fg = t.fg; }
+        if (pressed) { out.bg = t.pressed; out.fg = t.pressedFg; out.ring = t.hoverRing; }
+      }
+      if (focused) {
+        if (focusStyle === 'C') {
+          out.ring = 'inset 0 -2px 0 ' + t.accent;
+        } else {
+          out.ring = t.ring;
+          if (focusStyle === 'B') { out.bg = t.hover; out.fg = t.fg; }
+        }
+      }
+      return out;
+    };
+    const hoverCmd = state === 'hoverCmd' || state === 'tipCmd';
+    const hoverProj = state === 'hoverProj' || state === 'tipProj';
+    const plain = look(false, false, false);
+    const cmd = cmdLink ? look(hoverCmd, state === 'pressedCmd', state === 'focusCmd') : plain;
+    const proj = projLink ? look(hoverProj, false, state === 'focusProj') : plain;
+    const pointing = hoverCmd || state === 'pressedCmd' || hoverProj;
+    const onLink = (hoverCmd || state === 'pressedCmd') ? cmdLink : projLink;
+
+    const fullCmd = 'cargo test --release -p allot-core';
+    let line1 = '';
+    let line1Mono = false;
+    let line2 = '';
+    let line2Muted = true;
+    if (state === 'tipCmd') {
+      line1 = fullCmd;
+      line1Mono = true;
+      if (live || notClick === 'C') line2 = 'Show ' + t.app;
+      else if (notClick === 'B') line2 = 'Finished, so there is no app to show';
+    } else if (state === 'tipProj') {
+      line1 = folderOk ? t.path : t.clippedPath;
+      if (folderOk || notClick === 'C') line2 = t.folderAction;
+      else if (notClick === 'B') line2 = 'This path is too long to open';
+    }
+    const isAction = line2 !== '' && (state === 'tipCmd' ? cmdLink : projLink);
+    if (isAction && tip === 'B') { line1 = line2; line1Mono = false; line2 = ''; }
+    if (isAction && tip === 'C') { line2 = ''; }
+
+    return {
+      t,
+      project: 'allot',
+      command: 'cargo test',
+      detail: live ? 'Running · 3:06 / ~5:00' : 'Finished · 2 min ago',
+      barBg: live ? t.running : t.tileBg,
+      showKill: live,
+      cmdBg: cmd.bg, cmdRing: cmd.ring, cmdDeco: cmd.deco, cmdFg: live ? cmd.fg : (cmd.fg === 'inherit' ? t.muted : cmd.fg),
+      projBg: proj.bg, projRing: proj.ring, projDeco: proj.deco, projFg: proj.fg,
+      cmdGlyph: option === 'C' && live,
+      projGlyph: option === 'C' && folderOk,
+      showHand: pointing && onLink,
+      showArrow: pointing && !onLink,
+      cursorX: hoverProj ? '76px' : '64px',
+      arrowX: hoverProj ? '80px' : '68px',
+      cursorY: hoverProj ? '6px' : '36px',
+      showTip: state === 'tipCmd' || state === 'tipProj',
+      tipX: state === 'tipProj' ? '56px' : '24px',
+      tipY: state === 'tipProj' ? '28px' : '64px',
+      tipHasLine1: line1 !== '',
+      tipLine1: line1,
+      tipLine1Font: line1Mono ? t.mono : t.font,
+      tipHasLine2: line2 !== '',
+      tipLine2: line2,
+      tipLine2Color: line2Muted ? t.tipMuted : t.tipFg,
+      failText: (this.props.failCase ?? 'closed') === 'nowin' ? t.app + ' has no window to show' : t.app + ' is no longer running',
+      showFailLine: fail === 'A',
+      showDetail: fail !== 'A',
+      showFailBubble: fail === 'C',
+      showCardRing: keys === 'B',
+      badges: badgeSets[keys] ?? []
+    };
+  }
+}
+</script>
+</body>
+</html>

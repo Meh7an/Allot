@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Step 3: when a link does not work</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width:2010px;height:900px;box-sizing:border-box;padding:40px;display:flex;flex-direction:column;gap:24px;background:#fafafa;color:#1d1d1f;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif">
+<div style="display:flex;align-items:baseline;gap:16px">
+<h1 style="margin:0;font-size:30px;line-height:36px;font-weight:700">Step 3 · When a link does not work</h1>
+<p style="margin:0;font-size:15px;line-height:22px;color:#3a3a3c">A finished job has no running app, so only its folder works. A folder path that is empty or too long cannot be opened.</p>
+</div>
+<div style="display:grid;grid-template-columns:150px repeat(3, 580px);column-gap:12px">
+<span></span>
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+<div style="display:flex;flex-direction:column;gap:4px;padding-top:10px;border-top:2px solid #1d1d1f">
+<div style="display:flex;align-items:center;gap:10px">
+<span style="font-size:17px;font-weight:700">{{g.label}}</span>
+<sc-if value="{{g.rec}}" hint-placeholder-val="{{ false }}">
+<span style="font-size:12px;font-weight:600;line-height:20px;padding:0 9px;border-radius:10px;background:#1d1d1f;color:#ffffff">Recommended</span>
+</sc-if>
+</div>
+<span style="font-size:13px;line-height:19px;color:#3a3a3c">{{g.desc}}</span>
+<div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));column-gap:12px;padding-top:6px">
+<span style="font-size:12px;font-weight:600;color:#5c5c60">{{g.col1}}</span>
+<span style="font-size:12px;font-weight:600;color:#5c5c60">{{g.col2}}</span>
+</div>
+</div>
+</sc-for>
+</div>
+<div style="display:flex;flex-direction:column;gap:10px">
+<sc-for list="{{platforms}}" as="p" hint-placeholder-count="4">
+<div style="display:grid;grid-template-columns:150px repeat(6, 284px);column-gap:12px;align-items:stretch">
+<div style="display:flex;flex-direction:column;justify-content:center;gap:2px">
+<span style="font-size:14px;font-weight:600">{{p.name}}</span>
+<span style="font-size:12px;color:#5c5c60">{{p.style}}</span>
+</div>
+<sc-for list="{{p.cells}}" as="c" hint-placeholder-count="6">
+<div style="padding:12px;border-radius:10px;background:{{p.bg}};min-height:150px;box-sizing:border-box">
+<dc-import name="Card" platform="{{c.platform}}" option="B" focus-style="B" not-click="{{c.notClick}}" tip="A" state="{{c.state}}" kind="{{c.kind}}" hint-size="260px,96px"></dc-import>
+</div>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2010,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const groups = [
+      { id: 'A', label: 'A · Plain text', rec: true, desc: 'No tint and an arrow cursor. The tooltip shows today\u2019s full command or path and nothing more.', col1: 'Finished job, hover on the command', col2: 'Path too long, hover on the project' },
+      { id: 'B', label: 'B · Plain, with a reason', rec: false, desc: 'As A, and the tooltip adds a line saying why the text does not act.', col1: 'Finished job, hover on the command', col2: 'Path too long, hover on the project' },
+      { id: 'C', label: 'C · Looks live, fails on click', rec: false, desc: 'Same look as a working link. A click shows the failure notice from step 7.', col1: 'Finished job, hover on the command', col2: 'Path too long, hover on the project' }
+    ];
+    const rows = [
+      { id: 'win', name: 'Windows tray', style: 'Fluent 2', bg: '#f3f3f3' },
+      { id: 'mac', name: 'macOS', style: 'The redesign', bg: 'linear-gradient(135deg,#e2cdb8,#b3c6da)' },
+      { id: 'gnome', name: 'GNOME', style: 'HIG, dark shell', bg: '#2e2e32' },
+      { id: 'kde', name: 'KDE', style: 'Breeze', bg: '#eff0f1' }
+    ];
+    const platforms = rows.map((r) => ({
+      ...r,
+      cells: groups.flatMap((g) => [
+        { platform: r.id, notClick: g.id, state: 'tipCmd', kind: 'recent' },
+        { platform: r.id, notClick: g.id, state: 'tipProj', kind: 'clipped' }
+      ])
+    }));
+    return { groups, platforms };
+  }
+}
+</script>
+</body>
+</html>

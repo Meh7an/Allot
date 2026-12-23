@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Step 5: right-click menu</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width:2010px;height:1320px;box-sizing:border-box;padding:40px;display:flex;flex-direction:column;gap:24px;background:#fafafa;color:#1d1d1f;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif">
+<div style="display:flex;align-items:baseline;gap:16px">
+<h1 style="margin:0;font-size:30px;line-height:36px;font-weight:700">Step 5 · Right-click menu</h1>
+<p style="margin:0;font-size:15px;line-height:22px;color:#3a3a3c">Right-click anywhere on a job card. Words follow each platform: sentence case on Windows, title case on macOS, GNOME and KDE.</p>
+</div>
+<div style="display:grid;grid-template-columns:150px repeat(3, 580px);column-gap:12px">
+<span></span>
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+<div style="display:flex;flex-direction:column;gap:4px;padding-top:10px;border-top:2px solid #1d1d1f">
+<div style="display:flex;align-items:center;gap:10px">
+<span style="font-size:17px;font-weight:700">{{g.label}}</span>
+<sc-if value="{{g.rec}}" hint-placeholder-val="{{ false }}">
+<span style="font-size:12px;font-weight:600;line-height:20px;padding:0 9px;border-radius:10px;background:#1d1d1f;color:#ffffff">Recommended</span>
+</sc-if>
+</div>
+<span style="font-size:13px;line-height:19px;color:#3a3a3c">{{g.desc}}</span>
+<div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));column-gap:12px;padding-top:6px">
+<span style="font-size:12px;font-weight:600;color:#5c5c60">Running job</span>
+<span style="font-size:12px;font-weight:600;color:#5c5c60">Finished job</span>
+</div>
+</div>
+</sc-for>
+</div>
+<div style="display:flex;flex-direction:column;gap:10px">
+<sc-for list="{{platforms}}" as="p" hint-placeholder-count="4">
+<div style="display:grid;grid-template-columns:150px repeat(6, 284px);column-gap:12px;align-items:stretch">
+<div style="display:flex;flex-direction:column;justify-content:center;gap:2px">
+<span style="font-size:14px;font-weight:600">{{p.name}}</span>
+<span style="font-size:12px;color:#5c5c60">{{p.style}}</span>
+</div>
+<sc-for list="{{p.cells}}" as="c" hint-placeholder-count="6">
+<div style="position:relative;padding:12px;border-radius:10px;background:{{p.bg}};height:250px;box-sizing:border-box">
+<dc-import name="Card" platform="{{c.platform}}" option="B" focus-style="B" not-click="A" tip="A" state="rest" kind="{{c.kind}}" hint-size="260px,96px"></dc-import>
+<div style="position:absolute;left:72px;top:58px;z-index:5">
+<dc-import name="Menu" platform="{{c.platform}}" set="{{c.set}}" kind="{{c.kind}}" hint-size="210px,150px"></dc-import>
+</div>
+</div>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2010,"height":1320}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const groups = [
+      { id: 'A', label: 'A · Two actions', rec: false, desc: 'Only the two link actions: show the app, open the folder. Greyed out when they cannot work.' },
+      { id: 'B', label: 'B · Actions and copies', rec: true, desc: 'The two actions, then Copy command and Copy folder path. Gives a way on when a link cannot act.' },
+      { id: 'C', label: 'C · Every card action', rec: false, desc: 'As B, then Kill… at the end, so the menu holds every action on the card. Kill keeps its confirm.' }
+    ];
+    const rows = [
+      { id: 'win', name: 'Windows tray', style: 'Fluent 2 menu', bg: '#f3f3f3' },
+      { id: 'mac', name: 'macOS', style: 'NSMenu', bg: 'linear-gradient(135deg,#e2cdb8,#b3c6da)' },
+      { id: 'gnome', name: 'GNOME', style: 'Shell popup menu', bg: '#2e2e32' },
+      { id: 'kde', name: 'KDE', style: 'Breeze menu', bg: '#eff0f1' }
+    ];
+    const platforms = rows.map((r) => ({
+      ...r,
+      cells: groups.flatMap((g) => [
+        { platform: r.id, set: g.id, kind: 'active' },
+        { platform: r.id, set: g.id, kind: 'recent' }
+      ])
+    }));
+    return { groups, platforms };
+  }
+}
+</script>
+</body>
+</html>

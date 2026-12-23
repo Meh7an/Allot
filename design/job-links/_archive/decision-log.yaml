@@ -1,0 +1,177 @@
+# Decision log for the Allot job card links (design-wizard). Append-only; only "status" may change.
+# Canvas: https://claude.ai/artifact/EZcZEWdgS4UG4vBgReRh9r
+
+project: "Allot job card links"
+skill_version: 1.0.0
+records:
+  - id: D001
+    stage: S0
+    title: Intake and context scan
+    question: "Brief from the coordinator's M0.1 task and the kickoff notes in plan/job-links/PROGRESS.md"
+    axis: null
+    options: []
+    recommended: null
+    choice: brief
+    modules: []
+    values: ["mode=spec (design/macos/DESIGN.md and design/settings/DESIGN.md in force)", "panels=Windows tray (Fluent 2), macOS (redesign), GNOME (HIG, dark shell by default), KDE (Breeze)", "fixed=command brings the host app forward; project name opens the folder; both in a right-click menu; macOS app only, no permission; folder-name title rule; ships in 0.11.0", "design_system_artifact=none (Allot's own tokens)", "languages=en"]
+    reason: "Mehran approved the roadmap and said go; no correction to the brief."
+    decided_by: user
+    door: two-way
+    depends_on: []
+    constrains: [D002, D003, D004, D005, D006, D007, D008, D009]
+    revisit_if: "Mehran reopens a fixed decision."
+    status: active
+    supersedes: null
+    date: 2026-12-23
+  - id: D002
+    stage: S16
+    title: Hover and pressed look
+    question: "How do the two links look on hover and while pressed?"
+    axis: affordance at rest versus restraint
+    options: [A.link, B.tint, C.glyph]
+    recommended: B.tint
+    choice: B.tint
+    modules: []
+    values: ["hover=each panel's flat-button hover fill behind the text, text to full color", "pressed=each panel's pressed fill", "cursor=pointing hand", "rest=unchanged text"]
+    reason: "No new look on any platform; the text turns full color so the muted strip passes contrast over glass."
+    decided_by: user
+    door: two-way
+    depends_on: [D001]
+    constrains: [D003, D004]
+    revisit_if: "Users do not find the links (then C, the glyph)."
+    status: active
+    supersedes: null
+    date: 2026-12-23
+  - id: D003
+    stage: S16
+    title: Focus ring
+    question: "How does a link look with keyboard focus?"
+    axis: focus visibility
+    options: [A.ring, B.ring-and-tint, C.accent-underline]
+    recommended: B.ring-and-tint
+    choice: B.ring-and-tint
+    modules: []
+    values: ["focus=platform focus ring plus the hover fill"]
+    reason: "Visible over macOS glass and with Breeze's light focus color, which is 2.6:1 on white alone."
+    decided_by: user
+    door: two-way
+    depends_on: [D002]
+    constrains: []
+    revisit_if: "A panel's own focus ring changes."
+    status: active
+    supersedes: null
+    date: 2026-12-23
+  - id: D004
+    stage: S16
+    title: When a link cannot work
+    question: "How does text look when its link cannot work (finished job, empty or clipped path)?"
+    axis: honesty versus explanation
+    options: [A.plain-text, B.plain-with-reason, C.looks-live-fails]
+    recommended: A.plain-text
+    choice: A.plain-text
+    modules: []
+    values: ["plain=no tint, arrow cursor, no Tab stop, tooltip line 1 only, menu item greyed out"]
+    reason: "Nothing pretends to be clickable."
+    decided_by: user
+    door: two-way
+    depends_on: [D002]
+    constrains: [D006]
+    revisit_if: "Users ask why a command does not act."
+    status: active
+    supersedes: null
+    date: 2026-12-23
+  - id: D005
+    stage: S17
+    title: Tooltips
+    question: "What do the link tooltips say?"
+    axis: information versus brevity
+    options: [A.text-then-action, B.action-only, C.unchanged]
+    recommended: A.text-then-action
+    choice: A.text-then-action
+    modules: []
+    values: ["line1=full command or full path", "line2=Show <App> | Open in File Explorer | Open in Finder | Open folder (muted)"]
+    reason: "Keeps the full text the card shortens and names the action."
+    decided_by: user
+    door: two-way
+    depends_on: [D001]
+    constrains: [D007]
+    revisit_if: "A panel's tooltip cannot hold two lines."
+    status: active
+    supersedes: null
+    date: 2026-12-23
+  - id: D006
+    stage: S16
+    title: Right-click menu
+    question: "Which items, in which order, in the job card's right-click menu?"
+    axis: menu breadth
+    options: [A.two-actions, B.actions-and-copies, C.every-card-action]
+    recommended: B.actions-and-copies
+    choice: B.actions-and-copies
+    modules: []
+    values: ["items=Show <App>; Open folder (platform words); separator; Copy command; Copy folder path", "unavailable=greyed out in place", "case=sentence on Windows, title on macOS, GNOME, KDE"]
+    reason: "Copy gives a way forward when a link cannot act."
+    decided_by: user
+    door: two-way
+    depends_on: [D004]
+    constrains: [D007]
+    revisit_if: "Kill or Remove is wanted in the menu (then C)."
+    status: active
+    supersedes: null
+    date: 2026-12-23
+  - id: D007
+    stage: S3
+    title: Keyboard and screen readers
+    question: "How do keyboard and screen reader users reach the two links?"
+    axis: Tab stops versus a new pattern
+    options: [A.two-more-buttons, B.one-stop-per-card, C.menu-only]
+    recommended: A.two-more-buttons
+    choice: A.two-more-buttons
+    modules: []
+    values: ["order=project, command, Kill", "keys=Enter or Space; Shift+F10 or the menu key for the menu; VO+Shift+M on macOS", "name=full command or folder name", "description=the action (and the path)"]
+    reason: "Native buttons in the visual order; no new pattern to learn on four panels."
+    decided_by: user
+    door: one-way
+    depends_on: [D005, D006]
+    constrains: []
+    revisit_if: "Long job lists make Tab travel too long (then B)."
+    status: active
+    supersedes: null
+    date: 2026-12-23
+  - id: D008
+    stage: S16
+    title: When bringing forward fails
+    question: "When the app cannot be brought forward, how does Allot say so?"
+    axis: in place versus persistent
+    options: [A.note-on-card, B.system-notification, C.bubble-at-command]
+    recommended: A.note-on-card
+    choice: A.note-on-card
+    modules: []
+    values: ["note=replaces the detail line for 4 s with a warning glyph", "texts=<App> is no longer running | <App> has no window to show | The folder <name> no longer exists | Couldn't open <name>", "announce=once to screen readers"]
+    reason: "In place, no new surface."
+    decided_by: user
+    door: two-way
+    depends_on: [D001]
+    constrains: [D009]
+    revisit_if: "Failures turn out to be common (then B)."
+    status: active
+    supersedes: null
+    date: 2026-12-23
+  - id: D009
+    stage: S16
+    title: The panel after a click
+    question: "Does the panel close after a link is clicked?"
+    axis: get out of the way versus keep feedback
+    options: [A.close-when-it-works, B.close-after-every-click, C.always-stay-open]
+    recommended: A.close-when-it-works
+    choice: A.close-when-it-works
+    modules: []
+    values: ["success=close unless kept open (Stay open, Pin, keepOpen)", "failure=stay open and show the note", "menu=closes first, same rule"]
+    reason: "Gets out of the way when it works and keeps the failure note visible."
+    decided_by: user
+    door: two-way
+    depends_on: [D008]
+    constrains: []
+    revisit_if: "A panel cannot stay open after losing focus."
+    status: active
+    supersedes: null
+    date: 2026-12-23
