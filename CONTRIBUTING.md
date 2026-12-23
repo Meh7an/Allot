@@ -36,7 +36,7 @@ The panels are separate projects, and only talk to allotd over HTTP:
 | Panel | Path | Needs |
 |-------|------|-------|
 | Windows tray app | `tray/` | .NET 10 SDK and Visual Studio's C++ build tools |
-| macOS menu bar app | `apps/macos/` | Xcode and XcodeGen; `AllotKit` holds the tested logic |
+| macOS menu bar app | `apps/macos/` | Xcode 26 or newer and XcodeGen; `AllotKit` holds the tested logic |
 | GNOME Shell extension | `apps/gnome/` | Node and pnpm for its tests and type checks |
 | KDE Plasma widget | `apps/kde/` | Node and pnpm; `pnpm build` writes its generated code |
 

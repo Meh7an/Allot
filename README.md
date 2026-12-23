@@ -85,7 +85,8 @@ download `allot-<version>.dmg` from the
 [latest release](https://github.com/meh7an/allot/releases/latest), drag Allot onto
 Applications, and open it. It carries `allot`, `allotd` and `allot-mcp`, and its first run
 installs or updates them, as [the DMG](docs/install.md#the-dmg) explains. It is signed ad hoc,
-so macOS stops it once: System Settings > Privacy & Security then offers Open Anyway.
+so macOS stops it once: System Settings > Privacy & Security then offers Open Anyway. The app
+shows Liquid Glass on macOS 26 and newer, and a standard look on macOS 14 and 15.
 
 The script installs the service without the app. Homebrew works too:
 

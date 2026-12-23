@@ -67,9 +67,29 @@ All notable changes to this project are documented in this file. The format foll
   0.10.0 was not tried; reset the database if its allotd refuses it (see the runbook).
 - The hooks also check the commands in a `$(...)` inside double quotes, and in bash backticks
   there, since the shell runs them: `echo "$(cargo test)"` now needs a lease.
+- The macOS menu bar app has a new look. On macOS 26 and newer the panel and its three header
+  buttons are Liquid Glass; macOS 14 and 15 get a standard material panel with square buttons. The
+  panel opens at once and fades out when it closes.
+- Its job cards, banners, first-run card and Resources are restyled: new state colors, a terminal
+  symbol in place of initials for a job with no app icon, ended jobs muted rather than faded, an
+  update banner in the accent color, meters with a fuller legend ("GPU share", "Kept free"), and
+  the CPU graph in the Resources header as "CPU, 24 s".
+- macOS Settings is one window with a sidebar of its pages instead of toolbar tabs. It can be
+  resized, remembers its size and place, and keeps a number you typed when you switch pages.
+- Stop Service, Delete Preset, Use Built-in Rules and Reset All Service Settings now ask with a
+  red button, which Return still answers.
+- Accessibility in the macOS app: Settings text and errors have more contrast, Increase Contrast
+  adds solid edges, small buttons have larger click areas, focus rings are drawn whole, and
+  VoiceOver names more controls and reads what each meter has used, reserved and kept free.
 
 ### Fixed
 
+- At Text size Larger, the macOS Resources card no longer runs past the panel's edge while drive
+  activity shows.
+- With every meter off, the macOS panel now points to Settings > Panel instead of a More options
+  menu that no longer has the meters.
+- A number box in macOS Settings that has the keyboard no longer saves the old number again when
+  you leave it after a reset.
 - The Windows tray app, the GNOME extension and the KDE widget keep offering an update to or from
   a pre-release while a check runs.
 - Leaving a number box in Settings that shows a rounded value no longer saves the rounded

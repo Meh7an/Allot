@@ -247,7 +247,8 @@ folder first; `kpackagetool6 -i apps/kde/tech.mehran.allot` takes the folder as 
 ## macOS
 
 Needs Apple Silicon, macOS 14 or newer, and Claude Code. No admin rights. macOS packages are
-published from v0.3.0 on, and the DMG from v0.7.0 on.
+published from v0.3.0 on, and the DMG from v0.7.0 on. The menu bar app shows Liquid Glass on
+macOS 26 and newer, and a standard look on macOS 14 and 15.
 
 ### The DMG
 
@@ -302,8 +303,8 @@ binaries it copies, so Gatekeeper does not stop allotd.
 
 ### From source
 
-You need Rust (stable, 1.99 or newer) and Xcode's command line tools. The app also needs Xcode and
-[XcodeGen](https://github.com/yonaskolb/XcodeGen).
+You need Rust (stable, 1.99 or newer) and Xcode's command line tools. The app also needs Xcode 26
+or newer and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
 ```bash
 cargo build --release
