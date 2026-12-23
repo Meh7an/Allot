@@ -10,6 +10,7 @@
     {
       "session": "b81d44f0-5a3e-4d2b-9c61-0e7f2a9d3c15",
       "cwd": "E:\\work\\ml-trainer",
+      "cwd_openable": true,
       "usage": {
         "cores": 2.5,
         "ram_mb": 6144,
@@ -22,6 +23,7 @@
     {
       "session": "3f2a9c1e-77b0-4f6e-a2d8-5c9e1b4f7a02",
       "cwd": "E:\\work\\app",
+      "cwd_openable": true,
       "usage": {
         "cores": 7.75,
         "ram_mb": 2970,
@@ -34,6 +36,7 @@
     {
       "session": "7c19e2aa-0d4b-4c8f-b3e5-9a6f2d1c8e47",
       "cwd": null,
+      "cwd_openable": false,
       "usage": {
         "cores": 0.25,
         "ram_mb": 512,
@@ -109,7 +112,27 @@
         "peak_mb": 24100,
         "complete": true,
         "whole_session": false
-      }
+      },
+      "host_chain": [
+        {
+          "pid": 22016,
+          "start_time": 1792820000,
+          "name": "claude.exe",
+          "exe": "C:\\Users\\Mehran\\AppData\\Roaming\\Claude\\claude-code\\2.1.0\\claude.exe"
+        },
+        {
+          "pid": 21904,
+          "start_time": 1792819960,
+          "name": "claude.exe",
+          "exe": "C:\\Program Files\\WindowsApps\\Claude_1.0.0.0_x64__pzs8sxrjxfjjc\\app\\claude.exe"
+        },
+        {
+          "pid": 21880,
+          "start_time": 1792819958,
+          "name": "claude.exe",
+          "exe": "C:\\Program Files\\WindowsApps\\Claude_1.0.0.0_x64__pzs8sxrjxfjjc\\app\\claude.exe"
+        }
+      ]
     },
     {
       "lease": {
@@ -153,7 +176,33 @@
         "peak_mb": 9280,
         "complete": false,
         "whole_session": false
-      }
+      },
+      "host_chain": [
+        {
+          "pid": 18240,
+          "start_time": 1792820000,
+          "name": "claude.exe",
+          "exe": "C:\\Users\\Mehran\\.local\\bin\\claude.exe"
+        },
+        {
+          "pid": 18112,
+          "start_time": 1792819905,
+          "name": "pwsh.exe",
+          "exe": "C:\\Program Files\\PowerShell\\7\\pwsh.exe"
+        },
+        {
+          "pid": 9880,
+          "start_time": 1792816400,
+          "name": "WindowsTerminal.exe",
+          "exe": null
+        },
+        {
+          "pid": 6412,
+          "start_time": 1792733600,
+          "name": "explorer.exe",
+          "exe": "C:\\Windows\\explorer.exe"
+        }
+      ]
     }
   ],
   "queue": [

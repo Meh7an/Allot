@@ -232,6 +232,11 @@
  * An active lease and the process its command runs as.
  *
  * @typedef {object} ActiveJob
+ * @property {HostProcess[]} host_chain
+ *   The lease holder and its running ancestors, nearest first, at most 16: the apps that
+ *   may show the window the job runs in. Empty when the holder no longer runs, and from
+ *   allotd builds before panels brought the host app forward. An ancestor that exited is
+ *   left out, so the chain may be short.
  * @property {Lease} lease
  *   The lease.
  * @property {LeaseMemory | null} memory
@@ -681,6 +686,20 @@
  */
 
 /**
+ * One process of a job's host chain.
+ *
+ * @typedef {object} HostProcess
+ * @property {string | null} exe
+ *   Full path of the executable; `null` when it could not be read.
+ * @property {string} name
+ *   Executable name, for example `WindowsTerminal.exe`.
+ * @property {number} pid
+ *   Process ID.
+ * @property {number} start_time
+ *   Start time in seconds since the Unix epoch, which tells a reused PID apart.
+ */
+
+/**
  * How a lease's processes are found and stopped.
  *
  * - `cgroup`: A cgroup of its own: exact usage, and a kill ends every process in it at once.
@@ -1087,6 +1106,9 @@
  *   The lease's label, usually the command as it was run.
  * @property {string} cwd
  *   Working directory of the command.
+ * @property {boolean} cwd_openable
+ *   Whether `RecentRun::cwd` is a whole path the panel may open, as
+ *   `UiSession::cwd_openable` says.
  * @property {JobProfile} declared
  *   Profile the lease reserved.
  * @property {EndCause | null} end_cause
@@ -1586,6 +1608,10 @@
  * @property {string | null} cwd
  *   Working directory of the session's most recent lease, which names its project; `null`
  *   when no lease gave one.
+ * @property {boolean} cwd_openable
+ *   Whether `UiSession::cwd` is a whole path the panel may open: `false` when it is
+ *   missing or empty, when allotd clipped it, and from allotd builds before panels opened it.
+ *   Whether the folder still exists is only known when it is opened.
  * @property {MeasurementGap[]} gaps
  *   Why the session's usage may be missing load; empty when the measurement is complete.
  * @property {string} session
@@ -1834,6 +1860,7 @@ const TYPES = {
   Accuracy: { values: ["exact", "estimated", "unavailable"] },
   ActiveJob: {
     fields: {
+      host_chain: { array: { type: "HostProcess" }, absent: [] },
       lease: { type: "Lease" },
       memory: { type: "LeaseMemory", nullable: true, absent: null },
       process: { type: "JobProcess", nullable: true, absent: null },
@@ -2046,6 +2073,14 @@ const TYPES = {
       session: { type: "string" },
     },
   },
+  HostProcess: {
+    fields: {
+      exe: { type: "string", nullable: true, absent: null },
+      name: { type: "string" },
+      pid: { type: "uint32" },
+      start_time: { type: "uint64" },
+    },
+  },
   IsolationKind: { values: ["cgroup", "tree"] },
   JobClass: { values: ["light", "cpu_heavy", "gpu_heavy", "mixed"] },
   JobProcess: {
@@ -2217,6 +2252,7 @@ const TYPES = {
     fields: {
       command: { type: "string" },
       cwd: { type: "string" },
+      cwd_openable: { type: "boolean", absent: false },
       declared: { type: "JobProfile" },
       end_cause: { type: "EndCause", nullable: true, absent: null },
       ended_at_ms: { type: "int64" },
@@ -2436,6 +2472,7 @@ const TYPES = {
   UiSession: {
     fields: {
       cwd: { type: "string", nullable: true, absent: null },
+      cwd_openable: { type: "boolean", absent: false },
       gaps: { array: { type: "MeasurementGap" }, absent: [] },
       session: { type: "string" },
       unleased: { type: "SessionNotice", nullable: true, absent: null },

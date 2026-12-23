@@ -11,6 +11,7 @@ use std::{
 };
 
 use allot_core::{
+    ancestry::{HostChains, ProcessNode},
     classifier::Classifier,
     history::Lowering,
     ledger::{Ledger, LedgerSettings, ProcessLiveness, Transition},
@@ -121,6 +122,8 @@ pub struct Shared {
     requests: Mutex<HashMap<LeaseId, Requested>>,
     /// Whether this run already recorded a first session, which spares a write per acquire.
     first_session_noted: AtomicBool,
+    /// The host chain of each active lease's holder, for the panels' links.
+    host_chains: Mutex<HostChains>,
 }
 
 /// A session's holder and when the daemon last heard from it.
@@ -178,6 +181,7 @@ impl Shared {
             sessions: Mutex::new(HashMap::new()),
             requests: Mutex::new(HashMap::new()),
             first_session_noted: AtomicBool::new(false),
+            host_chains: Mutex::new(HostChains::default()),
         }
     }
 
@@ -295,6 +299,19 @@ impl Shared {
     /// Replaces the most recent sample.
     pub fn set_latest(&self, latest: Latest) {
         *self.latest.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(latest));
+    }
+
+    /// The host chain of each of `holders`, in the same order, as `processes` finds them
+    /// running. Holders left out are forgotten, so pass every active lease's holder.
+    pub fn host_chains(
+        &self,
+        holders: &[&Holder],
+        processes: &ProcessTable,
+    ) -> Vec<Vec<ProcessNode>> {
+        self.host_chains
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .chains(holders, processes)
     }
 
     /// The sessions told about unleased load whose episode goes on.

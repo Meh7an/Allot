@@ -132,6 +132,14 @@
       "description": "An active lease and the process its command runs as.",
       "type": "object",
       "properties": {
+        "host_chain": {
+          "description": "The lease holder and its running ancestors, nearest first, at most 16: the apps that\nmay show the window the job runs in. Empty when the holder no longer runs, and from\nallotd builds before panels brought the host app forward. An ancestor that exited is\nleft out, so the chain may be short.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/HostProcess"
+          }
+        },
         "lease": {
           "description": "The lease.",
           "allOf": [
@@ -672,6 +680,40 @@
         "session",
         "pid",
         "pid_start_time"
+      ]
+    },
+    "HostProcess": {
+      "description": "One process of a job's host chain.",
+      "type": "object",
+      "properties": {
+        "exe": {
+          "description": "Full path of the executable; `None` when it could not be read.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Executable name, for example `WindowsTerminal.exe`.",
+          "type": "string"
+        },
+        "pid": {
+          "description": "Process ID.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "start_time": {
+          "description": "Start time in seconds since the Unix epoch, which tells a reused PID apart.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "pid",
+        "start_time",
+        "name"
       ]
     },
     "IsolationKind": {
@@ -1522,6 +1564,11 @@
           "description": "Working directory of the command.",
           "type": "string"
         },
+        "cwd_openable": {
+          "description": "Whether [`RecentRun::cwd`] is a whole path the panel may open, as\n[`UiSession::cwd_openable`] says.",
+          "type": "boolean",
+          "default": false
+        },
         "declared": {
           "description": "Profile the lease reserved.",
           "allOf": [
@@ -1826,6 +1873,11 @@
             "string",
             "null"
           ]
+        },
+        "cwd_openable": {
+          "description": "Whether [`UiSession::cwd`] is a whole path the panel may open: `false` when it is\nmissing or empty, when allotd clipped it, and from allotd builds before panels opened it.\nWhether the folder still exists is only known when it is opened.",
+          "type": "boolean",
+          "default": false
         },
         "gaps": {
           "description": "Why the session's usage may be missing load; empty when the measurement is complete.",

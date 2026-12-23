@@ -41,8 +41,8 @@ use crate::{
         NoiseReport, NoticeId, ResizeCause, ResizeHold, ResourceUsage, SessionKey,
     },
     ui::{
-        ActiveJob, CpuMeter, EndedLease, GpuMeter, JobProcess, Meters, Notice, NoticeKind,
-        NoticeLease, QueuedJob, RamMeter, RecentRun, SessionNotice, UiSession, UiState,
+        ActiveJob, CpuMeter, EndedLease, GpuMeter, HostProcess, JobProcess, Meters, Notice,
+        NoticeKind, NoticeLease, QueuedJob, RamMeter, RecentRun, SessionNotice, UiSession, UiState,
         UnleasedLoad,
     },
     update::{AnnounceRequest, UpdateState, UpdateStatus},
@@ -78,6 +78,11 @@ const TYPESCRIPT_FILE: &str = "contract/typescript/contract.g.mjs";
 // 2026-10-24 06:52 UTC; every scenario is built relative to it.
 const NOW_MS: i64 = 1_792_824_720_000;
 const MINUTE_MS: i64 = 60_000;
+
+const CLAUDE_CODE_DESKTOP_EXE: &str =
+    r"C:\Users\Mehran\AppData\Roaming\Claude\claude-code\2.1.0\claude.exe";
+const CLAUDE_DESKTOP_EXE: &str =
+    r"C:\Program Files\WindowsApps\Claude_1.0.0.0_x64__pzs8sxrjxfjjc\app\claude.exe";
 
 const TRAINER: &str = "b81d44f0-5a3e-4d2b-9c61-0e7f2a9d3c15";
 const APP: &str = "3f2a9c1e-77b0-4f6e-a2d8-5c9e1b4f7a02";
@@ -115,11 +120,24 @@ fn pretty_json<T: Serialize>(value: &T) -> String {
     json
 }
 
+// When every scenario's lease holder started, in seconds since the Unix epoch.
+const HOLDER_STARTED: u64 = 1_792_820_000;
+
 fn holder(session: &str, pid: u32) -> Holder {
     Holder {
         session: SessionKey(session.into()),
         pid,
-        pid_start_time: 1_792_820_000,
+        pid_start_time: HOLDER_STARTED,
+    }
+}
+
+/// A process of a host chain that started `ago_secs` before the holder.
+fn host(pid: u32, name: &str, exe: Option<&str>, ago_secs: u64) -> HostProcess {
+    HostProcess {
+        pid,
+        start_time: HOLDER_STARTED - ago_secs,
+        name: name.into(),
+        exe: exe.map(Into::into),
     }
 }
 
@@ -248,6 +266,7 @@ fn session(key: &str, cwd: Option<&str>, usage: ResourceUsage) -> UiSession {
     UiSession {
         session: SessionKey(key.into()),
         cwd: cwd.map(Into::into),
+        cwd_openable: cwd.is_some_and(|cwd| !cwd.is_empty()),
         usage,
         unleased: None,
         gaps: Vec::new(),
@@ -401,6 +420,11 @@ pub(crate) fn busy() -> UiState {
                 }),
                 quiet_at_start: None,
                 memory: Some(own_memory(21_480, 24_100, true)),
+                host_chain: vec![
+                    host(22_016, "claude.exe", Some(CLAUDE_CODE_DESKTOP_EXE), 0),
+                    host(21_904, "claude.exe", Some(CLAUDE_DESKTOP_EXE), 40),
+                    host(21_880, "claude.exe", Some(CLAUDE_DESKTOP_EXE), 42),
+                ],
             },
             ActiveJob {
                 lease: build,
@@ -412,6 +436,27 @@ pub(crate) fn busy() -> UiState {
                 }),
                 quiet_at_start: None,
                 memory: Some(own_memory(3_180, 9_280, false)),
+                host_chain: vec![
+                    host(
+                        18_240,
+                        "claude.exe",
+                        Some(r"C:\Users\Mehran\.local\bin\claude.exe"),
+                        0,
+                    ),
+                    host(
+                        18_112,
+                        "pwsh.exe",
+                        Some(r"C:\Program Files\PowerShell\7\pwsh.exe"),
+                        95,
+                    ),
+                    host(9_880, "WindowsTerminal.exe", None, 3_600),
+                    host(
+                        6_412,
+                        "explorer.exe",
+                        Some(r"C:\Windows\explorer.exe"),
+                        86_400,
+                    ),
+                ],
             },
         ],
         queue: vec![
@@ -593,6 +638,7 @@ fn recent_run(
         session: Some(SessionKey(session.into())),
         command: command.into(),
         cwd: r"E:\work\app".into(),
+        cwd_openable: true,
         declared: profile(8.0, 4096, 0.0, 0, 300),
         started_at_ms: ended_at_ms - 292_000,
         ended_at_ms,
@@ -829,6 +875,13 @@ fn linux() -> UiState {
                 }),
                 quiet_at_start: None,
                 memory: Some(own_memory(19_900, 22_310, true)),
+                host_chain: vec![
+                    host(4_388, "claude", Some("/home/mehran/.local/bin/claude"), 0),
+                    host(4_300, "bash", Some("/usr/bin/bash"), 60),
+                    host(4_290, "ptyxis-agent", Some("/usr/libexec/ptyxis-agent"), 61),
+                    host(4_280, "ptyxis", Some("/usr/bin/ptyxis"), 62),
+                    host(1_210, "systemd", Some("/usr/lib/systemd/systemd"), 7_200),
+                ],
             },
             ActiveJob {
                 lease: build,
@@ -840,6 +893,11 @@ fn linux() -> UiState {
                 }),
                 quiet_at_start: None,
                 memory: Some(own_memory(2_140, 4_170, true)),
+                host_chain: vec![
+                    host(4_120, "claude", Some("/home/mehran/.local/bin/claude"), 0),
+                    host(4_090, "bash", Some("/usr/bin/bash"), 30),
+                    host(3_990, "konsole", Some("/usr/bin/konsole"), 900),
+                ],
             },
         ],
         queue: vec![QueuedJob {
@@ -949,6 +1007,24 @@ fn macos() -> UiState {
             }),
             quiet_at_start: None,
             memory: Some(session_memory(14_200, 15_900)),
+            host_chain: vec![
+                host(912, "claude", Some("/Users/mehran/.local/bin/claude"), 0),
+                host(880, "fish", Some("/opt/homebrew/bin/fish"), 120),
+                host(870, "login", Some("/usr/bin/login"), 121),
+                host(
+                    860,
+                    "iTermServer-3.7.9",
+                    Some("/Users/mehran/Library/Application Support/iTerm2/iTermServer-3.7.9"),
+                    122,
+                ),
+                host(
+                    840,
+                    "iTerm2",
+                    Some("/Applications/iTerm.app/Contents/MacOS/iTerm2"),
+                    3_000,
+                ),
+                host(1, "launchd", Some("/sbin/launchd"), 86_400),
+            ],
         }],
         queue: vec![QueuedJob {
             lease: render,
@@ -1085,6 +1161,12 @@ fn unleased() -> UiState {
             }),
             quiet_at_start: None,
             memory: None,
+            host_chain: vec![host(
+                18_200,
+                "claude.exe",
+                Some(r"C:\Users\Mehran\.local\bin\claude.exe"),
+                0,
+            )],
         }],
         queue: Vec::new(),
         meters: meters(48.0, 8.0, 4_096, vec![rtx(2.0, 0.0, 0)]),

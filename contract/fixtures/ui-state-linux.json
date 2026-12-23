@@ -10,6 +10,7 @@
     {
       "session": "3f2a9c1e-77b0-4f6e-a2d8-5c9e1b4f7a02",
       "cwd": "/home/mehran/work/app",
+      "cwd_openable": true,
       "usage": {
         "cores": 7.5,
         "ram_mb": 3328,
@@ -22,6 +23,7 @@
     {
       "session": "b81d44f0-5a3e-4d2b-9c61-0e7f2a9d3c15",
       "cwd": "/home/mehran/work/ml-trainer",
+      "cwd_openable": true,
       "usage": {
         "cores": 1.75,
         "ram_mb": 5120,
@@ -84,7 +86,39 @@
         "peak_mb": 22310,
         "complete": true,
         "whole_session": false
-      }
+      },
+      "host_chain": [
+        {
+          "pid": 4388,
+          "start_time": 1792820000,
+          "name": "claude",
+          "exe": "/home/mehran/.local/bin/claude"
+        },
+        {
+          "pid": 4300,
+          "start_time": 1792819940,
+          "name": "bash",
+          "exe": "/usr/bin/bash"
+        },
+        {
+          "pid": 4290,
+          "start_time": 1792819939,
+          "name": "ptyxis-agent",
+          "exe": "/usr/libexec/ptyxis-agent"
+        },
+        {
+          "pid": 4280,
+          "start_time": 1792819938,
+          "name": "ptyxis",
+          "exe": "/usr/bin/ptyxis"
+        },
+        {
+          "pid": 1210,
+          "start_time": 1792812800,
+          "name": "systemd",
+          "exe": "/usr/lib/systemd/systemd"
+        }
+      ]
     },
     {
       "lease": {
@@ -137,7 +171,27 @@
         "peak_mb": 4170,
         "complete": true,
         "whole_session": false
-      }
+      },
+      "host_chain": [
+        {
+          "pid": 4120,
+          "start_time": 1792820000,
+          "name": "claude",
+          "exe": "/home/mehran/.local/bin/claude"
+        },
+        {
+          "pid": 4090,
+          "start_time": 1792819970,
+          "name": "bash",
+          "exe": "/usr/bin/bash"
+        },
+        {
+          "pid": 3990,
+          "start_time": 1792819100,
+          "name": "konsole",
+          "exe": "/usr/bin/konsole"
+        }
+      ]
     }
   ],
   "queue": [

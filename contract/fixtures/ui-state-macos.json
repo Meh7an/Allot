@@ -10,6 +10,7 @@
     {
       "session": "b81d44f0-5a3e-4d2b-9c61-0e7f2a9d3c15",
       "cwd": "/Users/mehran/work/ml-trainer",
+      "cwd_openable": true,
       "usage": {
         "cores": 1.5,
         "ram_mb": 3584,
@@ -22,6 +23,7 @@
     {
       "session": "3f2a9c1e-77b0-4f6e-a2d8-5c9e1b4f7a02",
       "cwd": "/Users/mehran/work/app",
+      "cwd_openable": true,
       "usage": {
         "cores": 0.25,
         "ram_mb": 768,
@@ -84,7 +86,45 @@
         "peak_mb": 15900,
         "complete": false,
         "whole_session": true
-      }
+      },
+      "host_chain": [
+        {
+          "pid": 912,
+          "start_time": 1792820000,
+          "name": "claude",
+          "exe": "/Users/mehran/.local/bin/claude"
+        },
+        {
+          "pid": 880,
+          "start_time": 1792819880,
+          "name": "fish",
+          "exe": "/opt/homebrew/bin/fish"
+        },
+        {
+          "pid": 870,
+          "start_time": 1792819879,
+          "name": "login",
+          "exe": "/usr/bin/login"
+        },
+        {
+          "pid": 860,
+          "start_time": 1792819878,
+          "name": "iTermServer-3.7.9",
+          "exe": "/Users/mehran/Library/Application Support/iTerm2/iTermServer-3.7.9"
+        },
+        {
+          "pid": 840,
+          "start_time": 1792817000,
+          "name": "iTerm2",
+          "exe": "/Applications/iTerm.app/Contents/MacOS/iTerm2"
+        },
+        {
+          "pid": 1,
+          "start_time": 1792733600,
+          "name": "launchd",
+          "exe": "/sbin/launchd"
+        }
+      ]
     }
   ],
   "queue": [

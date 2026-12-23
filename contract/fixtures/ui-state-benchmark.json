@@ -10,6 +10,7 @@
     {
       "session": "3f2a9c1e-77b0-4f6e-a2d8-5c9e1b4f7a02",
       "cwd": "E:\\work\\app",
+      "cwd_openable": true,
       "usage": {
         "cores": 0.5,
         "ram_mb": 1024,
@@ -22,6 +23,7 @@
     {
       "session": "b81d44f0-5a3e-4d2b-9c61-0e7f2a9d3c15",
       "cwd": "E:\\work\\tools",
+      "cwd_openable": true,
       "usage": {
         "cores": 0.25,
         "ram_mb": 768,

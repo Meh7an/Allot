@@ -7,15 +7,15 @@ use allot_shared::{
     api::{HealthResponse, Verdict},
     types::{Holder, Lease, LeaseId, LeaseState, SessionKey, Snapshot},
     ui::{
-        ActiveJob, CpuMeter, EndedLease, GpuMeter, JobProcess, Meters, Notice, QueuedJob, RamMeter,
-        RecentRun, SessionNotice, UiSession, UiState,
+        ActiveJob, CpuMeter, EndedLease, GpuMeter, HostProcess, JobProcess, Meters, Notice,
+        QueuedJob, RamMeter, RecentRun, SessionNotice, UiSession, UiState,
     },
 };
 
 use crate::{
     db::repo,
     error::AppError,
-    routes::ESTIMATE_SCAN,
+    routes::{ESTIMATE_SCAN, cwd_openable},
     state::{AppState, Latest, now_ms},
     updates,
 };
@@ -111,6 +111,11 @@ pub async fn ui_state(state: &AppState, service: HealthResponse) -> Result<UiSta
         .filter(|lease| lease.state == LeaseState::Active)
         .collect();
     active.sort_by_key(|lease| (lease.granted_at_ms, lease.id));
+    let holders: Vec<&Holder> = active.iter().map(|lease| &lease.holder).collect();
+    let host_chains = state.host_chains(&holders, &latest.processes);
+    for run in &mut stored.recent {
+        run.cwd_openable = cwd_openable(&run.cwd);
+    }
     let queue = tracked
         .iter()
         .filter(|lease| lease.state == LeaseState::Queued)
@@ -131,21 +136,27 @@ pub async fn ui_state(state: &AppState, service: HealthResponse) -> Result<UiSta
             .snapshot
             .sessions
             .iter()
-            .map(|usage| UiSession {
-                session: usage.holder.session.clone(),
-                cwd: stored.cwds.remove(&usage.holder.session),
-                usage: usage.usage,
-                unleased: stored.unleased.remove(&usage.holder.session),
-                gaps: usage.gaps.clone(),
+            .map(|usage| {
+                let cwd = stored.cwds.remove(&usage.holder.session);
+                UiSession {
+                    session: usage.holder.session.clone(),
+                    cwd_openable: cwd.as_deref().is_some_and(cwd_openable),
+                    cwd,
+                    usage: usage.usage,
+                    unleased: stored.unleased.remove(&usage.holder.session),
+                    gaps: usage.gaps.clone(),
+                }
             })
             .collect(),
         active: active
             .iter()
-            .map(|lease| ActiveJob {
+            .zip(host_chains)
+            .map(|(lease, chain)| ActiveJob {
                 lease: (*lease).clone(),
                 process: job_process(lease, &latest),
                 quiet_at_start: quiet.get(&lease.id).copied(),
                 memory: state.memory.get(lease.id),
+                host_chain: chain.into_iter().map(host_process).collect(),
             })
             .collect(),
         queue,
@@ -200,6 +211,15 @@ fn job_process_of(node: &ProcessNode, bound: bool) -> JobProcess {
         name: node.name.clone(),
         exe: node.exe.clone(),
         bound,
+    }
+}
+
+fn host_process(node: ProcessNode) -> HostProcess {
+    HostProcess {
+        pid: node.pid,
+        start_time: node.start_time,
+        name: node.name,
+        exe: node.exe,
     }
 }
 

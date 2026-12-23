@@ -62,6 +62,11 @@ pub struct UiSession {
     /// Working directory of the session's most recent lease, which names its project; `None`
     /// when no lease gave one.
     pub cwd: Option<String>,
+    /// Whether [`UiSession::cwd`] is a whole path the panel may open: `false` when it is
+    /// missing or empty, when allotd clipped it, and from allotd builds before panels opened it.
+    /// Whether the folder still exists is only known when it is opened.
+    #[serde(default)]
+    pub cwd_openable: bool,
     /// Live usage of the session's whole process subtree.
     pub usage: ResourceUsage,
     /// The unleased-load notice of the session's ongoing episode: raised, and the session has
@@ -91,6 +96,26 @@ pub struct ActiveJob {
     /// sample after its grant, and from allotd builds that do not measure it.
     #[serde(default)]
     pub memory: Option<LeaseMemory>,
+    /// The lease holder and its running ancestors, nearest first, at most 16: the apps that
+    /// may show the window the job runs in. Empty when the holder no longer runs, and from
+    /// allotd builds before panels brought the host app forward. An ancestor that exited is
+    /// left out, so the chain may be short.
+    #[serde(default)]
+    pub host_chain: Vec<HostProcess>,
+}
+
+/// One process of a job's host chain.
+#[cfg_attr(any(feature = "schema", test), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostProcess {
+    /// Process ID.
+    pub pid: u32,
+    /// Start time in seconds since the Unix epoch, which tells a reused PID apart.
+    pub start_time: u64,
+    /// Executable name, for example `WindowsTerminal.exe`.
+    pub name: String,
+    /// Full path of the executable; `None` when it could not be read.
+    pub exe: Option<String>,
 }
 
 /// The process shown for a job.
@@ -207,6 +232,10 @@ pub struct RecentRun {
     pub command: String,
     /// Working directory of the command.
     pub cwd: String,
+    /// Whether [`RecentRun::cwd`] is a whole path the panel may open, as
+    /// [`UiSession::cwd_openable`] says.
+    #[serde(default)]
+    pub cwd_openable: bool,
     /// Profile the lease reserved.
     pub declared: JobProfile,
     /// Start of the run, in milliseconds since the Unix epoch.
@@ -230,6 +259,7 @@ impl From<JobRun> for RecentRun {
             session: run.session,
             command: run.command,
             cwd: run.cwd,
+            cwd_openable: false,
             declared: run.declared,
             started_at_ms: run.started_at_ms,
             ended_at_ms: run.ended_at_ms,
@@ -466,6 +496,23 @@ mod tests {
         value.as_object_mut().unwrap().remove("ended");
         let state: UiState = serde_json::from_value(value).unwrap();
         assert!(state.ended.is_empty());
+    }
+
+    #[test]
+    fn test_ui_state_from_an_older_allotd_has_no_host_chain_and_no_folder_to_open() {
+        let mut value = serde_json::to_value(crate::contract::busy()).unwrap();
+        for job in value["active"].as_array_mut().unwrap() {
+            job.as_object_mut().unwrap().remove("host_chain");
+        }
+        for list in ["sessions", "recent"] {
+            for row in value[list].as_array_mut().unwrap() {
+                row.as_object_mut().unwrap().remove("cwd_openable");
+            }
+        }
+        let state: UiState = serde_json::from_value(value).unwrap();
+        assert!(state.active.iter().all(|job| job.host_chain.is_empty()));
+        assert!(state.sessions.iter().all(|session| !session.cwd_openable));
+        assert!(state.recent.iter().all(|run| !run.cwd_openable));
     }
 
     #[test]

@@ -355,6 +355,12 @@ public enum Accuracy: String, Codable, Sendable, Equatable {
 
 /// An active lease and the process its command runs as.
 public struct ActiveJob: Codable, Sendable, Equatable {
+    /// The lease holder and its running ancestors, nearest first, at most 16: the apps that
+    /// may show the window the job runs in. Empty when the holder no longer runs, and from
+    /// allotd builds before panels brought the host app forward. An ancestor that exited is
+    /// left out, so the chain may be short.
+    public let hostChain: [HostProcess]
+
     /// The lease.
     public let lease: Lease
 
@@ -371,10 +377,20 @@ public struct ActiveJob: Codable, Sendable, Equatable {
     public let quietAtStart: Bool?
 
     private enum CodingKeys: String, CodingKey {
+        case hostChain = "host_chain"
         case lease
         case memory
         case process
         case quietAtStart = "quiet_at_start"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.hostChain = try container.decodeIfPresent([HostProcess].self, forKey: .hostChain) ?? []
+        self.lease = try container.decode(Lease.self, forKey: .lease)
+        self.memory = try container.decodeIfPresent(LeaseMemory.self, forKey: .memory)
+        self.process = try container.decodeIfPresent(JobProcess.self, forKey: .process)
+        self.quietAtStart = try container.decodeIfPresent(Bool.self, forKey: .quietAtStart)
     }
 }
 
@@ -1104,6 +1120,28 @@ public struct Holder: Codable, Sendable, Equatable {
     }
 }
 
+/// One process of a job's host chain.
+public struct HostProcess: Codable, Sendable, Equatable {
+    /// Full path of the executable; `nil` when it could not be read.
+    public let exe: String?
+
+    /// Executable name, for example `WindowsTerminal.exe`.
+    public let name: String
+
+    /// Process ID.
+    public let pid: UInt32
+
+    /// Start time in seconds since the Unix epoch, which tells a reused PID apart.
+    public let startTime: UInt64
+
+    private enum CodingKeys: String, CodingKey {
+        case exe
+        case name
+        case pid
+        case startTime = "start_time"
+    }
+}
+
 /// How a lease's processes are found and stopped.
 public enum IsolationKind: String, Codable, Sendable, Equatable {
     /// A cgroup of its own: exact usage, and a kill ends every process in it at once.
@@ -1741,6 +1779,10 @@ public struct RecentRun: Codable, Sendable, Equatable {
     /// Working directory of the command.
     public let cwd: String
 
+    /// Whether `RecentRun::cwd` is a whole path the panel may open, as
+    /// `UiSession::cwd_openable` says.
+    public let cwdOpenable: Bool
+
     /// Profile the lease reserved.
     public let declared: JobProfile
 
@@ -1769,6 +1811,7 @@ public struct RecentRun: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case command
         case cwd
+        case cwdOpenable = "cwd_openable"
         case declared
         case endCause = "end_cause"
         case endedAtMs = "ended_at_ms"
@@ -1777,6 +1820,21 @@ public struct RecentRun: Codable, Sendable, Equatable {
         case session
         case startedAtMs = "started_at_ms"
         case stats
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.command = try container.decode(String.self, forKey: .command)
+        self.cwd = try container.decode(String.self, forKey: .cwd)
+        self.cwdOpenable = try container.decodeIfPresent(Bool.self, forKey: .cwdOpenable) ?? false
+        self.declared = try container.decode(JobProfile.self, forKey: .declared)
+        self.endCause = try container.decodeIfPresent(EndCause.self, forKey: .endCause)
+        self.endedAtMs = try container.decode(Int64.self, forKey: .endedAtMs)
+        self.leaseId = try container.decodeIfPresent(Int64.self, forKey: .leaseId)
+        self.noise = try container.decodeIfPresent(NoiseReport.self, forKey: .noise)
+        self.session = try container.decodeIfPresent(String.self, forKey: .session)
+        self.startedAtMs = try container.decode(Int64.self, forKey: .startedAtMs)
+        self.stats = try container.decodeIfPresent(RunStats.self, forKey: .stats)
     }
 }
 
@@ -2524,6 +2582,11 @@ public struct UiSession: Codable, Sendable, Equatable {
     /// when no lease gave one.
     public let cwd: String?
 
+    /// Whether `UiSession::cwd` is a whole path the panel may open: `false` when it is
+    /// missing or empty, when allotd clipped it, and from allotd builds before panels opened it.
+    /// Whether the folder still exists is only known when it is opened.
+    public let cwdOpenable: Bool
+
     /// Why the session's usage may be missing load; empty when the measurement is complete.
     public let gaps: [MeasurementGap]
 
@@ -2540,6 +2603,7 @@ public struct UiSession: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case cwd
+        case cwdOpenable = "cwd_openable"
         case gaps
         case session
         case unleased
@@ -2549,6 +2613,7 @@ public struct UiSession: Codable, Sendable, Equatable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.cwd = try container.decodeIfPresent(String.self, forKey: .cwd)
+        self.cwdOpenable = try container.decodeIfPresent(Bool.self, forKey: .cwdOpenable) ?? false
         self.gaps = try container.decodeIfPresent([MeasurementGap].self, forKey: .gaps) ?? []
         self.session = try container.decode(String.self, forKey: .session)
         self.unleased = try container.decodeIfPresent(SessionNotice.self, forKey: .unleased)

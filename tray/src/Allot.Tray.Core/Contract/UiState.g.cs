@@ -404,6 +404,14 @@ public enum Accuracy
 public sealed record ActiveJob
 {
     /// <summary>
+    /// The lease holder and its running ancestors, nearest first, at most 16: the apps that
+    /// may show the window the job runs in. Empty when the holder no longer runs, and from
+    /// allotd builds before panels brought the host app forward. An ancestor that exited is
+    /// left out, so the chain may be short.
+    /// </summary>
+    public IReadOnlyList<HostProcess> HostChain { get; set; } = [];
+
+    /// <summary>
     /// The lease.
     /// </summary>
     public required Lease Lease { get; init; }
@@ -1197,6 +1205,32 @@ public sealed record Holder
     /// Session the leases belong to.
     /// </summary>
     public required string Session { get; init; }
+}
+
+/// <summary>
+/// One process of a job's host chain.
+/// </summary>
+public sealed record HostProcess
+{
+    /// <summary>
+    /// Full path of the executable; <c>null</c> when it could not be read.
+    /// </summary>
+    public string? Exe { get; init; }
+
+    /// <summary>
+    /// Executable name, for example <c>WindowsTerminal.exe</c>.
+    /// </summary>
+    public required string Name { get; init; }
+
+    /// <summary>
+    /// Process ID.
+    /// </summary>
+    public required uint Pid { get; init; }
+
+    /// <summary>
+    /// Start time in seconds since the Unix epoch, which tells a reused PID apart.
+    /// </summary>
+    public required ulong StartTime { get; init; }
 }
 
 /// <summary>
@@ -2062,6 +2096,12 @@ public sealed record RecentRun
     /// Working directory of the command.
     /// </summary>
     public required string Cwd { get; init; }
+
+    /// <summary>
+    /// Whether <c>RecentRun::cwd</c> is a whole path the panel may open, as
+    /// <c>UiSession::cwd_openable</c> says.
+    /// </summary>
+    public bool CwdOpenable { get; set; } = false;
 
     /// <summary>
     /// Profile the lease reserved.
@@ -2976,6 +3016,13 @@ public sealed record UiSession
     /// when no lease gave one.
     /// </summary>
     public string? Cwd { get; init; }
+
+    /// <summary>
+    /// Whether <c>UiSession::cwd</c> is a whole path the panel may open: <c>false</c> when it is
+    /// missing or empty, when allotd clipped it, and from allotd builds before panels opened it.
+    /// Whether the folder still exists is only known when it is opened.
+    /// </summary>
+    public bool CwdOpenable { get; set; } = false;
 
     /// <summary>
     /// Why the session's usage may be missing load; empty when the measurement is complete.

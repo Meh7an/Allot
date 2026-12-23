@@ -70,6 +70,13 @@ const MAX_LABEL_CHARS: usize = 512;
 /// The longest working directory kept; longer than any real path.
 const MAX_CWD_CHARS: usize = 4_096;
 
+/// Whether a working directory a lease named can be opened as a folder: it is not empty and
+/// [`clipped`] did not cut it, which leaves exactly `MAX_CWD_CHARS` characters ending in an
+/// ellipsis.
+pub(crate) fn cwd_openable(cwd: &str) -> bool {
+    !cwd.is_empty() && !(cwd.ends_with('\u{2026}') && cwd.chars().count() == MAX_CWD_CHARS)
+}
+
 /// `text` cut to `max_chars` characters, the last one an ellipsis, when it is longer.
 fn clipped(mut text: String, max_chars: usize) -> String {
     if let Some((cut, _)) = text.char_indices().nth(max_chars.saturating_sub(1))
@@ -1370,6 +1377,20 @@ mod tests {
         let cut = clipped(heredoc, MAX_LABEL_CHARS);
         assert_eq!(cut.chars().count(), MAX_LABEL_CHARS);
         assert!(cut.ends_with('\u{2026}'));
+    }
+
+    #[test]
+    fn test_cwd_openable_whole_path_is_openable() {
+        assert!(cwd_openable(r"C:\Users\dev\Projects\alpha"));
+        assert!(cwd_openable("/home/dev/projects/caf\u{e9}\u{2026}"));
+        assert!(cwd_openable(&"a".repeat(MAX_CWD_CHARS)));
+    }
+
+    #[test]
+    fn test_cwd_openable_empty_or_clipped_is_not() {
+        assert!(!cwd_openable(""));
+        let clipped_cwd = clipped(format!("/{}", "a".repeat(MAX_CWD_CHARS)), MAX_CWD_CHARS);
+        assert!(!cwd_openable(&clipped_cwd));
     }
 
     #[test]

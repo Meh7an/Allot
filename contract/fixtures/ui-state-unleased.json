@@ -10,6 +10,7 @@
     {
       "session": "3f2a9c1e-77b0-4f6e-a2d8-5c9e1b4f7a02",
       "cwd": "E:\\work\\app",
+      "cwd_openable": true,
       "usage": {
         "cores": 6.5,
         "ram_mb": 2048,
@@ -33,6 +34,7 @@
     {
       "session": "b81d44f0-5a3e-4d2b-9c61-0e7f2a9d3c15",
       "cwd": "E:\\work\\ml-trainer",
+      "cwd_openable": true,
       "usage": {
         "cores": 3.25,
         "ram_mb": 5120,
@@ -63,6 +65,7 @@
     {
       "session": "7c19e2aa-0d4b-4c8f-b3e5-9a6f2d1c8e47",
       "cwd": null,
+      "cwd_openable": false,
       "usage": {
         "cores": 2.5,
         "ram_mb": 768,
@@ -134,7 +137,15 @@
         "bound": true
       },
       "quiet_at_start": null,
-      "memory": null
+      "memory": null,
+      "host_chain": [
+        {
+          "pid": 18200,
+          "start_time": 1792820000,
+          "name": "claude.exe",
+          "exe": "C:\\Users\\Mehran\\.local\\bin\\claude.exe"
+        }
+      ]
     }
   ],
   "queue": [],
