@@ -248,7 +248,7 @@ mod linux {
         let mut fields = text.split_whitespace();
         let quota: f64 = fields.next()?.parse().ok()?;
         let period: f64 = fields.next()?.parse().ok()?;
-        (period > 0.0).then(|| (quota / period) as f32)
+        (period > 0.0).then_some((quota / period) as f32)
     }
 
     #[cfg(test)]
