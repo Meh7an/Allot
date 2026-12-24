@@ -1,5 +1,8 @@
 using System.Collections.ObjectModel;
 
+using Allot.Tray.Core.Contract;
+using Allot.Tray.Core.Links;
+
 namespace Allot.Tray.Core.ViewModels;
 
 /// <summary>
@@ -38,7 +41,8 @@ public sealed class GroupHeadingRow(JobGroupKind kind, string heading) : FlyoutR
 
 /// <summary>
 /// A job card: the session strip, then the job row with its tile, command, chip, action, detail
-/// line, time and edge bar.
+/// line, time and edge bar. The project name and the command may be links (<see cref="Links"/>),
+/// and a link that fails shows a note in place of the detail line.
 /// </summary>
 public sealed class JobCardRow : FlyoutRow
 {
@@ -49,6 +53,13 @@ public sealed class JobCardRow : FlyoutRow
     private string _gaps;
     private string _command;
     private JobCard _card;
+    private LinkRow _linkRow;
+    private IReadOnlyList<HostProcess> _hostChain;
+    private bool _cwdOpenable;
+    private bool _appGone;
+    private string? _appName;
+    private string _note = "";
+    private int _noteToken;
 
     public JobCardRow(JobItem job)
     {
@@ -61,6 +72,9 @@ public sealed class JobCardRow : FlyoutRow
         _gaps = job.Session.Gaps;
         _command = job.Command;
         _card = job.Card;
+        _linkRow = job.LinkRow;
+        _hostChain = job.HostChain;
+        _cwdOpenable = job.Session.CwdOpenable;
     }
 
     public long LeaseId { get; }
@@ -106,6 +120,48 @@ public sealed class JobCardRow : FlyoutRow
         get => _command;
         private set => Set(ref _command, value);
     }
+
+    /// <summary>
+    /// The holder and its running ancestors, nearest first; empty unless the row is a live
+    /// running job. Read on a click, so it raises no change.
+    /// </summary>
+    public IReadOnlyList<HostProcess> HostChain => _hostChain;
+
+    /// <summary>
+    /// Which of the card's two texts are links.
+    /// </summary>
+    public JobLinks Links => JobLinks.For(_linkRow, _hostChain, _cwdOpenable, _appGone);
+
+    public bool CommandIsLink => Links.Command;
+
+    public bool FolderIsLink => Links.Folder;
+
+    /// <summary>
+    /// The host app's display name once the tray has looked it up, or <c>null</c>.
+    /// </summary>
+    public string? AppName => _appName;
+
+    /// <summary>
+    /// The command's action, for its tooltip's second line, its menu item and Narrator.
+    /// </summary>
+    public string ShowText => LinkText.Show(_appName);
+
+    /// <summary>
+    /// The command's description for Narrator: its action while it is a link.
+    /// </summary>
+    public string CommandHelp => CommandIsLink ? ShowText : "";
+
+    /// <summary>
+    /// The project name's description for Narrator: the action and the path while it is a link.
+    /// </summary>
+    public string ProjectHelp => FolderIsLink ? LinkText.OpenFolderHelp(_projectPath) : "";
+
+    /// <summary>
+    /// A failed link's note, shown in place of the detail line, or empty.
+    /// </summary>
+    public string Note => _note;
+
+    public bool HasNote => _note.Length > 0;
 
     /// <summary>
     /// The job row. Bindings read its members through the properties below, which raise a change
@@ -190,13 +246,91 @@ public sealed class JobCardRow : FlyoutRow
     public override void Update(FlyoutRow fresh)
     {
         var card = (JobCardRow)fresh;
+        var links = Links;
+        var projectHelp = ProjectHelp;
         ShortId = card.ShortId;
         Project = card.Project;
         ProjectPath = card.ProjectPath;
         Usage = card.Usage;
         Gaps = card.Gaps;
         Command = card.Command;
+        _linkRow = card._linkRow;
+        _hostChain = card._hostChain;
+        _cwdOpenable = card._cwdOpenable;
+        // The update after a click that found the app gone says again whether it runs.
+        _appGone = false;
+        RaiseLinks(links, projectHelp);
         UpdateCard(card._card);
+    }
+
+    /// <summary>
+    /// Records the host app's display name, which the card keeps until it leaves.
+    /// </summary>
+    public void SetAppName(string? name)
+    {
+        if (name is null || name == _appName)
+        {
+            return;
+        }
+
+        _appName = name;
+        Raise(nameof(AppName));
+        Raise(nameof(ShowText));
+        Raise(nameof(CommandHelp));
+    }
+
+    /// <summary>
+    /// Shows a failed link's note in place of the detail line. After
+    /// <see cref="BringOutcome.Gone"/> the command turns plain before the next update.
+    /// </summary>
+    /// <returns>The token that clears this note, and no later one.</returns>
+    public int ShowNote(string note, bool appGone = false)
+    {
+        if (appGone && !_appGone)
+        {
+            var links = Links;
+            var projectHelp = ProjectHelp;
+            _appGone = true;
+            RaiseLinks(links, projectHelp);
+        }
+
+        SetNote(note);
+        return ++_noteToken;
+    }
+
+    /// <summary>
+    /// Brings the detail line back, unless a later note replaced the one
+    /// <paramref name="token"/> belongs to.
+    /// </summary>
+    public void ClearNote(int token)
+    {
+        if (token == _noteToken)
+        {
+            SetNote("");
+        }
+    }
+
+    private void SetNote(string note)
+    {
+        var had = HasNote;
+        if (Set(ref _note, note, nameof(Note)) && had != HasNote)
+        {
+            Raise(nameof(HasNote));
+        }
+    }
+
+    private void RaiseLinks(JobLinks before, string projectHelpBefore)
+    {
+        var now = Links;
+        if (now.Command != before.Command)
+        {
+            Raise(nameof(CommandIsLink));
+            Raise(nameof(CommandHelp));
+        }
+
+        Changed(now.Folder != before.Folder, nameof(FolderIsLink));
+        Changed(ProjectHelp != projectHelpBefore, nameof(ProjectHelp));
+        Changed(now != before, nameof(Links));
     }
 
     private void UpdateCard(JobCard fresh)

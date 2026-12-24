@@ -1,5 +1,6 @@
 using Allot.Tray.Core.Contract;
 using Allot.Tray.Core.Daemon;
+using Allot.Tray.Core.Links;
 
 namespace Allot.Tray.Core.ViewModels;
 
@@ -60,12 +61,16 @@ public sealed record HeaderViewModel(HeaderGlyph Glyph, string Summary);
 /// <param name="Usage">Live session usage, or empty when the session is not registered.</param>
 /// <param name="Gaps">Why the usage may miss load (<see cref="Format.Gaps"/>), or empty when the
 /// measurement is complete.</param>
+/// <param name="CwdOpenable">The path is whole and may be opened: the session's
+/// <c>cwd_openable</c>, or a finished run's. A lease's own cwd carries no such flag, so a strip
+/// that falls back to it is never openable.</param>
 public sealed record SessionStrip(
     string ShortId,
     string Project,
     string ProjectPath,
     string Usage,
-    string Gaps = "");
+    string Gaps = "",
+    bool CwdOpenable = false);
 
 /// <summary>
 /// One card. Exactly one of <paramref name="Active"/>, <paramref name="Queued"/> and
@@ -80,6 +85,8 @@ public sealed record SessionStrip(
 /// <param name="Card">The job row's text and state at the snapshot's moment.</param>
 /// <param name="Ending">Stopped or removed in this flyout and still showing its final state,
 /// or a finished benchmark; it no longer counts in the summary.</param>
+/// <param name="LinkRow">What kind of row its links follow: a live running job, a queued
+/// request, or a run that is over (ended, finished, or last known state).</param>
 public sealed record JobItem(
     long Id,
     string Command,
@@ -88,7 +95,16 @@ public sealed record JobItem(
     QueuedJob? Queued,
     RecentRun? Finished,
     JobCard Card,
-    bool Ending);
+    bool Ending,
+    LinkRow LinkRow = LinkRow.Recent)
+{
+    /// <summary>
+    /// The holder and its running ancestors, for bringing the host app forward; empty unless
+    /// the row is a live running job.
+    /// </summary>
+    public IReadOnlyList<HostProcess> HostChain =>
+        LinkRow == LinkRow.Active ? Active?.HostChain ?? [] : [];
+}
 
 public sealed record JobGroup(JobGroupKind Kind, string Heading, IReadOnlyList<JobItem> Jobs);
 
@@ -231,7 +247,7 @@ public sealed record FlyoutSnapshot(
         foreach (var job in active)
         {
             var lease = job.Lease;
-            var strip = Strip(lease.Holder.Session, lease.Cwd, sessions, alsoRunning: false);
+            var strip = Strip(lease.Holder.Session, lease.Cwd, false, sessions, alsoRunning: false);
             var card = JobCard.ForActive(
                 job,
                 now,
@@ -239,7 +255,10 @@ public sealed record FlyoutSnapshot(
                 StopOf(lease),
                 answers.GetValueOrDefault(lease.Id));
             var ending = Ending(lease);
-            var item = new JobItem(lease.Id, lease.Label, strip, job, null, null, card, ending);
+            // Last known state may be stale, and an ended job no longer runs in its app.
+            var linkRow = lastKnown || card.IsEnded ? LinkRow.Recent : LinkRow.Active;
+            var item = new JobItem(
+                lease.Id, lease.Label, strip, job, null, null, card, ending, linkRow);
             (IsBenchmark(lease) ? benchmark : running).Add(item);
         }
 
@@ -247,7 +266,7 @@ public sealed record FlyoutSnapshot(
         {
             var lease = job.Lease;
             var alsoRunning = runningSessions.Contains(lease.Holder.Session);
-            var strip = Strip(lease.Holder.Session, lease.Cwd, sessions, alsoRunning);
+            var strip = Strip(lease.Holder.Session, lease.Cwd, false, sessions, alsoRunning);
             var afterBenchmark = benchmarkAhead && !IsBenchmark(lease);
             var card = JobCard.ForQueued(
                 job,
@@ -257,7 +276,9 @@ public sealed record FlyoutSnapshot(
                 StopOf(lease),
                 othersActive);
             var ending = Ending(lease);
-            var item = new JobItem(lease.Id, lease.Label, strip, null, job, null, card, ending);
+            var linkRow = card.IsEnded ? LinkRow.Recent : LinkRow.Queued;
+            var item = new JobItem(
+                lease.Id, lease.Label, strip, null, job, null, card, ending, linkRow);
             (IsBenchmark(lease) ? benchmark : waiting).Add(item);
             benchmarkAhead |= IsBenchmark(lease) && !ending;
         }
@@ -437,7 +458,8 @@ public sealed record FlyoutSnapshot(
                 continue;
             }
 
-            var strip = Strip(run.Session ?? "", run.Cwd, sessions, alsoRunning: false);
+            var strip = Strip(
+                run.Session ?? "", run.Cwd, run.CwdOpenable, sessions, alsoRunning: false);
             var card = JobCard.ForFinished(run, noise);
             yield return new JobItem(id, run.Command, strip, null, null, run, card, true);
         }
@@ -482,15 +504,19 @@ public sealed record FlyoutSnapshot(
     private static SessionStrip Strip(
         string key,
         string jobCwd,
+        bool jobCwdOpenable,
         Dictionary<string, UiSession> sessions,
         bool alsoRunning)
     {
         var session = sessions.GetValueOrDefault(key);
-        var cwd = string.IsNullOrEmpty(session?.Cwd) ? jobCwd : session.Cwd;
+        var (cwd, openable) = session is { Cwd: { Length: > 0 } own }
+            ? (own, session.CwdOpenable)
+            : (jobCwd, jobCwdOpenable);
         var usage = alsoRunning ? "also running"
             : session is null ? ""
             : Format.Usage(session.Usage);
         var gaps = session is null ? "" : Format.Gaps(session.Gaps);
-        return new SessionStrip(Format.ShortId(key), Format.Project(cwd), cwd, usage, gaps);
+        return new SessionStrip(
+            Format.ShortId(key), Format.Project(cwd), cwd, usage, gaps, openable);
     }
 }

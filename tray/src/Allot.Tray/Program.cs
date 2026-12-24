@@ -35,8 +35,9 @@ public static class Program
         }
 
 #if DEBUG
-        // A Debug build showing a handoff scenario runs beside the real tray app.
-        if (DebugScenario.Name is null && RedirectToRunningInstance())
+        // A Debug build showing a handoff scenario, or started with --beside, runs beside the
+        // real tray app.
+        if (!DebugScenario.RunsBeside && RedirectToRunningInstance())
         {
             return;
         }

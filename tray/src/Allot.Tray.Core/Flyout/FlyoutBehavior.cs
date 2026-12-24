@@ -100,6 +100,25 @@ public sealed class FlyoutBehavior(TimeSpan toggleDebounce)
         return true;
     }
 
+    /// <summary>
+    /// A job card's link or menu item acted. The flyout closes once the app is in front or the
+    /// folder opened, unless Stay open (and so Pin) keeps it; it stays open on failure so the
+    /// card's note shows.
+    /// </summary>
+    /// <param name="succeeded">The app came forward, or the folder opened.</param>
+    /// <returns>True when the flyout should hide.</returns>
+    public bool LinkActed(bool succeeded)
+    {
+        if (!succeeded || !IsOpen || StayOpen)
+        {
+            return false;
+        }
+
+        IsOpen = false;
+        MenuOpen = false;
+        return true;
+    }
+
     public void SetStayOpen(bool on)
     {
         StayOpen = on;

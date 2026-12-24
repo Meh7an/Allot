@@ -1,6 +1,3 @@
-using System.ComponentModel;
-using System.Diagnostics;
-
 namespace Allot.Tray;
 
 /// <summary>
@@ -17,14 +14,13 @@ internal static class LogFolder
         try
         {
             _ = Directory.CreateDirectory(directory);
-            using var explorer = Process.Start(
-                new ProcessStartInfo("explorer.exe") { ArgumentList = { directory } });
         }
-        catch (Exception error) when (error is IOException
-            or UnauthorizedAccessException
-            or Win32Exception)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             AppLog.Write($"opening {directory} failed: {error.Message}");
+            return;
         }
+
+        _ = Explorer.Open(directory);
     }
 }

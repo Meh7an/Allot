@@ -53,8 +53,9 @@ public sealed partial class App : Application
     private ServiceStatus _status = ServiceStatus.Starting;
     private UiState? _state;
 #if DEBUG
-    // A scenario instance runs beside the real one, which owns the toast registration.
-    private readonly bool _toasts = DebugScenario.Name is null;
+    // A scenario or beside instance runs beside the real one, which owns the toast
+    // registration.
+    private readonly bool _toasts = !DebugScenario.RunsBeside;
 #else
     private readonly bool _toasts = true;
 #endif
@@ -281,6 +282,12 @@ public sealed partial class App : Application
 
     private void Apply(PollResult result)
     {
+#if DEBUG
+        if (DebugScenario.Beside)
+        {
+            BesideShim.Fill(result.State);
+        }
+#endif
         Apply(result.Status, result.State, result.State ?? _poller?.LastKnown);
         ShowToasts(result);
     }
@@ -341,7 +348,30 @@ public sealed partial class App : Application
         }
     }
 
-    private void StartUpdate() => _ = _updates?.StartAsync(_stopping.Token);
+    private void StartUpdate()
+    {
+#if DEBUG
+        if (Beside("update"))
+        {
+            return;
+        }
+#endif
+        _ = _updates?.StartAsync(_stopping.Token);
+    }
+
+#if DEBUG
+    // A beside instance leaves the installed tray app's service, autostart entry and install
+    // alone; the log says what it skipped.
+    private static bool Beside(string action)
+    {
+        if (DebugScenario.Beside)
+        {
+            AppLog.Write($"beside: {action} skipped");
+        }
+
+        return DebugScenario.Beside;
+    }
+#endif
 
     private void DisplayToast(ToastMessage toast)
     {
@@ -449,6 +479,11 @@ public sealed partial class App : Application
             StartScenarioService();
             return;
         }
+
+        if (Beside("start service"))
+        {
+            return;
+        }
 #endif
         _service?.Start();
     }
@@ -490,6 +525,12 @@ public sealed partial class App : Application
 
     private void SetLaunchAtLogon(bool on)
     {
+#if DEBUG
+        if (Beside("launch at logon"))
+        {
+            return;
+        }
+#endif
         try
         {
             _autostart?.Set(on);
@@ -532,12 +573,12 @@ public sealed partial class App : Application
         }
     }
 
-    // A Debug scenario keeps its own settings, so trying toggles there leaves the real tray
-    // app's tray.json alone.
+    // A Debug scenario or beside instance keeps its own settings, so trying toggles there
+    // leaves the real tray app's tray.json alone.
     private static string SettingsFile(DataDirectory data)
     {
 #if DEBUG
-        if (DebugScenario.Name is not null)
+        if (DebugScenario.RunsBeside)
         {
             return Path.Combine(data.Root, "tray-scenario.json");
         }
@@ -841,6 +882,11 @@ public sealed partial class App : Application
 
             return;
         }
+
+        if (Beside("service item"))
+        {
+            return;
+        }
 #endif
         _tray?.RunServiceItem();
     }
@@ -887,6 +933,11 @@ public sealed partial class App : Application
     private static string? SettingsBlocked()
     {
 #if DEBUG
+        if (DebugScenario.Beside)
+        {
+            return "Settings (in the installed tray app)";
+        }
+
         return DebugScenario.Name is not null && DebugScenario.UsesRealHome()
             ? "Settings (needs a test USERPROFILE)"
             : null;

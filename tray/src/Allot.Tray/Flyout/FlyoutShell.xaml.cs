@@ -1,9 +1,12 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 using Allot.Tray.Core.Contract;
+using Allot.Tray.Core.Links;
 using Allot.Tray.Core.ViewModels;
+using Allot.Tray.Links;
 
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
@@ -15,6 +18,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using Windows.System;
 using Windows.UI.Text;
@@ -64,6 +68,9 @@ public sealed partial class FlyoutShell : UserControl, IFlyoutContent
 
     // The Resources card's running expand or collapse, if any.
     private Storyboard? _resourcesStoryboard;
+
+    // The card whose right-click menu is open: its items' clicks act on it.
+    private JobCardRow? _menuRow;
 
     public FlyoutShell(FlyoutWindow window, FlyoutModel model, Action openLogs)
     {
@@ -752,6 +759,138 @@ public sealed partial class FlyoutShell : UserControl, IFlyoutContent
         if (RowOf(sender) is { } row)
         {
             RemovePressed?.Invoke(row.LeaseId);
+        }
+    }
+
+    private void OnCommandLinkClick(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is { } row)
+        {
+            ShowApp(row);
+        }
+    }
+
+    private void OnProjectLinkClick(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is { } row)
+        {
+            OpenFolder(row);
+        }
+    }
+
+    // The tooltip and Narrator name the app as soon as the command is hovered or focused.
+    private void OnCommandLinkPointerEntered(object sender, PointerRoutedEventArgs e) =>
+        LookUpAppName(RowOf(sender));
+
+    private void OnCommandLinkFocused(object sender, RoutedEventArgs e) =>
+        LookUpAppName(RowOf(sender));
+
+    private void OnCardMenuOpening(object? sender, object e)
+    {
+        _menuRow = (sender as MenuFlyout)?.Target?.DataContext as JobCardRow;
+        LookUpAppName(_menuRow);
+    }
+
+    private void OnCardMenuOpened(object? sender, object e) => _window.SetMenuOpen(true);
+
+    private void OnCardMenuClosed(object? sender, object e) => _window.SetMenuOpen(false);
+
+    private void OnShowAppItemClick(object sender, RoutedEventArgs e)
+    {
+        if (_menuRow is { CommandIsLink: true } row)
+        {
+            ShowApp(row);
+        }
+    }
+
+    private void OnOpenFolderItemClick(object sender, RoutedEventArgs e)
+    {
+        if (_menuRow is { FolderIsLink: true } row)
+        {
+            OpenFolder(row);
+        }
+    }
+
+    private void OnCopyCommandItemClick(object sender, RoutedEventArgs e)
+    {
+        if (_menuRow is { } row)
+        {
+            Copy(row.Command);
+        }
+    }
+
+    private void OnCopyFolderItemClick(object sender, RoutedEventArgs e)
+    {
+        if (_menuRow is { FolderIsLink: true } row)
+        {
+            Copy(row.ProjectPath);
+        }
+    }
+
+    private static void LookUpAppName(JobCardRow? row)
+    {
+        if (row is { CommandIsLink: true, AppName: null })
+        {
+            row.SetAppName(HostApps.NameOf(row.HostChain, row.ProjectPath));
+        }
+    }
+
+    /// <summary>
+    /// Brings the job's host app forward, in this click handler: only the process that got the
+    /// click may take the foreground. The flyout closes once the app is in front.
+    /// </summary>
+    private void ShowApp(JobCardRow row)
+    {
+        var (outcome, name) = HostApps.Bring(row.HostChain, row.ProjectPath);
+        row.SetAppName(name);
+        if (outcome == BringOutcome.Shown)
+        {
+            _window.LinkActed(true);
+            return;
+        }
+
+        Fail(row, LinkText.Note(outcome, row.AppName), outcome == BringOutcome.Gone);
+    }
+
+    private void OpenFolder(JobCardRow row)
+    {
+        var outcome = ProjectFolder.Open(row.ProjectPath);
+        if (outcome == FolderOutcome.Opened)
+        {
+            _window.LinkActed(true);
+            return;
+        }
+
+        Fail(row, LinkText.Note(outcome, row.Project), appGone: false);
+    }
+
+    // The flyout stays open so the note shows; Narrator hears it once.
+    private void Fail(JobCardRow row, string note, bool appGone)
+    {
+        var token = row.ShowNote(note, appGone);
+        Model.Announce(note);
+        _window.LinkActed(false);
+        _ = ClearNoteLaterAsync(row, token);
+    }
+
+    private static async Task ClearNoteLaterAsync(JobCardRow row, int token)
+    {
+        await Task.Delay(LinkText.NoteDuration).ConfigureAwait(true);
+        row.ClearNote(token);
+    }
+
+    // Another app holding the clipboard open makes this throw; the copy is then lost.
+    private static void Copy(string text)
+    {
+        var package = new DataPackage();
+        package.SetText(text);
+        try
+        {
+            Clipboard.SetContent(package);
+        }
+        catch (COMException error)
+        {
+            AppLog.Write($"copying to the clipboard failed: {error.Message}");
         }
     }
 

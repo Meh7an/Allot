@@ -225,6 +225,17 @@ public sealed unsafe partial class FlyoutWindow : Window
         ApplyModes();
     }
 
+    /// <summary>
+    /// A job card's link or menu item acted: hides the flyout on success unless it is kept open.
+    /// </summary>
+    public void LinkActed(bool succeeded)
+    {
+        if (_behavior.LinkActed(succeeded))
+        {
+            Hide();
+        }
+    }
+
     public void SetMenuOpen(bool open)
     {
         _behavior.MenuOpen = open;

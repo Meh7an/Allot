@@ -147,6 +147,37 @@
         </StackPanel>
       </DataTemplate>
 
+      <!--
+        A job card's link: the subtle button fill behind the text on hover, focus and press, its
+        hit area 4 px wider each side and 2 px taller (1 px in the strip), drawn with a negative
+        margin so nothing moves. The text keeps its own style.
+      -->
+      <Style x:Key="AllotLinkButtonStyle" TargetType="local:LinkButton" BasedOn="{StaticResource DefaultButtonStyle}">
+        <Setter Property="Padding" Value="4,2,4,2" />
+        <Setter Property="Margin" Value="-4,-2,-4,-2" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="CornerRadius" Value="{StaticResource AllotControlCornerRadius}" />
+      </Style>
+      <Style x:Key="AllotStripLinkButtonStyle" TargetType="local:LinkButton" BasedOn="{StaticResource AllotLinkButtonStyle}">
+        <Setter Property="Padding" Value="4,1,4,1" />
+        <Setter Property="Margin" Value="-4,-1,-4,-1" />
+      </Style>
+      <!-- The strip's project name with no colour of its own, so it takes the link's muted rest and full hover colour. -->
+      <Style x:Key="AllotStripLinkTextStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource AllotTextFontFamily}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="LineHeight" Value="16" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+      </Style>
+      <Style x:Key="AllotTipActionStyle" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+      </Style>
+
       <Style x:Key="AllotChipTextStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource AllotTextFontFamily}" />
         <Setter Property="FontSize" Value="11" />
@@ -159,6 +190,41 @@
           BorderBrush="{ThemeResource AllotCardBorderBrush}"
           BorderThickness="1"
           CornerRadius="{StaticResource AllotCardCornerRadius}">
+          <!-- Right-click, Shift+F10 or the menu key anywhere on the card; unavailable items grey out in place. -->
+          <Border.ContextFlyout>
+            <MenuFlyout Opening="OnCardMenuOpening" Opened="OnCardMenuOpened" Closed="OnCardMenuClosed">
+              <MenuFlyoutItem
+                Text="{x:Bind ShowText, Mode=OneWay}"
+                IsEnabled="{x:Bind CommandIsLink, Mode=OneWay}"
+                Click="OnShowAppItemClick">
+                <MenuFlyoutItem.Icon>
+                  <FontIcon Glyph="&#xE8A7;" />
+                </MenuFlyoutItem.Icon>
+              </MenuFlyoutItem>
+              <MenuFlyoutItem
+                Text="Open in File Explorer"
+                IsEnabled="{x:Bind FolderIsLink, Mode=OneWay}"
+                Click="OnOpenFolderItemClick">
+                <MenuFlyoutItem.Icon>
+                  <FontIcon Glyph="&#xE838;" />
+                </MenuFlyoutItem.Icon>
+              </MenuFlyoutItem>
+              <MenuFlyoutSeparator />
+              <MenuFlyoutItem Text="Copy command" Click="OnCopyCommandItemClick">
+                <MenuFlyoutItem.Icon>
+                  <FontIcon Glyph="&#xE8C8;" />
+                </MenuFlyoutItem.Icon>
+              </MenuFlyoutItem>
+              <MenuFlyoutItem
+                Text="Copy folder path"
+                IsEnabled="{x:Bind FolderIsLink, Mode=OneWay}"
+                Click="OnCopyFolderItemClick">
+                <MenuFlyoutItem.Icon>
+                  <FontIcon Glyph="&#xE8C8;" />
+                </MenuFlyoutItem.Icon>
+              </MenuFlyoutItem>
+            </MenuFlyout>
+          </Border.ContextFlyout>
           <StackPanel>
             <!-- Session strip; its radius sits inside the card's 1 px border. -->
             <Border
@@ -177,13 +243,34 @@
                   VerticalAlignment="Center"
                   Style="{StaticResource AllotSessionIdTextStyle}"
                   Text="{x:Bind ShortId, Mode=OneWay}" />
+                <!-- The project name: plain text, or a link that opens the folder. -->
                 <TextBlock
                   Grid.Column="1"
                   VerticalAlignment="Center"
                   Style="{StaticResource AllotDetailTextStyle}"
                   Foreground="{ThemeResource AllotTextStripBrush}"
                   Text="{x:Bind Project, Mode=OneWay}"
-                  ToolTipService.ToolTip="{x:Bind ProjectPath, Mode=OneWay}" />
+                  ToolTipService.ToolTip="{x:Bind ProjectPath, Mode=OneWay}"
+                  Visibility="{x:Bind local:FlyoutShell.Hides(FolderIsLink), Mode=OneWay}" />
+                <!-- Muted at rest; the flyout's button hover resources give it full colour on hover. -->
+                <local:LinkButton
+                  Grid.Column="1"
+                  Style="{StaticResource AllotStripLinkButtonStyle}"
+                  Foreground="{ThemeResource AllotTextStripBrush}"
+                  AutomationProperties.Name="{x:Bind Project, Mode=OneWay}"
+                  AutomationProperties.HelpText="{x:Bind ProjectHelp, Mode=OneWay}"
+                  Click="OnProjectLinkClick"
+                  Visibility="{x:Bind FolderIsLink, Mode=OneWay}">
+                  <ToolTipService.ToolTip>
+                    <ToolTip>
+                      <StackPanel>
+                        <TextBlock TextWrapping="Wrap" Text="{x:Bind ProjectPath, Mode=OneWay}" />
+                        <TextBlock Style="{StaticResource AllotTipActionStyle}" Text="Open in File Explorer" />
+                      </StackPanel>
+                    </ToolTip>
+                  </ToolTipService.ToolTip>
+                  <TextBlock Style="{StaticResource AllotStripLinkTextStyle}" Text="{x:Bind Project, Mode=OneWay}" />
+                </local:LinkButton>
                 <StackPanel
                   Grid.Column="2"
                   VerticalAlignment="Center"
@@ -227,6 +314,7 @@
                     Text="{x:Bind Tile, Mode=OneWay}"
                     IsQueued="{x:Bind IsQueued, Mode=OneWay}"
                     ExePath="{x:Bind ExePath, Mode=OneWay}" />
+                  <!-- The command: plain text, or a link that brings its host app forward. -->
                   <TextBlock
                     Grid.Column="1"
                     VerticalAlignment="Center"
@@ -234,7 +322,34 @@
                     Opacity="{x:Bind local:FlyoutShell.Ended(IsEnded), Mode=OneWay}"
                     TextDecorations="{x:Bind local:FlyoutShell.StruckThrough(IsStruck), Mode=OneWay}"
                     Text="{x:Bind Command, Mode=OneWay}"
-                    ToolTipService.ToolTip="{x:Bind Command, Mode=OneWay}" />
+                    ToolTipService.ToolTip="{x:Bind Command, Mode=OneWay}"
+                    Visibility="{x:Bind local:FlyoutShell.Hides(CommandIsLink), Mode=OneWay}" />
+                  <local:LinkButton
+                    Grid.Column="1"
+                    Style="{StaticResource AllotLinkButtonStyle}"
+                    Opacity="{x:Bind local:FlyoutShell.Ended(IsEnded), Mode=OneWay}"
+                    AutomationProperties.Name="{x:Bind Command, Mode=OneWay}"
+                    AutomationProperties.HelpText="{x:Bind CommandHelp, Mode=OneWay}"
+                    Click="OnCommandLinkClick"
+                    GotFocus="OnCommandLinkFocused"
+                    PointerEntered="OnCommandLinkPointerEntered"
+                    Visibility="{x:Bind CommandIsLink, Mode=OneWay}">
+                    <ToolTipService.ToolTip>
+                      <ToolTip>
+                        <StackPanel>
+                          <TextBlock
+                            FontFamily="{StaticResource AllotMonoFontFamily}"
+                            TextWrapping="Wrap"
+                            Text="{x:Bind Command, Mode=OneWay}" />
+                          <TextBlock Style="{StaticResource AllotTipActionStyle}" Text="{x:Bind ShowText, Mode=OneWay}" />
+                        </StackPanel>
+                      </ToolTip>
+                    </ToolTipService.ToolTip>
+                    <TextBlock
+                      Style="{StaticResource AllotCommandTextStyle}"
+                      TextDecorations="{x:Bind local:FlyoutShell.StruckThrough(IsStruck), Mode=OneWay}"
+                      Text="{x:Bind Command, Mode=OneWay}" />
+                  </local:LinkButton>
 
                   <!-- Class chip, or the solid Benchmark chip with its timer glyph, then the Auto chip of an automatic lease. -->
                   <StackPanel
@@ -393,7 +508,10 @@
                   Detail line, inset to align with the command. A benchmark's status line leads
                   with a 14 px icon and wraps instead of truncating.
                 -->
-                <Grid Margin="28,0,8,0" ColumnSpacing="6">
+                <Grid
+                  Margin="28,0,8,0"
+                  ColumnSpacing="6"
+                  Visibility="{x:Bind local:FlyoutShell.Hides(HasNote), Mode=OneWay}">
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
@@ -450,6 +568,29 @@
                     Foreground="{ThemeResource AllotWaitingBrush}"
                     Text="{x:Bind Time, Mode=OneWay}"
                     Visibility="{x:Bind TimeIsWarning, Mode=OneWay}" />
+                </Grid>
+                <!-- A failed link's note takes the detail line's place for 4 s. -->
+                <Grid
+                  Margin="28,0,8,0"
+                  ColumnSpacing="6"
+                  Visibility="{x:Bind HasNote, Mode=OneWay}">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock
+                    Margin="0,1,0,0"
+                    VerticalAlignment="Top"
+                    Style="{StaticResource AllotInlineIconStyle}"
+                    FontFamily="{StaticResource AllotSystemIconFontFamily}"
+                    FontSize="13"
+                    Foreground="{ThemeResource AllotWaitingBrush}"
+                    Text="{StaticResource AllotWarningGlyph}" />
+                  <TextBlock
+                    Grid.Column="1"
+                    Style="{StaticResource AllotDetailTextStyle}"
+                    Text="{x:Bind Note, Mode=OneWay}"
+                    ToolTipService.ToolTip="{x:Bind local:FlyoutShell.Tip(Note), Mode=OneWay}" />
                 </Grid>
 
                 <!-- The answer strip: More, Keep and Pin, until the run is held. -->

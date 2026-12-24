@@ -32,6 +32,21 @@ internal static class DebugScenario
         Find(Environment.GetCommandLineArgs(), "--settings");
 
     /// <summary>
+    /// <c>allot-tray.exe --beside</c> in a Debug build polls the real allotd beside the
+    /// installed tray app, for trying flyout changes on live jobs without replacing it. Like a
+    /// scenario instance it has no single-instance key, no toasts and its own tray settings;
+    /// it starts, stops and updates nothing, and opens no Settings or autostart entry. Kill,
+    /// Remove and the resize answers stay real.
+    /// </summary>
+    public static bool Beside { get; } =
+        Name is null && Environment.GetCommandLineArgs().Contains("--beside");
+
+    /// <summary>
+    /// A scenario or beside instance: another tray app may own the single-instance key.
+    /// </summary>
+    public static bool RunsBeside => Name is not null || Beside;
+
+    /// <summary>
     /// Whether USERPROFILE is the user's own profile folder, as Windows records it, so the
     /// scenario instance would reach the real ~/.allot. Unknown counts as real.
     /// </summary>
