@@ -34,6 +34,7 @@ export const SHARED_MODULES = [
   "indicator-status",
   "job-answers",
   "job-card",
+  "job-links",
   "job-stops",
   "live-text",
   "notification-rules",

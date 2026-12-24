@@ -1,0 +1,368 @@
+{
+  "folder_names": [
+    { "path": "/home/user/projects/alpha", "name": "alpha" },
+    { "path": "/home/user/projects/alpha/", "name": "alpha" },
+    { "path": "C:\\Users\\user\\Projects\\alpha", "name": "alpha" },
+    { "path": "C:\\Users\\user\\Projects\\alpha\\", "name": "alpha" },
+    { "path": "alpha", "name": "alpha" },
+    { "path": "/", "name": "" },
+    { "path": "", "name": "" }
+  ],
+  "titles": [
+    { "title": "user@host: ~/projects/alpha", "folder": "alpha", "hit": true },
+    { "title": "alpha : bash — Konsole", "folder": "alpha", "hit": true },
+    { "title": "main.rs - alpha - Visual Studio Code", "folder": "alpha", "hit": true },
+    { "title": "C:\\Users\\user\\Projects\\alpha", "folder": "alpha", "hit": true },
+    { "title": "user@host: ~/projects/Alpha", "folder": "alpha", "hit": true },
+    { "title": "alpha", "folder": "alpha", "hit": true },
+    { "title": "[alpha] (main)", "folder": "alpha", "hit": true },
+    { "title": "README.md - my-app - Visual Studio Code", "folder": "my-app", "hit": true },
+    { "title": "README.md - my-app - Visual Studio Code", "folder": "app", "hit": true },
+    { "title": "rapid-notes : bash — Konsole", "folder": "api", "hit": false },
+    { "title": "user@host: ~/projects/alphabet", "folder": "alpha", "hit": false },
+    { "title": "user@host: ~/projects/alpha.old", "folder": "alpha", "hit": false },
+    { "title": "✳ Fix flaky test", "folder": "alpha", "hit": false },
+    { "title": "powershell", "folder": "alpha", "hit": false },
+    { "title": "alpha", "folder": "", "hit": false }
+  ],
+  "windows": [
+    {
+      "name": "Windows Terminal reached through the chain, explorer.exe above it",
+      "folder": "C:\\Users\\user\\Projects\\alpha",
+      "chain": [
+        { "pid": 18240, "start_time": 1792820000, "name": "claude.exe", "exe": null },
+        { "pid": 18112, "start_time": 1792819905, "name": "pwsh.exe", "exe": null },
+        { "pid": 9880, "start_time": 1792816400, "name": "WindowsTerminal.exe", "exe": null },
+        { "pid": 6412, "start_time": 1792733600, "name": "explorer.exe", "exe": null }
+      ],
+      "windows": [
+        { "pid": 6412, "title": "alpha - File Explorer" },
+        { "pid": 9880, "title": "powershell" }
+      ],
+      "expect": { "windows": 1 }
+    },
+    {
+      "name": "explorer.exe is never raised, even when it is the only window owner left",
+      "folder": "C:\\Users\\user\\Projects\\alpha",
+      "chain": [
+        { "pid": 18240, "start_time": 1792820000, "name": "claude.exe", "exe": null },
+        { "pid": 6412, "start_time": 1792733600, "name": "Explorer.EXE", "exe": null }
+      ],
+      "windows": [{ "pid": 6412, "title": "alpha - File Explorer" }],
+      "expect": { "windows": null }
+    },
+    {
+      "name": "two Windows Terminal windows titled by the shell: the most recent wins",
+      "folder": "C:\\Users\\user\\Projects\\alpha",
+      "chain": [
+        { "pid": 18240, "start_time": 1792820000, "name": "claude.exe", "exe": null },
+        { "pid": 18112, "start_time": 1792819905, "name": "pwsh.exe", "exe": null },
+        { "pid": 9880, "start_time": 1792816400, "name": "WindowsTerminal.exe", "exe": null }
+      ],
+      "windows": [
+        { "pid": 9880, "title": "powershell" },
+        { "pid": 9880, "title": "powershell" }
+      ],
+      "expect": { "windows": 0 }
+    },
+    {
+      "name": "the Claude desktop app's click-through overlay is skipped for its main window",
+      "folder": "C:\\Users\\user\\Projects\\alpha",
+      "chain": [
+        { "pid": 22016, "start_time": 1792820000, "name": "claude.exe", "exe": null },
+        { "pid": 21904, "start_time": 1792819960, "name": "claude.exe", "exe": null },
+        { "pid": 21880, "start_time": 1792819958, "name": "claude.exe", "exe": null }
+      ],
+      "windows": [
+        { "pid": 21880, "title": "Claude", "flags": ["no_activate"] },
+        { "pid": 21880, "title": "Claude" }
+      ],
+      "expect": { "windows": 1 }
+    },
+    {
+      "name": "hidden, owned, tool and cloaked windows are not eligible",
+      "folder": "C:\\Users\\user\\Projects\\alpha",
+      "chain": [
+        { "pid": 4100, "start_time": 1792820000, "name": "claude.exe", "exe": null },
+        { "pid": 4000, "start_time": 1792819000, "name": "Code.exe", "exe": null }
+      ],
+      "windows": [
+        { "pid": 4000, "title": "alpha", "flags": ["hidden"] },
+        { "pid": 4000, "title": "alpha", "flags": ["owned"] },
+        { "pid": 4000, "title": "alpha", "flags": ["tool"] },
+        { "pid": 4000, "title": "alpha", "flags": ["cloaked"] },
+        { "pid": 4000, "title": "README.md - beta - Visual Studio Code" },
+        { "pid": 4000, "title": "main.rs - alpha - Visual Studio Code" }
+      ],
+      "expect": { "windows": 5 }
+    },
+    {
+      "name": "a chain whose processes own only ineligible windows raises nothing",
+      "folder": "C:\\Users\\user\\Projects\\alpha",
+      "chain": [
+        { "pid": 22016, "start_time": 1792820000, "name": "claude.exe", "exe": null },
+        { "pid": 21880, "start_time": 1792819958, "name": "claude.exe", "exe": null }
+      ],
+      "windows": [{ "pid": 21880, "title": "Claude", "flags": ["no_activate", "tool"] }],
+      "expect": { "windows": null }
+    },
+    {
+      "name": "Ptyxis with three windows in one process: the prompt title picks",
+      "folder": "/home/user/projects/alpha",
+      "chain": [
+        { "pid": 1200, "start_time": 1792820000, "name": "claude", "exe": null },
+        { "pid": 1100, "start_time": 1792819900, "name": "bash", "exe": "/usr/bin/bash" },
+        { "pid": 1050, "start_time": 1792819800, "name": "ptyxis-agent", "exe": null },
+        { "pid": 1000, "start_time": 1792819700, "name": "ptyxis", "exe": "/usr/bin/ptyxis" },
+        { "pid": 900, "start_time": 1792810000, "name": "systemd", "exe": null }
+      ],
+      "windows": [
+        { "pid": 1000, "title": "user@host: ~/projects/beta" },
+        { "pid": 1000, "title": "user@host: ~/projects/alpha" },
+        { "pid": 1000, "title": "user@host: ~" }
+      ],
+      "expect": { "windows": 1, "linux": 1 }
+    },
+    {
+      "name": "Claude Code titles name no folder: the most recent window wins (known miss)",
+      "folder": "/home/user/projects/alpha",
+      "chain": [
+        { "pid": 1200, "start_time": 1792820000, "name": "claude", "exe": null },
+        { "pid": 1100, "start_time": 1792819900, "name": "bash", "exe": "/usr/bin/bash" },
+        { "pid": 1000, "start_time": 1792819700, "name": "ptyxis", "exe": "/usr/bin/ptyxis" }
+      ],
+      "windows": [
+        { "pid": 1000, "title": "✳ Review the docs" },
+        { "pid": 1000, "title": "✳ Fix flaky test" }
+      ],
+      "expect": { "windows": 0, "linux": 0 }
+    },
+    {
+      "name": "a short folder name does not hit inside a longer word",
+      "folder": "/home/user/src/api",
+      "chain": [
+        { "pid": 2200, "start_time": 1792820000, "name": "claude", "exe": null },
+        { "pid": 2100, "start_time": 1792819900, "name": "bash", "exe": "/usr/bin/bash" },
+        { "pid": 2000, "start_time": 1792819700, "name": "konsole", "exe": null }
+      ],
+      "windows": [
+        { "pid": 2000, "title": "rapid-notes : bash — Konsole" },
+        { "pid": 2000, "title": "api : bash — Konsole" }
+      ],
+      "expect": { "windows": 1, "linux": 1 }
+    },
+    {
+      "name": "VS Code titles carry the folder between dashes",
+      "folder": "/home/user/projects/alpha",
+      "chain": [
+        { "pid": 3200, "start_time": 1792820000, "name": "fish", "exe": null },
+        { "pid": 3000, "start_time": 1792819700, "name": "code", "exe": null }
+      ],
+      "windows": [
+        { "pid": 3000, "title": "README.md - beta - Visual Studio Code" },
+        { "pid": 3000, "title": "main.rs - alpha - Visual Studio Code" }
+      ],
+      "expect": { "windows": 1, "linux": 1 }
+    },
+    {
+      "name": "the nearest window owner wins over a farther one whose title hits",
+      "folder": "/home/user/projects/alpha",
+      "chain": [
+        { "pid": 3300, "start_time": 1792820000, "name": "bash", "exe": null },
+        { "pid": 3000, "start_time": 1792819700, "name": "code", "exe": null },
+        { "pid": 2100, "start_time": 1792819600, "name": "bash", "exe": null },
+        { "pid": 2000, "start_time": 1792819500, "name": "konsole", "exe": null }
+      ],
+      "windows": [
+        { "pid": 2000, "title": "alpha : bash — Konsole" },
+        { "pid": 3000, "title": "main.rs - beta - Visual Studio Code" }
+      ],
+      "expect": { "windows": 1, "linux": 1 }
+    },
+    {
+      "name": "windows of processes outside the chain are ignored",
+      "folder": "/home/user/projects/alpha",
+      "chain": [
+        { "pid": 1200, "start_time": 1792820000, "name": "claude", "exe": null },
+        { "pid": 1000, "start_time": 1792819700, "name": "ptyxis", "exe": null }
+      ],
+      "windows": [
+        { "pid": 5000, "title": "alpha : bash — Konsole" },
+        { "pid": 1000, "title": "user@host: ~/projects/beta" }
+      ],
+      "expect": { "windows": 1, "linux": 1 }
+    },
+    {
+      "name": "a chain with a gap still reaches the terminal server",
+      "folder": "/home/user/projects/alpha",
+      "chain": [
+        { "pid": 1300, "start_time": 1792820000, "name": "claude", "exe": null },
+        { "pid": 1250, "start_time": 1792810000, "name": "gnome-terminal-", "exe": null }
+      ],
+      "windows": [
+        { "pid": 1250, "title": "user@host: ~/projects/beta" },
+        { "pid": 1250, "title": "user@host: ~/projects/alpha" }
+      ],
+      "expect": { "windows": 1, "linux": 1 }
+    },
+    {
+      "name": "no folder name: the most recent window wins",
+      "folder": "",
+      "chain": [
+        { "pid": 1200, "start_time": 1792820000, "name": "claude", "exe": null },
+        { "pid": 1000, "start_time": 1792819700, "name": "ptyxis", "exe": null }
+      ],
+      "windows": [
+        { "pid": 1000, "title": "user@host: ~/projects/beta" },
+        { "pid": 1000, "title": "user@host: ~/projects/alpha" }
+      ],
+      "expect": { "windows": 0, "linux": 0 }
+    },
+    {
+      "name": "a job under tmux or SSH: no process in the chain owns a window",
+      "folder": "/home/user/projects/alpha",
+      "chain": [
+        { "pid": 7200, "start_time": 1792820000, "name": "claude", "exe": null },
+        { "pid": 7100, "start_time": 1792819900, "name": "tmux: server", "exe": null }
+      ],
+      "windows": [{ "pid": 1000, "title": "user@host: ~/projects/alpha" }],
+      "apps": [],
+      "expect": { "windows": null, "linux": null, "macos": null }
+    },
+    {
+      "name": "an empty chain raises nothing",
+      "folder": "/home/user/projects/alpha",
+      "chain": [],
+      "windows": [{ "pid": 1000, "title": "user@host: ~/projects/alpha" }],
+      "apps": [{ "pid": 1000, "regular": true, "bundle": true }],
+      "expect": { "windows": null, "linux": null, "macos": null }
+    },
+    {
+      "name": "Terminal: the walk passes the shells and login to the app",
+      "folder": "/Users/user/projects/alpha",
+      "chain": [
+        { "pid": 8010, "start_time": 1792820000, "name": "claude", "exe": null },
+        { "pid": 8000, "start_time": 1792819900, "name": "bash", "exe": "/bin/bash" },
+        { "pid": 7900, "start_time": 1792819800, "name": "fish", "exe": null },
+        { "pid": 7800, "start_time": 1792819700, "name": "login", "exe": "/usr/bin/login" },
+        { "pid": 700, "start_time": 1792810000, "name": "Terminal", "exe": null },
+        { "pid": 1, "start_time": 1792800000, "name": "launchd", "exe": "/sbin/launchd" }
+      ],
+      "apps": [
+        { "pid": 700, "regular": true, "bundle": true },
+        { "pid": 650, "regular": true, "bundle": true }
+      ],
+      "expect": { "macos": 700 }
+    },
+    {
+      "name": "iTerm2: iTermServer is not an app, iTerm2 is",
+      "folder": "/Users/user/projects/alpha",
+      "chain": [
+        { "pid": 8110, "start_time": 1792820000, "name": "claude", "exe": null },
+        { "pid": 8100, "start_time": 1792819900, "name": "bash", "exe": "/bin/bash" },
+        { "pid": 7600, "start_time": 1792819700, "name": "iTermServer-3.7.9", "exe": null },
+        { "pid": 750, "start_time": 1792810000, "name": "iTerm2", "exe": null },
+        { "pid": 1, "start_time": 1792800000, "name": "launchd", "exe": "/sbin/launchd" }
+      ],
+      "apps": [{ "pid": 750, "regular": true, "bundle": true }],
+      "expect": { "macos": 750 }
+    },
+    {
+      "name": "VS Code: the helper is not a regular app, Code is",
+      "folder": "/Users/user/projects/alpha",
+      "chain": [
+        { "pid": 8500, "start_time": 1792820000, "name": "fish", "exe": null },
+        { "pid": 8400, "start_time": 1792819700, "name": "Code Helper", "exe": null },
+        { "pid": 830, "start_time": 1792810000, "name": "Code", "exe": null }
+      ],
+      "apps": [
+        { "pid": 8400, "regular": false, "bundle": true },
+        { "pid": 830, "regular": true, "bundle": true }
+      ],
+      "expect": { "macos": 830 }
+    },
+    {
+      "name": "Claude desktop: claude and disclaimer are not apps, Claude is",
+      "folder": "/Users/user/projects/alpha",
+      "chain": [
+        { "pid": 9000, "start_time": 1792820000, "name": "claude", "exe": null },
+        { "pid": 8900, "start_time": 1792819900, "name": "disclaimer", "exe": null },
+        { "pid": 880, "start_time": 1792810000, "name": "Claude", "exe": null }
+      ],
+      "apps": [{ "pid": 880, "regular": true, "bundle": true }],
+      "expect": { "macos": 880 }
+    },
+    {
+      "name": "a regular app without a bundle is passed over",
+      "folder": "/Users/user/projects/alpha",
+      "chain": [
+        { "pid": 9500, "start_time": 1792820000, "name": "claude", "exe": null },
+        { "pid": 9400, "start_time": 1792819900, "name": "tool", "exe": null },
+        { "pid": 940, "start_time": 1792810000, "name": "Terminal", "exe": null }
+      ],
+      "apps": [
+        { "pid": 9400, "regular": true, "bundle": false },
+        { "pid": 940, "regular": true, "bundle": true }
+      ],
+      "expect": { "macos": 940 }
+    }
+  ],
+  "links": [
+    {
+      "name": "an active job with a live chain and an openable folder",
+      "row": "active",
+      "chain": [{ "pid": 18240, "start_time": 1792820000, "name": "claude.exe", "exe": null }],
+      "cwd_openable": true,
+      "app_gone": false,
+      "expect": { "command": true, "folder": true }
+    },
+    {
+      "name": "an active job whose holder no longer runs",
+      "row": "active",
+      "chain": [],
+      "cwd_openable": true,
+      "app_gone": false,
+      "expect": { "command": false, "folder": true }
+    },
+    {
+      "name": "an active job whose app was found gone on the last click",
+      "row": "active",
+      "chain": [{ "pid": 18240, "start_time": 1792820000, "name": "claude.exe", "exe": null }],
+      "cwd_openable": true,
+      "app_gone": true,
+      "expect": { "command": false, "folder": true }
+    },
+    {
+      "name": "an active job whose folder path is empty or clipped",
+      "row": "active",
+      "chain": [{ "pid": 18240, "start_time": 1792820000, "name": "claude.exe", "exe": null }],
+      "cwd_openable": false,
+      "app_gone": false,
+      "expect": { "command": true, "folder": false }
+    },
+    {
+      "name": "a queued job has no host to show",
+      "row": "queued",
+      "chain": [],
+      "cwd_openable": true,
+      "app_gone": false,
+      "expect": { "command": false, "folder": true }
+    },
+    {
+      "name": "a recent row gets the folder link only",
+      "row": "recent",
+      "chain": [{ "pid": 18240, "start_time": 1792820000, "name": "claude.exe", "exe": null }],
+      "cwd_openable": true,
+      "app_gone": false,
+      "expect": { "command": false, "folder": true }
+    },
+    {
+      "name": "a recent row whose folder path is clipped has no link",
+      "row": "recent",
+      "chain": [],
+      "cwd_openable": false,
+      "app_gone": false,
+      "expect": { "command": false, "folder": false }
+    }
+  ]
+}

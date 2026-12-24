@@ -48,6 +48,7 @@
     "../gnome/allot@mehran.tech/lib/format.js",
     "../gnome/allot@mehran.tech/lib/indicator-status.js",
     "../gnome/allot@mehran.tech/lib/job-card.js",
+    "../gnome/allot@mehran.tech/lib/job-links.js",
     "../gnome/allot@mehran.tech/lib/job-stops.js",
     "../gnome/allot@mehran.tech/lib/live-text.js",
     "../gnome/allot@mehran.tech/lib/notification-rules.js",
