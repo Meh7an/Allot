@@ -119,7 +119,7 @@ impl Unpacker<'_> {
             .entries_left
             .checked_sub(1)
             .ok_or_else(|| refuse(UnsafeReason::TooManyEntries))?;
-        let Some(relative) = inside_root(&raw, self.root).map_err(&refuse)? else {
+        let Some(relative) = inside_root(&raw, self.root).map_err(refuse)? else {
             // The folder the archive is unpacked into, which exists already.
             return if kind == EntryType::Directory {
                 Ok(())
