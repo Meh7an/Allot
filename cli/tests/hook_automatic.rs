@@ -12,7 +12,7 @@
 use std::{
     env, fs,
     io::{Read, Write},
-    net::{Ipv4Addr, TcpListener},
+    net::{Ipv4Addr, TcpListener, TcpStream},
     path::PathBuf,
     process::{self, Child, Command, Stdio},
     thread,
@@ -31,6 +31,9 @@ use serde_json::Value;
 
 const BASH_CARGO_BUILD: &str = include_str!("../fixtures/hook/bash_cargo_build.json");
 const FIXTURE_TOOL_USE: &str = "toolu_00000000000000000000test";
+/// Longer than the client's own 500 ms, which a stalled CI machine can exceed while allotd is fine.
+/// A refused connection still fails at once.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A home with its own allotd port, and the allotd that runs in it.
 struct Home {
@@ -84,7 +87,11 @@ impl Home {
     fn client(&self) -> BlockingClient {
         let paths = self.paths();
         let config = Config::load(&paths.config_file()).unwrap();
-        BlockingClient::new(ClientOptions::local(&paths, &config, false)).unwrap()
+        BlockingClient::new(ClientOptions {
+            connect_timeout: CONNECT_TIMEOUT,
+            ..ClientOptions::local(&paths, &config, false)
+        })
+        .unwrap()
     }
 
     fn paths(&self) -> Paths {
@@ -116,38 +123,26 @@ impl Home {
         child
     }
 
-    /// Takes the room a lease of [`COMMAND`] needs, as another session's own lease: all but about a
-    /// gigabyte of the free RAM, with [`TIGHT`]'s class asking for two.
+    /// Takes the whole machine as another session's exclusive lease, so a lease of [`TIGHT`]'s or
+    /// [`TWO_CLASSES`]' classes has to queue until it ends.
     ///
-    /// Free is what admission counts: macOS reports memory it can reclaim as used, and a lease
-    /// may have that too.
+    /// Filling the free RAM instead leaves room again as soon as any other program frees some.
     fn occupy(&self) -> Lease {
-        self.occupy_leaving(1_024)
-    }
-
-    /// Like [`Home::occupy`], leaving `leave_mb` free, and needing `leave_mb` plus 2 GB.
-    fn occupy_leaving(&self, leave_mb: u64) -> Lease {
-        let memory = self.client().snapshot().unwrap().memory;
-        let free = memory.available_mb + memory.reclaimable_mb;
-        assert!(
-            free > leave_mb + 2_048,
-            "the machine has no RAM to spare: {free} MB"
-        );
         let request = AcquireRequest {
             holder: other_session(),
             profile: ProfileSpec::Custom(JobProfile {
                 cores: 0.01,
-                ram_mb: free - leave_mb,
+                ram_mb: 1,
                 gpu_pct: 0.0,
                 vram_mb: 0,
                 est_secs: 300,
             }),
             min_cores: None,
             min_ram_mb: None,
-            kind: LeaseKind::Normal,
+            kind: LeaseKind::BenchmarkExclusive,
             label: "the other session's job".into(),
             cwd: None,
-            wait_timeout_secs: 5,
+            wait_timeout_secs: 20,
             automatic: None,
         };
         let lease = self.client().acquire(&request).unwrap().lease;
@@ -196,7 +191,18 @@ impl Home {
                 session: None,
                 state: None,
             })
-            .unwrap()
+            .unwrap_or_else(|error| {
+                // The client's error does not say why a connection failed; a plain one does.
+                let port = Config::load(&self.paths().config_file())
+                    .unwrap()
+                    .daemon
+                    .port;
+                let again = TcpStream::connect((Ipv4Addr::LOCALHOST, port));
+                panic!(
+                    "{error:?}; connecting again: {again:?}; allotd logged: {}",
+                    self.log()
+                )
+            })
     }
 }
 
@@ -240,9 +246,9 @@ const COMMAND: &str = "cargo build --release";
 /// A tiny `cpu_heavy` class, and no headroom held back, so that a machine busy with other work
 /// still has room for one lease.
 const ROOMY: &str = "[admission]\nheadroom_pct = 0.0\n\n[classes.cpu_heavy]\ncores = 0.01\nmin_cores = 0.01\nram_mb = 1\n";
-/// A `cpu_heavy` class that needs 2 GB, with a short wait, so [`Home::occupy`] leaves no room for
-/// it.
-const TIGHT: &str = "[admission]\nheadroom_pct = 0.0\n\n[classes.cpu_heavy]\ncores = 0.01\nmin_cores = 0.01\nram_mb = 2048\n";
+/// A `cpu_heavy` class above the 256 MB that may run beside an exclusive lease, and exclusive
+/// leases that start after a second, however busy the machine is, for [`Home::occupy`].
+const TIGHT: &str = "[admission]\nheadroom_pct = 0.0\n\n[benchmark]\nquiet_cpu_pct = 100.0\nquiet_gpu_pct = 100.0\nquiet_secs = 1\nmax_quiet_wait_secs = 1\n\n[classes.cpu_heavy]\ncores = 0.01\nmin_cores = 0.01\nram_mb = 512\n";
 /// The hook's registered timeout, as `hooks.json` has it and will pass once released.
 const REGISTERED: &str = "330";
 
@@ -806,9 +812,9 @@ fn test_with_the_setting_off_the_end_signals_reach_nobody() {
     assert_eq!(home.lease_of("toolu_main").state, LeaseState::Active);
 }
 
-/// A `cpu_heavy` class of 1 GB, a `gpu_heavy` one that needs 2 GB, and the two rules that make
+/// [`TIGHT`] with a `gpu_heavy` class of the same size, and the two rules that make
 /// `cargo build` the first and `cargo doc` the second.
-const TWO_CLASSES: &str = "[admission]\nheadroom_pct = 0.0\n\n[classes.cpu_heavy]\ncores = 0.01\nmin_cores = 0.01\nram_mb = 1024\n\n[classes.gpu_heavy]\ncores = 0.01\nmin_cores = 0.01\nram_mb = 2048\n\n[[classifier.rules]]\nprogram = \"cargo\"\nargs = [\"build\"]\nclass = \"cpu_heavy\"\n\n[[classifier.rules]]\nprogram = \"cargo\"\nargs = [\"doc\"]\nclass = \"gpu_heavy\"\n";
+const TWO_CLASSES: &str = "[admission]\nheadroom_pct = 0.0\n\n[benchmark]\nquiet_cpu_pct = 100.0\nquiet_gpu_pct = 100.0\nquiet_secs = 1\nmax_quiet_wait_secs = 1\n\n[classes.cpu_heavy]\ncores = 0.01\nmin_cores = 0.01\nram_mb = 512\n\n[classes.gpu_heavy]\ncores = 0.01\nmin_cores = 0.01\nram_mb = 512\n\n[[classifier.rules]]\nprogram = \"cargo\"\nargs = [\"build\"]\nclass = \"cpu_heavy\"\n\n[[classifier.rules]]\nprogram = \"cargo\"\nargs = [\"doc\"]\nclass = \"gpu_heavy\"\n";
 
 #[test]
 fn test_a_rerun_takes_over_only_the_lease_its_own_agent_was_handed() {
@@ -816,9 +822,8 @@ fn test_a_rerun_takes_over_only_the_lease_its_own_agent_was_handed() {
         "claims",
         &format!("[hook]\nautomatic_leases = true\nwait_secs = 2\n\n{TWO_CLASSES}"),
     );
-    // Room for no lease of 1 GB until the blocker goes, and then for the three this test needs.
-    let blocker = home.occupy_leaving(256);
-    assert!(blocker.profile.ram_mb > 3_300, "{:?}", blocker.profile);
+    // Room for no lease until the blocker goes, and then for the three this test needs.
+    let blocker = home.occupy();
 
     let main = finished_hook(home.spawn_hook(
         &["hook", "pre-tool", "--timeout", REGISTERED],
@@ -908,7 +913,7 @@ fn test_a_call_does_not_wait_for_room_its_own_agent_cannot_free() {
         "no-wait",
         &format!("[hook]\nautomatic_leases = true\nwait_secs = 120\n\n{TWO_CLASSES}"),
     );
-    home.occupy_leaving(256);
+    home.occupy();
     // The session's own earlier call was blocked, and its lease waits for the rerun, which comes
     // only after this reply. It is a `cpu_heavy` one, so the command below does not claim it.
     let earlier = AcquireRequest {
@@ -928,7 +933,7 @@ fn test_a_call_does_not_wait_for_room_its_own_agent_cannot_free() {
     let earlier = home.client().acquire(&earlier).unwrap().lease;
     assert_eq!(earlier.state, LeaseState::Queued, "{earlier:?}");
 
-    // A `gpu_heavy` command needs 2 GB that nobody frees before then.
+    // A `gpu_heavy` command needs room that nobody frees before then.
     let mut payload = calling();
     payload["tool_use_id"] = "toolu_doc".into();
     payload["tool_input"]["command"] = "cargo doc".into();
