@@ -52,6 +52,10 @@ public struct SessionStrip: Sendable, Equatable {
     /// `Measurement may be incomplete: ` and the causes, or empty when the session's usage
     /// misses nothing.
     public let gaps: String
+
+    /// The session's own cwd can be opened: allotd sent it whole. A path taken from the lease
+    /// because the session has none is never opened.
+    public let cwdOpenable: Bool
 }
 
 /// One card: an active lease, a queued request, or a benchmark that finished a moment ago.
@@ -74,6 +78,19 @@ public struct JobRow: Sendable, Equatable, Identifiable {
     /// Stopped or removed in this panel and still showing its final state, or a finished
     /// benchmark; it no longer counts in the summary.
     public let isEnding: Bool
+
+    /// The lease holder and its running ancestors, nearest first; empty for a queued or
+    /// finished job.
+    public let hostChain: [HostProcess]
+
+    /// Which of the command and the project name are links.
+    public let links: JobLinks
+
+    /// The name of the app the command brings forward, or `nil` when unknown.
+    public let appName: String?
+
+    /// A failed link's note, which takes the detail line's place for a while; empty for none.
+    public let note: String
 }
 
 public struct JobGroup: Sendable, Equatable, Identifiable {
@@ -220,6 +237,7 @@ public struct PanelSnapshot: Sendable, Equatable {
     ///   - nowMs: The moment times are shown for, in the daemon's clock; the state's own time
     ///     when `nil`. Last known state always shows its own time.
     ///   - firstRun: Done and the login item, for the first-run card; no card when `nil`.
+    ///   - links: The panel's own link state: app names, gone apps and notes.
     public static func from(
         status: ServiceStatus,
         state: UiState?,
@@ -227,7 +245,8 @@ public struct PanelSnapshot: Sendable, Equatable {
         stops: [Int64: StopView] = [:],
         answers: [Int64: AnswerView] = [:],
         nowMs: Int64? = nil,
-        firstRun: FirstRunState? = nil
+        firstRun: FirstRunState? = nil,
+        links: LinkState = LinkState()
     ) -> PanelSnapshot {
         let lastKnown = status != .running
         let stops = lastKnown ? [:] : stops
@@ -255,15 +274,24 @@ public struct PanelSnapshot: Sendable, Equatable {
         var waiting: [JobRow] = []
         for job in shown.active {
             let lease = job.lease
+            let session = strip(lease.holder.session, lease.cwd, sessions, alsoRunning: false)
+            // A last known or stopped job has no live holder to bring forward.
+            let live = !lastKnown && !isEnding(lease)
             let row = JobRow(
                 id: lease.id,
                 command: lease.label,
-                session: strip(lease.holder.session, lease.cwd, sessions, alsoRunning: false),
+                session: session,
                 isQueued: false,
                 card: .forActive(
                     job, nowMs: now, lastKnown: lastKnown, stop: stops[lease.id],
                     answer: answers[lease.id]),
-                isEnding: isEnding(lease))
+                isEnding: isEnding(lease),
+                hostChain: job.hostChain,
+                links: JobLinks.of(
+                    live ? .active : .recent, hostChain: job.hostChain,
+                    cwdOpenable: session.cwdOpenable, appGone: links.appGone.contains(lease.id)),
+                appName: links.appNames[lease.id],
+                note: links.notes[lease.id] ?? "")
             if isBenchmark(lease) {
                 benchmark.append(row)
             } else {
@@ -280,13 +308,20 @@ public struct PanelSnapshot: Sendable, Equatable {
                 lastKnown: lastKnown,
                 stop: stops[lease.id],
                 othersActive: othersActive)
+            let session = strip(
+                lease.holder.session, lease.cwd, sessions, alsoRunning: alsoRunning)
             let row = JobRow(
                 id: lease.id,
                 command: lease.label,
-                session: strip(lease.holder.session, lease.cwd, sessions, alsoRunning: alsoRunning),
+                session: session,
                 isQueued: true,
                 card: card,
-                isEnding: isEnding(lease))
+                isEnding: isEnding(lease),
+                hostChain: [],
+                links: JobLinks.of(
+                    .queued, hostChain: [], cwdOpenable: session.cwdOpenable, appGone: false),
+                appName: nil,
+                note: links.notes[lease.id] ?? "")
             if isBenchmark(lease) {
                 benchmark.append(row)
                 benchmarkAhead = benchmarkAhead || !row.isEnding
@@ -294,7 +329,7 @@ public struct PanelSnapshot: Sendable, Equatable {
                 waiting.append(row)
             }
         }
-        benchmark += finished(state, shown, sessions, now: now)
+        benchmark += finished(state, shown, sessions, now: now, notes: links.notes)
 
         var groups: [JobGroup] = []
         if !benchmark.isEmpty {
@@ -475,7 +510,8 @@ public struct PanelSnapshot: Sendable, Equatable {
         _ state: UiState?,
         _ shown: ShownJobs,
         _ sessions: [String: UiSession],
-        now: Int64
+        now: Int64,
+        notes: [Int64: String]
     ) -> [JobRow] {
         let live = Set(shown.active.map(\.lease.id)).union(shown.queue.map(\.lease.id))
         return (state?.recent ?? []).compactMap { run in
@@ -486,13 +522,19 @@ public struct PanelSnapshot: Sendable, Equatable {
             else {
                 return nil
             }
+            let session = strip(run.session ?? "", run.cwd, sessions, alsoRunning: false)
             return JobRow(
                 id: id,
                 command: run.command,
-                session: strip(run.session ?? "", run.cwd, sessions, alsoRunning: false),
+                session: session,
                 isQueued: false,
                 card: .forFinished(run, noise: noise),
-                isEnding: true)
+                isEnding: true,
+                hostChain: [],
+                links: JobLinks.of(
+                    .recent, hostChain: [], cwdOpenable: session.cwdOpenable, appGone: false),
+                appName: nil,
+                note: notes[id] ?? "")
         }
     }
 
@@ -534,13 +576,15 @@ public struct PanelSnapshot: Sendable, Equatable {
         alsoRunning: Bool
     ) -> SessionStrip {
         let session = sessions[key]
-        let cwd = session?.cwd.flatMap { $0.isEmpty ? nil : $0 } ?? jobCwd
+        let own = session?.cwd.flatMap { $0.isEmpty ? nil : $0 }
+        let cwd = own ?? jobCwd
         let usage = alsoRunning ? "also running" : session.map { Format.usage($0.usage) } ?? ""
         return SessionStrip(
             shortId: Format.shortId(key),
             project: Format.project(cwd),
             projectPath: cwd,
             usage: usage,
-            gaps: session.map { gapsText($0.gaps) } ?? "")
+            gaps: session.map { gapsText($0.gaps) } ?? "",
+            cwdOpenable: own != nil && session?.cwdOpenable == true)
     }
 }

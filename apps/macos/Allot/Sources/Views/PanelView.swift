@@ -179,6 +179,8 @@ struct PanelView: View {
             remove: { _ = model.pressRemove($0) },
             answer: { _ = model.pressAnswer($0, $1) },
             cancelConfirm: { model.cancelConfirm($0) },
+            show: { _ = model.pressShow($0) },
+            openFolder: { model.pressOpenFolder($0) },
             startService: actions.startService,
             updateService: actions.updateService,
             updateApp: actions.updateApp,

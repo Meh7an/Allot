@@ -109,9 +109,29 @@ public final class PanelModel {
     /// Debug scenarios: stops shown as they are until the first press.
     @ObservationIgnored public var frozenStops: [Int64: StopView] = [:]
 
+    /// Brings a job's app forward and opens its folder; without one, links do nothing.
+    @ObservationIgnored public var linker: (any JobLinker)? {
+        didSet {
+            refresh()
+        }
+    }
+
+    /// Called when a link worked and the panel is not kept open, so the caller can close it.
+    @ObservationIgnored public var onLinkDone: (() -> Void)?
+
+    private struct LinkNote {
+        let text: String
+        let until: ContinuousClock.Instant
+    }
+
     private let stops: JobStops
     private let answers = JobAnswers()
     private let clock: StateClock
+    private let now: () -> ContinuousClock.Instant
+    // A name that was not found stays unknown for the lease's life: the app does not change.
+    @ObservationIgnored private var appNames: [Int64: String?] = [:]
+    @ObservationIgnored private var appGone: Set<Int64> = []
+    @ObservationIgnored private var notes: [Int64: LinkNote] = [:]
     @ObservationIgnored private var status = ServiceStatus.starting
     @ObservationIgnored private var shown: UiState?
     @ObservationIgnored private var lastKnown: UiState?
@@ -136,11 +156,15 @@ public final class PanelModel {
         self.settings = settings
         stops = JobStops(now: now)
         clock = StateClock(now: now)
+        self.now = now
     }
 
-    /// The time until a card changes by itself (a countdown second or a hold ending), or `nil`.
+    /// The time until a card changes by itself (a countdown second, a hold or a failure note
+    /// ending), or `nil`.
     public var nextStopChange: Duration? {
-        stops.nextChange
+        let instant = now()
+        let note = notes.values.map { $0.until - instant }.min()
+        return [stops.nextChange, note].compactMap { $0 }.min()
     }
 
     /// Shows a poll; while allotd is not running, the jobs come from `lastKnown`.
@@ -160,6 +184,7 @@ public final class PanelModel {
             checkPress = UpdateCheckPress()
         }
         clock.received(result.state)
+        appGone = []
         if let live = result.state {
             stops.observe(live)
             answers.observe(live)
@@ -228,7 +253,8 @@ public final class PanelModel {
             nowMs: clock.nowMs,
             firstRun: FirstRunState(
                 isDone: settings.firstRunDone, login: login,
-                notificationsOff: notificationPermission.isOff))
+                notificationsOff: notificationPermission.isOff),
+            links: linkState())
         // Observation reports every assignment, so equal values are skipped.
         if next != snapshot {
             snapshot = next
@@ -408,6 +434,75 @@ public final class PanelModel {
         if stops.cancel(lease) {
             refresh()
         }
+    }
+
+    /// A click on a card's command, or its menu's Show: brings the job's app forward.
+    ///
+    /// - Returns: The bring-forward when the command is a link, for the tests to await.
+    @discardableResult
+    public func pressShow(_ lease: Int64) -> Task<Void, Never>? {
+        guard let linker, let row = row(lease), row.links.command else {
+            return nil
+        }
+        let chain = row.hostChain
+        let app = row.appName
+        return Task { [weak self] in
+            let outcome = await linker.bring(chain: chain)
+            self?.linkDone(
+                lease, note: LinkText.note(outcome, app: app), appGone: outcome == .gone)
+        }
+    }
+
+    /// A click on a card's project name, or its menu's Open in Finder: opens the folder.
+    public func pressOpenFolder(_ lease: Int64) {
+        guard let linker, let row = row(lease), row.links.folder else {
+            return
+        }
+        let outcome = linker.openFolder(row.session.projectPath)
+        linkDone(
+            lease, note: LinkText.note(outcome, folderName: row.session.project), appGone: false)
+    }
+
+    private func row(_ lease: Int64) -> JobRow? {
+        snapshot.groups.lazy.flatMap(\.jobs).first { $0.id == lease }
+    }
+
+    // A failure keeps the panel open and shows its note, which a second click restarts.
+    private func linkDone(_ lease: Int64, note: String, appGone gone: Bool) {
+        guard !note.isEmpty else {
+            if notes.removeValue(forKey: lease) != nil {
+                refresh()
+            }
+            if !mode.isStayOpen {
+                onLinkDone?()
+            }
+            return
+        }
+        notes[lease] = LinkNote(text: note, until: now() + LinkText.noteDuration)
+        if gone {
+            appGone.insert(lease)
+        }
+        refresh()
+        if isPanelOpen {
+            onAnnounce?(note)
+        }
+    }
+
+    private func linkState() -> LinkState {
+        let instant = now()
+        notes = notes.filter { $0.value.until > instant }
+        if let linker, let shown, status == .running {
+            let leases = Set(shown.active.map(\.lease.id))
+            appNames = appNames.filter { leases.contains($0.key) }
+            for job in shown.active where !job.hostChain.isEmpty && appNames[job.lease.id] == nil {
+                appNames[job.lease.id] = .some(linker.appName(chain: job.hostChain))
+            }
+        }
+        var state = LinkState()
+        state.appNames = appNames.compactMapValues { $0 }
+        state.appGone = appGone
+        state.notes = notes.mapValues(\.text)
+        return state
     }
 
     /// Opening from the menu bar always starts in light-dismiss mode.

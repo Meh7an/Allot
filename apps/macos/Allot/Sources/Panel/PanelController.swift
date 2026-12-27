@@ -416,6 +416,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.delegate = self
         panel.onCancel = { [weak self] in self?.cancel() }
         model.onAnnounce = { AccessibilityNotification.Announcement($0).post() }
+        model.onLinkDone = { [weak self] in self?.close() }
 
         let actions = PanelActions(
             toggleStayOpen: { [weak self] in self?.toggleStayOpen() },

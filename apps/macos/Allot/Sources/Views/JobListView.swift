@@ -1,5 +1,6 @@
 import AllotContract
 import AllotKit
+import AppKit
 import SwiftUI
 
 /// What a card's button does; the panel model and the app supply it.
@@ -9,6 +10,8 @@ struct CardActions {
     let remove: (Int64) -> Void
     let answer: (Int64, ResizeAnswer) -> Void
     let cancelConfirm: (Int64) -> Void
+    let show: (Int64) -> Void
+    let openFolder: (Int64) -> Void
     let startService: () -> Void
     let updateService: () -> Void
     let updateApp: () -> Void
@@ -209,18 +212,26 @@ extension View {
 
 private struct SessionStripView: View {
     let strip: SessionStrip
+    let isLink: Bool
+    let openFolder: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
             Text(strip.shortId)
                 .font(Tokens.Font.Panel.id)
                 .foregroundStyle(Tokens.Fg.default)
-            Text(strip.project)
-                .font(Tokens.Font.Panel.detail)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .help(strip.projectPath)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            CardLink(
+                isLink: isLink, name: strip.project,
+                action: LinkText.openFolderHint(strip.projectPath), tooltip: strip.projectPath,
+                verticalInset: 1, perform: openFolder
+            ) { isHighlighted in
+                Text(strip.project)
+                    .font(Tokens.Font.Panel.detail)
+                    .foregroundStyle(isHighlighted ? Tokens.Fg.default : Tokens.Fg.muted)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Text(strip.usage)
                 .font(Tokens.Font.Panel.detail)
                 .monospacedDigit()
@@ -378,19 +389,29 @@ private struct JobCardView: View {
     var body: some View {
         let card = job.card
         VStack(alignment: .leading, spacing: 0) {
-            SessionStripView(strip: job.session)
+            SessionStripView(
+                strip: job.session, isLink: job.links.folder,
+                openFolder: { actions.openFolder(job.id) }
+            )
+            .contextMenu { menu }
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     ProcessTile(card: card)
-                    Text(job.command)
-                        .font(Tokens.Font.Panel.command)
-                        .foregroundStyle(
-                            card.isEnded || isLastKnown ? Tokens.Fg.muted : Tokens.Fg.default)
-                        .strikethrough(card.isStruck)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .help(job.command)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    CardLink(
+                        isLink: job.links.command, name: job.command,
+                        action: LinkText.show(job.appName), tooltip: job.command,
+                        verticalInset: 2, perform: { actions.show(job.id) }
+                    ) { _ in
+                        Text(job.command)
+                            .font(Tokens.Font.Panel.command)
+                            .foregroundStyle(
+                                card.isEnded || isLastKnown ? Tokens.Fg.muted : Tokens.Fg.default)
+                            .strikethrough(card.isStruck)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .contextMenu { menu }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     ClassChip(card: card)
                     if card.isAutomatic {
                         AutoChip()
@@ -408,7 +429,11 @@ private struct JobCardView: View {
                     reduceMotion ? nil : CardActionView.morph(to: .none),
                     value: card.isSending || card.isEnded)
                 VStack(alignment: .leading, spacing: 0) {
-                    DetailLine(card: card, isLastKnown: isLastKnown)
+                    if job.note.isEmpty {
+                        DetailLine(card: card, isLastKnown: isLastKnown)
+                    } else {
+                        LinkNoteLine(note: job.note)
+                    }
                     if card.barTone != .none {
                         EdgeBar(fraction: card.barFraction, tone: card.barTone)
                             .padding(.top, 7)
@@ -428,8 +453,56 @@ private struct JobCardView: View {
             .padding(EdgeInsets(top: 4, leading: 12, bottom: 10, trailing: 6))
         }
         .cardFrame()
+        .contextMenu { menu }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(job.command)
+    }
+
+    // The links carry the menu too, so VoiceOver's VO-Shift-M finds it from either. Items that
+    // cannot act stay in place, greyed out.
+    @ViewBuilder private var menu: some View {
+        Button(LinkText.show(job.appName)) {
+            actions.show(job.id)
+        }
+        .disabled(!job.links.command)
+        Button(LinkText.openFolder) {
+            actions.openFolder(job.id)
+        }
+        .disabled(!job.links.folder)
+        Divider()
+        Button(LinkText.copyCommand) {
+            Self.copy(job.command)
+        }
+        Button(LinkText.copyFolderPath) {
+            Self.copy(job.session.projectPath)
+        }
+        .disabled(!job.session.cwdOpenable)
+    }
+
+    private static func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+/// A failed link's note in the detail line's place: a warning glyph and why.
+private struct LinkNoteLine: View {
+    let note: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(Tokens.Status.waiting)
+                .accessibilityHidden(true)
+            Text(note)
+                .foregroundStyle(Tokens.Fg.default)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(note)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(Tokens.Font.Panel.detail)
     }
 }
 

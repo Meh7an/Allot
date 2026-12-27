@@ -49,6 +49,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             launchScenario(name)
             return
         }
+        if BesideTransport.requested(in: CommandLine.arguments) {
+            launchBeside()
+            return
+        }
         #endif
 
         let model = makeModel(settingsFile: data.settingsFile)
@@ -101,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         model.stopper = client
         model.answerer = client
+        model.linker = HostApps()
         model.updateChecker = client
         model.onCheckAnswered = { [weak poller] in
             poller?.pollNow()
@@ -628,6 +633,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.updateSettings { $0.firstRunShown = true }
             panel.open()
         }
+    }
+
+    // Beside the installed app, on the real allotd: the jobs, Kill and the links work, but it
+    // never notifies, installs, updates or starts anything, has no Settings, and keeps its own
+    // settings in tray-beside.json.
+    private func launchBeside() {
+        let model = makeModel(settingsFile: data.root.appendingPathComponent("tray-beside.json"))
+        let client = DaemonClient(
+            port: DaemonConfig.readPort(data), tokenFile: data.tokenFile,
+            transport: BesideTransport())
+        self.client = client
+        let poller = DaemonPoller(client: client, port: DaemonConfig.readPort(data))
+        self.poller = poller
+        let panel = PanelController(model: model, logDirectory: data.logDirectory)
+        self.panel = panel
+        panel.onOpenChanged = { [weak self, weak poller] open in
+            poller?.setPanelOpen(open)
+            self?.ticker?.isOpen = open
+        }
+        poller.onUpdate = { [weak model, weak poller, weak panel] result in
+            model?.apply(result, lastKnown: poller?.lastKnown)
+            panel?.prepareOnce()
+        }
+        model.stopper = client
+        model.answerer = client
+        model.linker = HostApps()
+        model.onStopAnswered = { [weak poller] _, _, _ in
+            poller?.pollNow()
+        }
+        model.onAnswerDone = { [weak poller] _, _, _ in
+            poller?.pollNow()
+        }
+        statusController = StatusItemController(model: model, panel: panel)
+        pollTask = Task {
+            await poller.run()
+        }
+        Self.log.info("launched beside from \(Bundle.main.bundlePath, privacy: .public)")
     }
 
     private func showScenario(_ name: String) {
