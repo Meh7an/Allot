@@ -670,6 +670,12 @@ export class AllotPopup {
     if (!this.#model.isPinned || event.get_button() !== Clutter.BUTTON_PRIMARY) {
       return Clutter.EVENT_PROPAGATE;
     }
+    // On GNOME 50 a button lets its press through, and the drag's grab would cancel its click.
+    const pressed = global.stage.get_event_actor(event);
+    const buttons = [this.#pinButton, this.#stayOpenButton, this.#moreButton];
+    if (buttons.some((button) => button.contains(pressed))) {
+      return Clutter.EVENT_PROPAGATE;
+    }
     const [x, y] = event.get_coords();
     this.#drag = {
       grab: global.stage.grab(this.#header),

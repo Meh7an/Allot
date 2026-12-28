@@ -65,14 +65,17 @@ export const AllotIndicator = GObject.registerClass(
         this._onActivate(false);
         return Clutter.EVENT_STOP;
       }
+      // Here rather than in the key press handler, which the context menu gets ahead of: the
+      // shell's PopupMenu toggles on Enter and Space on its source.
+      const isKey = type === Clutter.EventType.KEY_PRESS;
+      if (isKey && ACTIVATING_KEYS.includes(event.get_key_symbol())) {
+        this._onActivate(true);
+        return Clutter.EVENT_STOP;
+      }
       return Clutter.EVENT_PROPAGATE;
     }
 
     vfunc_key_press_event(event) {
-      if (ACTIVATING_KEYS.includes(event.get_key_symbol())) {
-        this._onActivate(true);
-        return Clutter.EVENT_STOP;
-      }
       if (event.get_key_symbol() === Clutter.KEY_Menu) {
         this._onContextMenu();
         return Clutter.EVENT_STOP;

@@ -405,7 +405,11 @@ export class JobCardView {
 
     this.#detailIcon = new St.Icon({ style_class: "allot-detail-icon", visible: false });
     this.#detail = hover.attach(new St.Label({ style_class: "allot-detail", x_expand: true }));
-    this.#time = new St.Label({ style_class: "allot-time" });
+    // Not a label to a screen reader: Orca reads out every change to a label in the popup.
+    this.#time = new St.Label({
+      style_class: "allot-time",
+      accessible_role: Atk.Role.STATIC,
+    });
     const detailLine = new St.BoxLayout({ style_class: "allot-detail-line" });
     for (const child of [this.#detailIcon, this.#detail, this.#time]) {
       detailLine.add_child(child);
