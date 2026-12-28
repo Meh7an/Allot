@@ -1,10 +1,12 @@
 // Generated from apps/gnome/allot@mehran.tech/lib/snapshot.js by apps/kde/tools/emit.mjs (pnpm build); do not edit.
 import * as format from "./format.js";
 import * as jobCard from "./job-card.js";
+import { jobLinks } from "./job-links.js";
 import * as unleasedText from "./unleased-text.js";
-/** @import { Lease, UiSession, UiState } from "../contract.g.mjs" */
+/** @import { HostProcess, Lease, UiSession, UiState } from "../contract.g.mjs" */
 /** @import { ServiceStatus } from "./results.js" */
 /** @import { JobCard } from "./job-card.js" */
+/** @import { JobLinks, LinkState } from "./job-links.js" */
 /** @import { AnswerView } from "./job-answers.js" */
 /** @import { ShownJobs, StopView } from "./job-stops.js" */
 /**
@@ -37,6 +39,9 @@ import * as unleasedText from "./unleased-text.js";
  *   The project folder name, or empty.
  * @property {string} projectPath
  *   The full working directory, for the project's tooltip.
+ * @property {boolean} cwdOpenable
+ *   The session's own folder can be opened: allotd sent its path whole. A path taken from the
+ *   lease because the session has none is never opened.
  * @property {string} usage
  *   Live session usage, `also running` on a queued card of a session that runs a job, or
  *   empty when the session is not registered.
@@ -58,6 +63,13 @@ import * as unleasedText from "./unleased-text.js";
  * @property {boolean} isEnding
  *   Stopped or removed in this popup and still showing its final state, or a finished
  *   benchmark; it no longer counts in the summary.
+ * @property {HostProcess[]} hostChain
+ *   The lease holder and its running ancestors, nearest first; empty for a queued or finished
+ *   job.
+ * @property {JobLinks} links
+ *   Which of the command and the project name are links.
+ * @property {string} note
+ *   A failed link's note, which takes the detail line's place for a while; empty for none.
  */
 /**
  * @typedef {object} JobGroup
@@ -155,6 +167,8 @@ import * as unleasedText from "./unleased-text.js";
  *   Last known state always shows its own time.
  * @property {FirstRunState} [firstRun]
  *   Done and Do Not Disturb, for the first-run card; no card without it.
+ * @property {LinkState} [links]
+ *   What the panel knows about its cards' links beyond allotd's state.
  */
 export const WELCOME_TITLE = "Welcome to Allot";
 export const WELCOME_BODY = "When a Claude Code session runs a build, test suite or training job, it reserves cores, RAM " +
@@ -175,23 +189,23 @@ const FINISHED_HOLD_MS = 60000;
  * @returns {PanelSnapshot}
  */
 export function panelSnapshot(status, state, options = {}) {
-    var _a, _b;
-    var _c, _d, _e, _f, _g, _h, _j, _k, _l, _m;
+    var _a, _b, _c;
+    var _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p;
     const lastKnown = status !== "running";
     /** @type {Map<number, StopView>} */
-    const stops = lastKnown ? new Map() : ((_c = options.stops) !== null && _c !== void 0 ? _c : new Map());
+    const stops = lastKnown ? new Map() : ((_d = options.stops) !== null && _d !== void 0 ? _d : new Map());
     /** @type {Map<number, AnswerView>} */
-    const answers = lastKnown ? new Map() : ((_d = options.answers) !== null && _d !== void 0 ? _d : new Map());
-    const generated = (_e = state === null || state === void 0 ? void 0 : state.generated_at_ms) !== null && _e !== void 0 ? _e : 0;
-    const now = lastKnown ? generated : ((_f = options.nowMs) !== null && _f !== void 0 ? _f : generated);
+    const answers = lastKnown ? new Map() : ((_e = options.answers) !== null && _e !== void 0 ? _e : new Map());
+    const generated = (_f = state === null || state === void 0 ? void 0 : state.generated_at_ms) !== null && _f !== void 0 ? _f : 0;
+    const now = lastKnown ? generated : ((_g = options.nowMs) !== null && _g !== void 0 ? _g : generated);
     /** @type {Map<string, UiSession>} */
     const sessions = new Map();
-    for (const session of (_g = state === null || state === void 0 ? void 0 : state.sessions) !== null && _g !== void 0 ? _g : []) {
+    for (const session of (_h = state === null || state === void 0 ? void 0 : state.sessions) !== null && _h !== void 0 ? _h : []) {
         if (!sessions.has(session.session)) {
             sessions.set(session.session, session);
         }
     }
-    const shown = (_h = options.jobs) !== null && _h !== void 0 ? _h : { active: (_j = state === null || state === void 0 ? void 0 : state.active) !== null && _j !== void 0 ? _j : [], queue: (_k = state === null || state === void 0 ? void 0 : state.queue) !== null && _k !== void 0 ? _k : [] };
+    const shown = (_j = options.jobs) !== null && _j !== void 0 ? _j : { active: (_k = state === null || state === void 0 ? void 0 : state.active) !== null && _k !== void 0 ? _k : [], queue: (_l = state === null || state === void 0 ? void 0 : state.queue) !== null && _l !== void 0 ? _l : [] };
     /** @param {Lease} lease */
     const isEnding = (lease) => { var _a; return ((_a = stops.get(lease.id)) === null || _a === void 0 ? void 0 : _a.phase) === "ended"; };
     const stopOf = (/** @type {Lease} */ lease) => { var _a; return (_a = stops.get(lease.id)) !== null && _a !== void 0 ? _a : null; };
@@ -199,6 +213,7 @@ export function panelSnapshot(status, state, options = {}) {
     // A stopped or removed benchmark no longer holds anything back.
     let benchmarkAhead = shown.active.some((job) => isBenchmark(job.lease) && !isEnding(job.lease));
     const othersActive = shown.active.some((job) => !isEnding(job.lease));
+    const noteOf = (/** @type {number} */ id) => { var _a; var _b; return (_b = (_a = options.links) === null || _a === void 0 ? void 0 : _a.notes.get(id)) !== null && _b !== void 0 ? _b : ""; };
     /** @type {JobRow[]} */
     const benchmark = [];
     /** @type {JobRow[]} */
@@ -207,13 +222,20 @@ export function panelSnapshot(status, state, options = {}) {
     const waiting = [];
     for (const job of shown.active) {
         const { lease } = job;
+        const session = strip(lease.holder.session, lease.cwd, sessions, false);
+        // A last known or stopped job has no live holder to bring forward.
+        const linkRow = lastKnown || isEnding(lease) ? "recent" : "active";
+        const appGone = (_m = (_a = options.links) === null || _a === void 0 ? void 0 : _a.appGone.has(lease.id)) !== null && _m !== void 0 ? _m : false;
         const row = {
             id: lease.id,
             command: lease.label,
-            session: strip(lease.holder.session, lease.cwd, sessions, false),
+            session,
             isQueued: false,
-            card: jobCard.forActive(job, now, lastKnown, stopOf(lease), (_l = answers.get(lease.id)) !== null && _l !== void 0 ? _l : null),
+            card: jobCard.forActive(job, now, lastKnown, stopOf(lease), (_o = answers.get(lease.id)) !== null && _o !== void 0 ? _o : null),
             isEnding: isEnding(lease),
+            hostChain: job.host_chain,
+            links: jobLinks(linkRow, job.host_chain, session.cwdOpenable, appGone),
+            note: noteOf(lease.id),
         };
         (isBenchmark(lease) ? benchmark : running).push(row);
     }
@@ -221,13 +243,17 @@ export function panelSnapshot(status, state, options = {}) {
         const { lease } = job;
         const alsoRunning = runningSessions.has(lease.holder.session);
         const card = jobCard.forQueued(job, now, benchmarkAhead && !isBenchmark(lease), lastKnown, stopOf(lease), othersActive);
+        const session = strip(lease.holder.session, lease.cwd, sessions, alsoRunning);
         const row = {
             id: lease.id,
             command: lease.label,
-            session: strip(lease.holder.session, lease.cwd, sessions, alsoRunning),
+            session,
             isQueued: true,
             card,
             isEnding: isEnding(lease),
+            hostChain: [],
+            links: jobLinks("queued", [], session.cwdOpenable, false),
+            note: noteOf(lease.id),
         };
         if (isBenchmark(lease)) {
             benchmark.push(row);
@@ -237,7 +263,7 @@ export function panelSnapshot(status, state, options = {}) {
             waiting.push(row);
         }
     }
-    benchmark.push(...finished(state, shown, sessions, now));
+    benchmark.push(...finished(state, shown, sessions, now, noteOf));
     /** @type {JobGroup[]} */
     const groups = [];
     if (benchmark.length > 0) {
@@ -253,7 +279,7 @@ export function panelSnapshot(status, state, options = {}) {
     const showsWelcome = !lastKnown &&
         state !== null &&
         state.first_session_at_ms === null &&
-        ((_a = options.firstRun) === null || _a === void 0 ? void 0 : _a.isDone) === false;
+        ((_b = options.firstRun) === null || _b === void 0 ? void 0 : _b.isDone) === false;
     return {
         header: header(status, alive(running), alive(waiting), phase),
         groups,
@@ -263,7 +289,7 @@ export function panelSnapshot(status, state, options = {}) {
         showNothing: !lastKnown && groups.length === 0,
         benchmark: phase,
         isLastKnown: lastKnown,
-        welcome: showsWelcome ? { doNotDisturb: (_m = (_b = options.firstRun) === null || _b === void 0 ? void 0 : _b.doNotDisturb) !== null && _m !== void 0 ? _m : false } : null,
+        welcome: showsWelcome ? { doNotDisturb: (_p = (_c = options.firstRun) === null || _c === void 0 ? void 0 : _c.doNotDisturb) !== null && _p !== void 0 ? _p : false } : null,
     };
 }
 /**
@@ -410,9 +436,10 @@ function unleasedLine(sessions, now) {
  * @param {ShownJobs} shown
  * @param {Map<string, UiSession>} sessions
  * @param {number} now
+ * @param {(id: number) => string} noteOf
  * @returns {JobRow[]}
  */
-function finished(state, shown, sessions, now) {
+function finished(state, shown, sessions, now, noteOf) {
     var _a, _b;
     const live = new Set([
         ...shown.active.map((job) => job.lease.id),
@@ -429,13 +456,17 @@ function finished(state, shown, sessions, now) {
             live.has(id)) {
             continue;
         }
+        const session = strip((_b = run.session) !== null && _b !== void 0 ? _b : "", run.cwd, sessions, false);
         rows.push({
             id,
             command: run.command,
-            session: strip((_b = run.session) !== null && _b !== void 0 ? _b : "", run.cwd, sessions, false),
+            session,
             isQueued: false,
             card: jobCard.forFinished(run, noise),
             isEnding: true,
+            hostChain: [],
+            links: jobLinks("recent", [], session.cwdOpenable, false),
+            note: noteOf(id),
         });
     }
     return rows;
@@ -495,9 +526,10 @@ function isBenchmark(lease) {
  * @returns {SessionStrip}
  */
 function strip(key, jobCwd, sessions, alsoRunning) {
-    var _a;
+    var _a, _b;
     const session = sessions.get(key);
-    const cwd = (session === null || session === void 0 ? void 0 : session.cwd) || jobCwd;
+    const ownCwd = (_a = session === null || session === void 0 ? void 0 : session.cwd) !== null && _a !== void 0 ? _a : "";
+    const cwd = ownCwd || jobCwd;
     let usage = "";
     if (alsoRunning) {
         usage = "also running";
@@ -509,7 +541,8 @@ function strip(key, jobCwd, sessions, alsoRunning) {
         shortId: format.shortId(key),
         project: format.project(cwd),
         projectPath: cwd,
+        cwdOpenable: ownCwd !== "" && (session === null || session === void 0 ? void 0 : session.cwd_openable) === true,
         usage,
-        gaps: unleasedText.gaps((_a = session === null || session === void 0 ? void 0 : session.gaps) !== null && _a !== void 0 ? _a : []),
+        gaps: unleasedText.gaps((_b = session === null || session === void 0 ? void 0 : session.gaps) !== null && _b !== void 0 ? _b : []),
     };
 }

@@ -51,7 +51,8 @@
   color: #ff9d8a;
 }
 
-.allot-high-contrast .allot-warning {
+.allot-high-contrast .allot-warning,
+.allot-high-contrast .allot-detail-icon.allot-detail-icon-warning {
   color: #ffef6e;
 }
 
@@ -61,6 +62,8 @@
 .allot-high-contrast .allot-action-remove:focus,
 .allot-high-contrast .allot-answer:hover,
 .allot-high-contrast .allot-answer:focus,
+.allot-high-contrast .allot-link:hover,
+.allot-high-contrast .allot-link:focus,
 .allot-high-contrast .allot-resources-header:hover,
 .allot-high-contrast .allot-resources-header:focus {
   background-color: #000000;

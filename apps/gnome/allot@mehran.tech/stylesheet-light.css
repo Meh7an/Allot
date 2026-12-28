@@ -103,6 +103,20 @@
   color: rgba(0, 0, 0, 0.64);
 }
 
+.allot-detail-icon.allot-detail-icon-warning {
+  color: #9c6e03;
+}
+
+.allot-link:hover,
+.allot-link:focus {
+  background-color: rgba(0, 0, 0, 0.07);
+  color: #1a1a1a;
+}
+
+.allot-link:active {
+  background-color: rgba(0, 0, 0, 0.12);
+}
+
 .allot-bar {
   -allot-track-color: rgba(0, 0, 0, 0.07);
 }
@@ -217,4 +231,8 @@
 .allot-hover-label {
   background-color: #2e2e2e;
   color: #ffffff;
+}
+
+.allot-hover-action {
+  color: rgba(255, 255, 255, 0.72);
 }

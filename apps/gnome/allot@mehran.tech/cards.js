@@ -1,3 +1,4 @@
+import Atk from "gi://Atk";
 import Clutter from "gi://Clutter";
 import GLib from "gi://GLib";
 import Pango from "gi://Pango";
@@ -7,6 +8,7 @@ import { BarShare } from "./bar-share.js";
 import { cardDescription, detailText } from "./lib/accessible-text.js";
 import { QUIET_TICKS } from "./lib/benchmark-status.js";
 import { AUTO_CHIP, AUTO_NAME, AUTO_TOOLTIP } from "./lib/job-card.js";
+import { OPEN_FOLDER, openFolderDescription, showText } from "./lib/job-links.js";
 import { bannerButtonText } from "./lib/service-banner.js";
 import { DO_NOT_DISTURB_TEXT, WELCOME_BODY, WELCOME_TITLE } from "./lib/snapshot.js";
 
@@ -14,6 +16,7 @@ import { DO_NOT_DISTURB_TEXT, WELCOME_BODY, WELCOME_TITLE } from "./lib/snapshot
 /** @import { AnswerButton, AnswerStrip, JobCard } from "./lib/job-card.js" */
 /** @import { ServiceBanner } from "./lib/service-banner.js" */
 /** @import { UpdateView } from "./lib/update-view.js" */
+/** @import { JobLinks } from "./lib/job-links.js" */
 /** @import { HoverLabel } from "./hover-label.js" */
 /** @import { JobGroup, JobRow, RecentLine, UnleasedLine, WelcomeCard } from "./lib/snapshot.js" */
 
@@ -41,6 +44,12 @@ const WARNING_ICON = "dialog-warning-symbolic";
  *   Focus left a Kill? confirm.
  * @property {(actor: Clutter.Actor) => void} focused
  *   The keyboard reached this card, which may be scrolled out of sight.
+ * @property {(lease: number) => void} show
+ *   Brings the job's app forward.
+ * @property {(lease: number) => void} openFolder
+ * @property {(row: JobRow, source: Clutter.Actor | null) => void} menu
+ *   Opens the card's menu at a control, or at the pointer without one.
+ * @property {(lease: number) => string | null} appName
  * @property {(exe: string | null) => import("gi://Gio").Icon | null} appIcon
  * @property {import("gi://Gio").Icon} resizeIcon
  */
@@ -135,6 +144,101 @@ export class UnleasedLineView {
   }
 }
 
+/**
+ * A text of a job card that a press can act on. It is a button only while it is a link: as plain
+ * text it has no tint, no focus and no press, but keeps its hover label.
+ */
+class CardLink {
+  actor;
+  #label;
+  #describe;
+  /** @type {keyof JobLinks} */
+  #kind;
+  /** @type {JobRow | null} */
+  #row = null;
+
+  /**
+   * @param {object} options
+   * @param {keyof JobLinks} options.kind
+   * @param {string} options.textClass
+   * @param {HoverLabel} options.hover
+   * @param {(row: JobRow) => void} options.onPress
+   * @param {(row: JobRow, source: Clutter.Actor) => void} options.onMenu
+   * @param {() => void} options.onFocus
+   * @param {(row: JobRow) => string} options.action What a press does, for the hover label.
+   * @param {(row: JobRow) => string} options.describe The same for a screen reader.
+   */
+  constructor(options) {
+    this.#kind = options.kind;
+    this.#describe = options.describe;
+    this.#label = label(options.textClass);
+    this.actor = options.hover.attach(
+      new St.Button({
+        style_class: `allot-card-text allot-card-text-${options.kind}`,
+        child: this.#label,
+        x_expand: true,
+        x_align: Clutter.ActorAlign.START,
+        y_align: Clutter.ActorAlign.CENTER,
+      }),
+    );
+    this.actor.connect("clicked", () => {
+      if (this.#row !== null && this.#isLink) {
+        // The hover label lies over the detail line, where a failure shows its note.
+        options.hover.hide();
+        options.onPress(this.#row);
+      }
+    });
+    this.actor.connect("popup-menu", () => {
+      if (this.#row !== null) {
+        options.onMenu(this.#row, this.actor);
+      }
+    });
+    this.actor.connect("key-focus-in", () => {
+      this.#describeAction();
+      options.onFocus();
+    });
+    this.actor.allotHoverClass = options.textClass;
+    this.actor.allotHoverAction = () =>
+      this.#row !== null && this.#isLink ? options.action(this.#row) : "";
+  }
+
+  /**
+   * @param {JobRow} row
+   * @param {object} shown
+   * @param {string} shown.markup
+   * @param {string} shown.name
+   * @param {string} shown.hover The full text, which the card may shorten.
+   */
+  update(row, shown) {
+    this.#row = row;
+    const isLink = this.#isLink;
+    this.#label.clutter_text.set_markup(shown.markup);
+    this.actor.accessible_name = shown.name;
+    this.actor.allotHover = shown.hover;
+    this.actor.can_focus = isLink;
+    this.actor.accessible_role = isLink ? Atk.Role.PUSH_BUTTON : Atk.Role.LABEL;
+    setClass(this.actor, "allot-link", isLink);
+    // A shell whose actors have no cursor of their own keeps the arrow.
+    if (Clutter.CursorType !== undefined) {
+      this.actor.set_cursor_type(
+        isLink ? Clutter.CursorType.POINTER : Clutter.CursorType.DEFAULT,
+      );
+    }
+  }
+
+  /** @returns {boolean} */
+  get #isLink() {
+    return this.#row?.links[this.#kind] ?? false;
+  }
+
+  // Only when focus arrives, as for the card's action.
+  #describeAction() {
+    if (this.#row !== null) {
+      this.actor.get_accessible()?.set_description(this.#describe(this.#row));
+    }
+  }
+}
+
 export class JobCardView {
   #actions;
   /** @type {JobRow | null} */
@@ -175,11 +279,30 @@ export class JobCardView {
       style_class: "allot-card",
       orientation: Clutter.Orientation.VERTICAL,
       x_expand: true,
+      reactive: true,
+    });
+    this.actor.connect("button-press-event", (_actor, event) => {
+      if (event.get_button() !== Clutter.BUTTON_SECONDARY || this.#row === null) {
+        return Clutter.EVENT_PROPAGATE;
+      }
+      actions.menu(this.#row, null);
+      return Clutter.EVENT_STOP;
     });
 
+    const linkOptions = {
+      hover,
+      onMenu: actions.menu,
+      onFocus: () => actions.focused(this.actor),
+    };
     this.#shortId = label("allot-strip-id");
-    this.#project = label("allot-strip-project");
-    this.#project.x_expand = true;
+    this.#project = new CardLink({
+      ...linkOptions,
+      kind: "folder",
+      textClass: "allot-strip-project",
+      onPress: (row) => actions.openFolder(row.id),
+      action: () => OPEN_FOLDER,
+      describe: (row) => openFolderDescription(row.session.projectPath, GLib.get_home_dir()),
+    });
     this.#usage = label("allot-strip-usage");
     this.#gapIcon = hover.attach(
       new St.Icon({
@@ -190,7 +313,7 @@ export class JobCardView {
       }),
     );
     this.#strip = new St.BoxLayout({ style_class: "allot-strip" });
-    for (const child of [this.#shortId, this.#project, this.#usage, this.#gapIcon]) {
+    for (const child of [this.#shortId, this.#project.actor, this.#usage, this.#gapIcon]) {
       this.#strip.add_child(child);
     }
 
@@ -209,8 +332,14 @@ export class JobCardView {
     this.#tileIcon.x_align = Clutter.ActorAlign.CENTER;
     this.#tileIcon.y_align = Clutter.ActorAlign.CENTER;
 
-    this.#command = label("allot-command");
-    this.#command.x_expand = true;
+    this.#command = new CardLink({
+      ...linkOptions,
+      kind: "command",
+      textClass: "allot-command",
+      onPress: (row) => actions.show(row.id),
+      action: (row) => showText(actions.appName(row.id)),
+      describe: (row) => showText(actions.appName(row.id)),
+    });
 
     this.#chipIcon = new St.Icon({ style_class: "allot-chip-icon", icon_name: "alarm-symbolic" });
     this.#chipLabel = new St.Label({
@@ -227,7 +356,7 @@ export class JobCardView {
     // The Auto chip of an automatic lease, in the class chip's own style, with its tooltip.
     this.#autoChip = hover.attach(
       new St.BoxLayout({
-        style_class: "allot-chip",
+        style_class: "allot-chip allot-chip-auto",
         y_align: Clutter.ActorAlign.CENTER,
         accessible_name: AUTO_NAME,
         visible: false,
@@ -248,6 +377,11 @@ export class JobCardView {
       y_align: Clutter.ActorAlign.CENTER,
     });
     this.#action.connect("clicked", () => this.#pressed());
+    this.#action.connect("popup-menu", () => {
+      if (this.#row !== null) {
+        actions.menu(this.#row, this.#action);
+      }
+    });
     this.#action.connect("key-focus-in", () => {
       this.#describeAction();
       this.#actions.focused(this.actor);
@@ -259,7 +393,13 @@ export class JobCardView {
     });
 
     const top = new St.BoxLayout({ style_class: "allot-row-top" });
-    for (const child of [this.#tile, this.#command, this.#chip, this.#autoChip, this.#action]) {
+    for (const child of [
+      this.#tile,
+      this.#command.actor,
+      this.#chip,
+      this.#autoChip,
+      this.#action,
+    ]) {
       top.add_child(child);
     }
 
@@ -321,7 +461,11 @@ export class JobCardView {
     const { card, session } = row;
 
     this.#shortId.text = session.shortId;
-    this.#project.text = session.project;
+    this.#project.update(row, {
+      markup: escape(session.project),
+      name: session.project,
+      hover: session.projectPath,
+    });
     this.#usage.text = session.usage;
     this.#usage.visible = session.usage !== "";
     this.#gapIcon.visible = session.gaps !== "";
@@ -329,20 +473,21 @@ export class JobCardView {
     this.#gapIcon.allotHover = session.gaps;
 
     this.#showTile(card);
-    this.#command.accessible_name = row.command;
-    this.#command.clutter_text.set_markup(
-      card.isStruck ? `<s>${escape(row.command)}</s>` : escape(row.command),
-    );
+    this.#command.update(row, {
+      markup: card.isStruck ? `<s>${escape(row.command)}</s>` : escape(row.command),
+      name: row.command,
+      hover: row.command,
+    });
     this.#chipLabel.text = card.chip;
     this.#chipIcon.visible = card.isBenchmark;
     setClass(this.#chip, "allot-chip-benchmark", card.isBenchmark);
     this.#autoChip.visible = card.isAutomatic;
-    for (const actor of [this.#tile, this.#command, this.#chip, this.#autoChip]) {
+    for (const actor of [this.#tile, this.#command.actor, this.#chip, this.#autoChip]) {
       actor.opacity = card.isEnded ? dimmedOpacity(ENDED_OPACITY) : 255;
     }
 
     this.#showAction(card, before?.card.action ?? "none");
-    this.#showDetail(card);
+    this.#showDetail(card, row.note);
     this.#showAnswers(card.answers);
     this.#stepper.update(card.steps, animate);
     this.#bar.update(card, animate && before !== null);
@@ -441,32 +586,43 @@ export class JobCardView {
     }
   }
 
-  /** @param {JobCard} card */
-  #showDetail(card) {
-    const icons = { timer: "alarm-symbolic", check: "object-select-symbolic" };
-    this.#detailIcon.visible = card.icon !== "none";
-    if (card.icon === "resize") {
+  /**
+   * @param {JobCard} card
+   * @param {string} note A failed link's note, which takes the line's place; empty for none.
+   */
+  #showDetail(card, note) {
+    const icon = note === "" ? card.icon : "warning";
+    const icons = {
+      timer: "alarm-symbolic",
+      check: "object-select-symbolic",
+      warning: WARNING_ICON,
+    };
+    this.#detailIcon.visible = icon !== "none";
+    if (icon === "resize") {
       this.#detailIcon.gicon = this.#actions.resizeIcon;
-    } else if (card.icon !== "none") {
-      this.#detailIcon.icon_name = icons[card.icon];
+    } else if (icon !== "none") {
+      this.#detailIcon.icon_name = icons[icon];
     }
-    setClass(this.#detailIcon, "allot-detail-icon-check", card.icon === "check");
-    setClass(this.#detailIcon, "allot-detail-icon-resize", card.icon === "resize");
+    for (const kind of ["check", "resize", "warning"]) {
+      setClass(this.#detailIcon, `allot-detail-icon-${kind}`, icon === kind);
+    }
     const strong = card.strong === "" ? "" : `<b>${escape(card.strong)}</b>`;
-    this.#detail.clutter_text.set_markup(strong + escape(card.detail));
-    this.#detail.allotHover = card.detailTooltip;
-    // A line with an icon, a benchmark status or a resize, wraps instead of truncating.
-    const wraps = card.icon !== "none";
+    this.#detail.clutter_text.set_markup(
+      note === "" ? strong + escape(card.detail) : escape(note),
+    );
+    this.#detail.allotHover = note === "" ? card.detailTooltip : "";
+    // A line with an icon, a benchmark status, a resize or a note, wraps instead of truncating.
+    const wraps = icon !== "none";
     this.#detail.clutter_text.line_wrap = wraps;
     this.#detail.clutter_text.ellipsize = wraps
       ? Pango.EllipsizeMode.NONE
       : Pango.EllipsizeMode.END;
     if (this.#row !== null) {
-      this.#detail.accessible_name = detailText(this.#row);
+      this.#detail.accessible_name = note === "" ? detailText(this.#row) : note;
     }
-    setClass(this.#detail, "allot-danger", card.detailIsDanger);
+    setClass(this.#detail, "allot-danger", note === "" && card.detailIsDanger);
     this.#time.text = card.time;
-    this.#time.visible = card.time !== "";
+    this.#time.visible = note === "" && card.time !== "";
     setClass(this.#time, "allot-warning", card.timeIsWarning);
   }
 

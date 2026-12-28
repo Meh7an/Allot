@@ -1,5 +1,6 @@
 import { indicatorStatus } from "./indicator-status.js";
 import { JobAnswers } from "./job-answers.js";
+import { NOTE_MS, bringNote, folderNote } from "./job-links.js";
 import { JobStops } from "./job-stops.js";
 import { resourcesView } from "./resources-view.js";
 import { serviceBanner } from "./service-banner.js";
@@ -11,11 +12,12 @@ import { HIDDEN_UPDATE, NO_PRESS, updateView } from "./update-view.js";
 /** @import { PollResult, ServiceStatus } from "./results.js" */
 /** @import { AnswerResult } from "./answer-result.js" */
 /** @import { IndicatorStatus } from "./indicator-status.js" */
+/** @import { JobLinker, LinkState } from "./job-links.js" */
 /** @import { StopKind } from "./job-stops.js" */
 /** @import { ResourcesView } from "./resources-view.js" */
 /** @import { ServiceBanner } from "./service-banner.js" */
 /** @import { TraySettings } from "./settings.js" */
-/** @import { PanelSnapshot } from "./snapshot.js" */
+/** @import { JobRow, PanelSnapshot } from "./snapshot.js" */
 /** @import { StopResult } from "./stop-result.js" */
 /** @import { UpdatePress, UpdateView } from "./update-view.js" */
 /** @import { ResizeAnswer, UiState } from "../contract.g.mjs" */
@@ -139,7 +141,22 @@ export class PopupModel {
   answerer = null;
 
   /**
-   * Called after a change that no poll or press caused: allotd answered a Kill or Remove.
+   * Brings a job's app forward and opens its folder; without one, links do nothing.
+   *
+   * @type {JobLinker | null}
+   */
+  linker = null;
+
+  /**
+   * Called when a link worked and the popup is not kept open, so the caller can close it.
+   *
+   * @type {() => void}
+   */
+  onLinkDone = () => {};
+
+  /**
+   * Called after a change that no poll or press caused: allotd answered a Kill or Remove, or a
+   * link's outcome came in.
    *
    * @type {(change: ModelChange) => void}
    */
@@ -160,8 +177,8 @@ export class PopupModel {
   onAnswerDone = () => {};
 
   /**
-   * Called with what a screen reader says when an answer went through. The card announces a
-   * refusal itself.
+   * Called with what a screen reader says when an answer went through or a link failed. The card
+   * announces a refused answer itself.
    *
    * @type {(text: string) => void}
    */
@@ -169,6 +186,17 @@ export class PopupModel {
 
   #stops;
   #answers = new JobAnswers();
+  #now;
+  /**
+   * The host app's name by lease, kept because a gone app no longer has a window to ask.
+   *
+   * @type {Map<number, string>}
+   */
+  #appNames = new Map();
+  /** @type {Set<number>} */
+  #appGone = new Set();
+  /** @type {Map<number, { text: string, untilMs: number }>} */
+  #notes = new Map();
   #clock;
   /** @type {ServiceStatus} */
   #status = "starting";
@@ -188,6 +216,7 @@ export class PopupModel {
    *   tests pass their own.
    */
   constructor(now = () => Date.now()) {
+    this.#now = now;
     this.#stops = new JobStops(now);
     this.#clock = new StateClock(now);
     this.snapshot = panelSnapshot("starting", null);
@@ -211,6 +240,13 @@ export class PopupModel {
     this.#lastKnown = lastKnown;
     this.#startProblem = startProblem;
     this.#clock.received(result.state);
+    this.#appGone.clear();
+    const leases = new Set(this.#shown?.active.map((job) => job.lease.id));
+    for (const lease of [...this.#appNames.keys()]) {
+      if (!leases.has(lease)) {
+        this.#appNames.delete(lease);
+      }
+    }
     if (result.state === null) {
       this.#stops.cancelConfirms();
     } else {
@@ -235,6 +271,7 @@ export class PopupModel {
       answers: this.#answers.views,
       nowMs: this.#clock.nowMs,
       firstRun: { isDone: this.settings.first_run_done, doNotDisturb: this.doNotDisturb },
+      links: this.#linkState(),
     });
     this.snapshot = next;
     this.resources = resourcesView(
@@ -375,13 +412,19 @@ export class PopupModel {
   }
 
   /**
-   * The milliseconds until a card changes by itself (a countdown second or a hold ending), or
-   * `null`.
+   * The milliseconds until a card changes by itself (a countdown second, or a hold or a failure
+   * note ending), or `null`.
    *
    * @returns {number | null}
    */
   get nextStopChangeMs() {
-    return this.#stops.nextChangeMs;
+    const stop = this.#stops.nextChangeMs;
+    const now = this.#now();
+    const waits = [...this.#notes.values()].map((note) => Math.max(0, note.untilMs - now));
+    if (stop !== null) {
+      waits.push(stop);
+    }
+    return waits.length === 0 ? null : Math.min(...waits);
   }
 
   /**
@@ -458,6 +501,71 @@ export class PopupModel {
   }
 
   /**
+   * The display name of the app a card's command brings forward, for its tooltip, its menu and a
+   * screen reader. It is looked up on each call, since the app's window can come and go.
+   *
+   * @param {number} lease
+   * @returns {string | null}
+   */
+  appName(lease) {
+    const row = this.#row(lease);
+    if (this.linker !== null && row !== null && row.hostChain.length > 0) {
+      const name = this.linker.appName(row.hostChain, row.session.projectPath);
+      if (name !== null) {
+        this.#appNames.set(lease, name);
+      }
+    }
+    return this.#appNames.get(lease) ?? null;
+  }
+
+  /**
+   * A press of a card's command, or its menu's Show: brings the job's app forward.
+   *
+   * @param {number} lease
+   */
+  pressShow(lease) {
+    const row = this.#row(lease);
+    if (this.linker === null || row === null || !row.links.command) {
+      return;
+    }
+    const app = this.appName(lease);
+    // The popup goes first: a window that opened while it held the keyboard gets the focus when it
+    // lets go, which would take it from the window brought forward.
+    const outcome = this.linker.bring(row.hostChain, row.session.projectPath, () =>
+      this.#closeUnlessKept(),
+    );
+    if (outcome === "gone") {
+      this.#appGone.add(lease);
+    }
+    this.#showNote(lease, bringNote(outcome, app));
+  }
+
+  /**
+   * A press of a card's project name, or its menu's Open Folder: opens the folder.
+   *
+   * @param {number} lease
+   * @returns {Promise<void> | null} The opening when the project name is a link, for the tests to
+   *   await.
+   */
+  pressOpenFolder(lease) {
+    const row = this.#row(lease);
+    if (this.linker === null || row === null || !row.links.folder) {
+      return null;
+    }
+    const { project, projectPath } = row.session;
+    // The second handler ignores a rejection: only the extension being disabled cancels it.
+    return this.linker.openFolder(projectPath).then(
+      (outcome) => {
+        this.#showNote(lease, folderNote(outcome, project));
+        if (outcome === "opened") {
+          this.#closeUnlessKept();
+        }
+      },
+      () => {},
+    );
+  }
+
+  /**
    * Focus left a Kill? confirm: it goes back to Kill.
    *
    * @param {number} lease
@@ -516,6 +624,59 @@ export class PopupModel {
   /** @returns {boolean} */
   get isPinned() {
     return this.mode === "pinned";
+  }
+
+  /**
+   * @param {number} lease
+   * @returns {JobRow | null}
+   */
+  #row(lease) {
+    for (const group of this.snapshot.groups) {
+      const row = group.jobs.find((job) => job.id === lease);
+      if (row !== undefined) {
+        return row;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * A failure keeps the popup open and shows its note, which a second press restarts.
+   *
+   * @param {number} lease
+   * @param {string} note Empty when the link worked, which ends an earlier note.
+   */
+  #showNote(lease, note) {
+    if (note === "") {
+      this.#notes.delete(lease);
+    } else {
+      this.#notes.set(lease, { text: note, untilMs: this.#now() + NOTE_MS });
+    }
+    this.onChange(this.refresh());
+    if (note !== "") {
+      this.onAnnounce(note);
+    }
+  }
+
+  #closeUnlessKept() {
+    if (!this.isStayOpen) {
+      this.onLinkDone();
+    }
+  }
+
+  /** @returns {LinkState} */
+  #linkState() {
+    const now = this.#now();
+    /** @type {Map<number, string>} */
+    const notes = new Map();
+    for (const [lease, note] of [...this.#notes]) {
+      if (note.untilMs > now) {
+        notes.set(lease, note.text);
+      } else {
+        this.#notes.delete(lease);
+      }
+    }
+    return { appGone: this.#appGone, notes };
   }
 
   /** @returns {string} */

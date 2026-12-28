@@ -6,6 +6,7 @@ import { formatTime } from "resource:///org/gnome/shell/misc/dateUtils.js";
 import * as Main from "resource:///org/gnome/shell/ui/main.js";
 import * as PopupMenu from "resource:///org/gnome/shell/ui/popupMenu.js";
 
+import { AppLinks } from "./app-links.js";
 import {
   DaemonConnection,
   createOffBusProbe,
@@ -64,6 +65,9 @@ export default class AllotExtension extends Extension {
     this._model.onStopAnswered = () => this._poller?.pollNow();
     this._model.onAnswerDone = () => this._poller?.pollNow();
     this._model.onAnnounce = (text) => this._popup?.announce(text);
+    this._links = new AppLinks();
+    this._model.linker = this._links;
+    this._model.onLinkDone = () => this._popup?.close();
     this._model.timeOfDay = (ms) => formatTime(new Date(ms), { timeOnly: true });
     // A copy that is not a release package has no version, and then shows no notes.
     this._model.ownVersion = this.metadata["version-name"] ?? null;
@@ -139,6 +143,7 @@ export default class AllotExtension extends Extension {
     this._poller?.stop();
     this._connection.cancel();
     this._files.cancel();
+    this._links.destroy();
     this._notifier.destroy();
     this._notificationSettings.disconnect(this._notificationSettingsId);
     this._contextMenu.destroy();
@@ -151,6 +156,7 @@ export default class AllotExtension extends Extension {
     this._client = null;
     this._connection = null;
     this._files = null;
+    this._links = null;
     this._notifier = null;
     this._notificationSettings = null;
     this._contextMenu = null;

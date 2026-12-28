@@ -114,3 +114,105 @@ export function titleNamesFolder(title, name) {
 function isBoundary(char) {
     return char === undefined || /\s/.test(char) || BOUNDARIES.includes(char);
 }
+/**
+ * How bringing a job's host app forward ended.
+ *
+ * - `shown`: a window of the app came to the front.
+ * - `gone`: the lease holder no longer runs, so neither does the app the job ran in.
+ * - `no-window`: the holder runs, but no process of its host chain owns a window.
+ *
+ * @typedef {"shown" | "gone" | "no-window"} BringOutcome
+ */
+/**
+ * How opening the project folder ended.
+ *
+ * @typedef {"opened" | "missing" | "failed"} FolderOutcome
+ */
+/**
+ * Brings a job's host app forward and opens its folder; the panel supplies it, the tests fake it.
+ *
+ * @typedef {object} JobLinker
+ * @property {(chain: readonly HostProcess[], folder: string) => string | null} appName
+ *   The display name of the app whose window the command would bring forward.
+ * @property {(chain: readonly HostProcess[], folder: string, onFound: () => void) =>
+ *   BringOutcome} bring
+ *   Calls `onFound` once it has a window, right before that window comes forward.
+ * @property {(path: string) => Promise<FolderOutcome>} openFolder
+ */
+/**
+ * What the panel itself knows about its cards' links, by lease, beyond allotd's state.
+ *
+ * @typedef {object} LinkState
+ * @property {ReadonlySet<number>} appGone
+ *   The last click found the app gone; the command stays plain until the next poll.
+ * @property {ReadonlyMap<number, string>} notes
+ *   The failure notes still showing.
+ */
+/** How long a failure note replaces the card's detail line. */
+export const NOTE_MS = 4000;
+/** The tooltip line of the project name. */
+export const OPEN_FOLDER = "Open folder";
+/** The card menu's words, in the title case both desktops use for menus. */
+export const MENU_OPEN_FOLDER = "Open Folder";
+export const MENU_COPY_COMMAND = "Copy Command";
+export const MENU_COPY_FOLDER_PATH = "Copy Folder Path";
+/**
+ * The command's tooltip line.
+ *
+ * @param {string | null} app
+ * @returns {string} For example `Show Terminal`.
+ */
+export function showText(app) {
+    return `Show ${app !== null && app !== void 0 ? app : "app"}`;
+}
+/**
+ * The card menu's first item.
+ *
+ * @param {string | null} app
+ * @returns {string}
+ */
+export function menuShowText(app) {
+    return `Show ${app !== null && app !== void 0 ? app : "App"}`;
+}
+/**
+ * What a screen reader says after the project name: the action, then the path.
+ *
+ * @param {string} path
+ * @param {string} home The home folder, which the path shows as `~`.
+ * @returns {string}
+ */
+export function openFolderDescription(path, home) {
+    const root = home.replace(/\/+$/, "");
+    const inHome = root !== "" && (path === root || path.startsWith(`${root}/`));
+    return `${OPEN_FOLDER}, ${inHome ? `~${path.slice(root.length)}` : path}`;
+}
+/**
+ * @param {BringOutcome} outcome
+ * @param {string | null} app
+ * @returns {string} The failure note, or empty when the app came forward.
+ */
+export function bringNote(outcome, app) {
+    switch (outcome) {
+        case "shown":
+            return "";
+        case "gone":
+            return `${app !== null && app !== void 0 ? app : "The app"} is no longer running`;
+        case "no-window":
+            return `${app !== null && app !== void 0 ? app : "The app"} has no window to show`;
+    }
+}
+/**
+ * @param {FolderOutcome} outcome
+ * @param {string} name The project folder's name, as the strip shows it.
+ * @returns {string} The failure note, or empty when the folder opened.
+ */
+export function folderNote(outcome, name) {
+    switch (outcome) {
+        case "opened":
+            return "";
+        case "missing":
+            return `The folder ${name} no longer exists`;
+        case "failed":
+            return `Couldn't open ${name}`;
+    }
+}

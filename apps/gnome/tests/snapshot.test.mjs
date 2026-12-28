@@ -66,6 +66,7 @@ test("busy fixture rows carry their session strip", () => {
     shortId: "3f2a9c1e",
     project: "app",
     projectPath: "E:\\work\\app",
+    cwdOpenable: true,
     usage: "7.8 cores · 2.9 GB",
     gaps: "",
   });
@@ -155,6 +156,7 @@ test("a job of an unregistered session uses the lease cwd", () => {
     shortId: "a1b2c3d4",
     project: "allot",
     projectPath: "/home/user/work/allot/",
+    cwdOpenable: false,
     usage: "",
     gaps: "",
   });

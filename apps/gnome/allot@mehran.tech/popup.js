@@ -29,12 +29,12 @@ import {
 import { Announcer } from "./lib/accessible-text.js";
 import { APP_NAME } from "./lib/indicator-status.js";
 import { anchoredPosition, clampInto, maxHeight } from "./lib/placement.js";
-import { MoreOptionsMenu } from "./menus.js";
+import { JobCardMenu, MoreOptionsMenu } from "./menus.js";
 import { ResourcesCard } from "./resources-card.js";
 
 /** @import { ResizeAnswer } from "./contract.g.mjs" */
 /** @import { PopupModel } from "./lib/popup-model.js" */
-/** @import { HeaderGlyph } from "./lib/snapshot.js" */
+/** @import { HeaderGlyph, JobRow } from "./lib/snapshot.js" */
 
 /**
  * A row of the job list: a key that stays the same while the row is shown, how to make its
@@ -100,6 +100,7 @@ export class AllotPopup {
   #resources;
   #menuManager;
   #more;
+  #cardMenu;
   /** @type {string | null} */
   #listCap = null;
   #scrollWait = 0;
@@ -148,6 +149,10 @@ export class AllotPopup {
         }
       },
       focused: (actor) => ensureActorVisibleInScrollView(this.#scroll, actor),
+      show: (lease) => this.#model.pressShow(lease),
+      openFolder: (lease) => this.#model.pressOpenFolder(lease),
+      menu: (row, source) => this.#openCardMenu(row, source),
+      appName: (lease) => this.#model.appName(lease),
       appIcon: this.#appIcons.icon,
       resizeIcon: new Gio.FileIcon({
         file: options.iconDirectory.get_child("allot-resize-symbolic.svg"),
@@ -253,6 +258,14 @@ export class AllotPopup {
       }
     });
 
+    this.#cardMenu = new JobCardMenu({
+      onShow: this.#cardActions.show,
+      onOpenFolder: this.#cardActions.openFolder,
+    });
+    Main.uiGroup.add_child(this.#cardMenu.menu.actor);
+    this.#cardMenu.menu.actor.hide();
+    this.#menuManager.addMenu(this.#cardMenu.menu);
+
     this.#monitorsChangedId = Main.layoutManager.connect("monitors-changed", () =>
       this.#keepOnScreen(),
     );
@@ -330,6 +343,7 @@ export class AllotPopup {
     this.#hover.hide();
     // GNOME 51 takes options here; 48 to 50 read the object as no animation too.
     this.#more.menu.close({ animate: false });
+    this.#cardMenu.menu.close({ animate: false });
     this.#endDrag();
     this.#releaseModal();
     Main.ctrlAltTabManager.removeGroup(this.#actor);
@@ -442,6 +456,7 @@ export class AllotPopup {
       theme.unload_stylesheet(this.#contrastSheet);
     }
     this.#more.destroy();
+    this.#cardMenu.destroy();
     this.#resources.destroy();
     Main.layoutManager.removeChrome(this.#actor);
     this.#actor.destroy();
@@ -755,6 +770,18 @@ export class AllotPopup {
    */
   #inPopup(actor) {
     return actor !== this.#actor && this.#actor.contains(actor);
+  }
+
+  /**
+   * @param {JobRow} row
+   * @param {Clutter.Actor | null} source The control the menu key was pressed on, or `null` for a
+   *   click, which opens the menu at the pointer.
+   */
+  #openCardMenu(row, source) {
+    this.#hover.hide();
+    const [x, y] = source === null ? global.get_pointer() : source.get_transformed_position();
+    const [width, height] = source === null ? [0, 0] : source.get_transformed_size();
+    this.#cardMenu.open(row, this.#model.appName(row.id), { x, y, width, height });
   }
 
   /** @param {number} lease */

@@ -1,10 +1,12 @@
 import * as format from "./format.js";
 import * as jobCard from "./job-card.js";
+import { jobLinks } from "./job-links.js";
 import * as unleasedText from "./unleased-text.js";
 
-/** @import { Lease, UiSession, UiState } from "../contract.g.mjs" */
+/** @import { HostProcess, Lease, UiSession, UiState } from "../contract.g.mjs" */
 /** @import { ServiceStatus } from "./results.js" */
 /** @import { JobCard } from "./job-card.js" */
+/** @import { JobLinks, LinkState } from "./job-links.js" */
 /** @import { AnswerView } from "./job-answers.js" */
 /** @import { ShownJobs, StopView } from "./job-stops.js" */
 
@@ -42,6 +44,9 @@ import * as unleasedText from "./unleased-text.js";
  *   The project folder name, or empty.
  * @property {string} projectPath
  *   The full working directory, for the project's tooltip.
+ * @property {boolean} cwdOpenable
+ *   The session's own folder can be opened: allotd sent its path whole. A path taken from the
+ *   lease because the session has none is never opened.
  * @property {string} usage
  *   Live session usage, `also running` on a queued card of a session that runs a job, or
  *   empty when the session is not registered.
@@ -64,6 +69,13 @@ import * as unleasedText from "./unleased-text.js";
  * @property {boolean} isEnding
  *   Stopped or removed in this popup and still showing its final state, or a finished
  *   benchmark; it no longer counts in the summary.
+ * @property {HostProcess[]} hostChain
+ *   The lease holder and its running ancestors, nearest first; empty for a queued or finished
+ *   job.
+ * @property {JobLinks} links
+ *   Which of the command and the project name are links.
+ * @property {string} note
+ *   A failed link's note, which takes the detail line's place for a while; empty for none.
  */
 
 /**
@@ -169,6 +181,8 @@ import * as unleasedText from "./unleased-text.js";
  *   Last known state always shows its own time.
  * @property {FirstRunState} [firstRun]
  *   Done and Do Not Disturb, for the first-run card; no card without it.
+ * @property {LinkState} [links]
+ *   What the panel knows about its cards' links beyond allotd's state.
  */
 
 export const WELCOME_TITLE = "Welcome to Allot";
@@ -216,6 +230,7 @@ export function panelSnapshot(status, state, options = {}) {
   // A stopped or removed benchmark no longer holds anything back.
   let benchmarkAhead = shown.active.some((job) => isBenchmark(job.lease) && !isEnding(job.lease));
   const othersActive = shown.active.some((job) => !isEnding(job.lease));
+  const noteOf = (/** @type {number} */ id) => options.links?.notes.get(id) ?? "";
 
   /** @type {JobRow[]} */
   const benchmark = [];
@@ -225,10 +240,14 @@ export function panelSnapshot(status, state, options = {}) {
   const waiting = [];
   for (const job of shown.active) {
     const { lease } = job;
+    const session = strip(lease.holder.session, lease.cwd, sessions, false);
+    // A last known or stopped job has no live holder to bring forward.
+    const linkRow = lastKnown || isEnding(lease) ? "recent" : "active";
+    const appGone = options.links?.appGone.has(lease.id) ?? false;
     const row = {
       id: lease.id,
       command: lease.label,
-      session: strip(lease.holder.session, lease.cwd, sessions, false),
+      session,
       isQueued: false,
       card: jobCard.forActive(
         job,
@@ -238,6 +257,9 @@ export function panelSnapshot(status, state, options = {}) {
         answers.get(lease.id) ?? null,
       ),
       isEnding: isEnding(lease),
+      hostChain: job.host_chain,
+      links: jobLinks(linkRow, job.host_chain, session.cwdOpenable, appGone),
+      note: noteOf(lease.id),
     };
     (isBenchmark(lease) ? benchmark : running).push(row);
   }
@@ -252,13 +274,17 @@ export function panelSnapshot(status, state, options = {}) {
       stopOf(lease),
       othersActive,
     );
+    const session = strip(lease.holder.session, lease.cwd, sessions, alsoRunning);
     const row = {
       id: lease.id,
       command: lease.label,
-      session: strip(lease.holder.session, lease.cwd, sessions, alsoRunning),
+      session,
       isQueued: true,
       card,
       isEnding: isEnding(lease),
+      hostChain: [],
+      links: jobLinks("queued", [], session.cwdOpenable, false),
+      note: noteOf(lease.id),
     };
     if (isBenchmark(lease)) {
       benchmark.push(row);
@@ -267,7 +293,7 @@ export function panelSnapshot(status, state, options = {}) {
       waiting.push(row);
     }
   }
-  benchmark.push(...finished(state, shown, sessions, now));
+  benchmark.push(...finished(state, shown, sessions, now, noteOf));
 
   /** @type {JobGroup[]} */
   const groups = [];
@@ -452,9 +478,10 @@ function unleasedLine(sessions, now) {
  * @param {ShownJobs} shown
  * @param {Map<string, UiSession>} sessions
  * @param {number} now
+ * @param {(id: number) => string} noteOf
  * @returns {JobRow[]}
  */
-function finished(state, shown, sessions, now) {
+function finished(state, shown, sessions, now, noteOf) {
   const live = new Set([
     ...shown.active.map((job) => job.lease.id),
     ...shown.queue.map((job) => job.lease.id),
@@ -472,13 +499,17 @@ function finished(state, shown, sessions, now) {
     ) {
       continue;
     }
+    const session = strip(run.session ?? "", run.cwd, sessions, false);
     rows.push({
       id,
       command: run.command,
-      session: strip(run.session ?? "", run.cwd, sessions, false),
+      session,
       isQueued: false,
       card: jobCard.forFinished(run, noise),
       isEnding: true,
+      hostChain: [],
+      links: jobLinks("recent", [], session.cwdOpenable, false),
+      note: noteOf(id),
     });
   }
   return rows;
@@ -543,7 +574,8 @@ function isBenchmark(lease) {
  */
 function strip(key, jobCwd, sessions, alsoRunning) {
   const session = sessions.get(key);
-  const cwd = session?.cwd || jobCwd;
+  const ownCwd = session?.cwd ?? "";
+  const cwd = ownCwd || jobCwd;
   let usage = "";
   if (alsoRunning) {
     usage = "also running";
@@ -554,6 +586,7 @@ function strip(key, jobCwd, sessions, alsoRunning) {
     shortId: format.shortId(key),
     project: format.project(cwd),
     projectPath: cwd,
+    cwdOpenable: ownCwd !== "" && session?.cwd_openable === true,
     usage,
     gaps: unleasedText.gaps(session?.gaps ?? []),
   };
