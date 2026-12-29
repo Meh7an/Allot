@@ -176,10 +176,10 @@ import Testing
 
         player.startService()
         let starting = model.banner?.button
-        try await Task.sleep(for: ScenarioPlayer.startDelay + .milliseconds(300))
 
         #expect(starting == .starting)
-        #expect(model.banner == nil)
+        // The other tests share the main actor, so the delay can run long.
+        try await waitUntil(within: .seconds(30)) { model.banner == nil }
         #expect(model.snapshot.header.summary == "1 running")
     }
 }

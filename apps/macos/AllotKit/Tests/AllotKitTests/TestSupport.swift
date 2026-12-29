@@ -1,5 +1,6 @@
 import AllotContract
 import Foundation
+import Testing
 
 @testable import AllotKit
 
@@ -202,6 +203,15 @@ final class TestClock {
 
     var source: () -> ContinuousClock.Instant {
         { self.now }
+    }
+}
+
+@MainActor
+func waitUntil(within limit: Duration = .seconds(2), _ condition: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + limit
+    while !condition() {
+        try #require(ContinuousClock.now < deadline, "timed out")
+        try await Task.sleep(for: .milliseconds(10))
     }
 }
 

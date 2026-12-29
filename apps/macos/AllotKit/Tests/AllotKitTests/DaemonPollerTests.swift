@@ -148,12 +148,4 @@ private final class Flag: @unchecked Sendable {
 
         await loop.value
     }
-
-    private func waitUntil(_ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(2)
-        while !condition() {
-            try #require(ContinuousClock.now < deadline, "timed out")
-            try await Task.sleep(for: .milliseconds(10))
-        }
-    }
 }
