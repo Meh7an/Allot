@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-29
+
 ### Added
 
 - On Windows, `allot doctor` shows how many more jobs the session it runs in can nest (`job
@@ -729,7 +731,8 @@ First public release.
 - A logon task for autostart, and a runbook for health checks, troubleshooting, and
   configuration.
 
-[Unreleased]: https://github.com/meh7an/allot/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/meh7an/allot/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/meh7an/allot/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/meh7an/allot/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/meh7an/allot/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/meh7an/allot/compare/v0.9.1...v0.9.2
