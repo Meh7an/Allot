@@ -29,10 +29,12 @@ use tempfile::TempDir;
 use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
 
 pub const TOKEN: &str = "test-token";
-pub const ALICE_PID: u32 = 4_242;
-pub const BOB_PID: u32 = 5_353;
+// Past the highest pid macOS (99,999) and Linux (4,194,304) give out, so none of these is ever
+// the pid of a real process a test puts beside them.
+pub const ALICE_PID: u32 = 5_004_242;
+pub const BOB_PID: u32 = 5_005_353;
 /// A holder no machine in these tests lists until a test adds it.
-pub const CAROL_PID: u32 = 6_464;
+pub const CAROL_PID: u32 = 5_006_464;
 
 pub struct FakeSampler(Arc<Mutex<RawSample>>);
 

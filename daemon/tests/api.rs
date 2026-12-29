@@ -1915,6 +1915,7 @@ async fn test_kill_terminates_only_the_bound_tree_and_leaves_a_notice() {
 
 #[tokio::test]
 async fn test_kill_of_an_automatic_lease_ends_its_command_unless_that_is_a_guess() {
+    const BOBS_COMMAND_PID: u32 = 5_009_001;
     let daemon = Daemon::start().await;
     let acquire = |holder: Holder, tool_use_id: &'static str| {
         let request = small_request(holder, Some(AutomaticCall::new(tool_use_id)));
@@ -1947,11 +1948,11 @@ async fn test_kill_of_an_automatic_lease_ends_its_command_unless_that_is_a_guess
     let bobs = RawProcess {
         parent_pid: Some(BOB_PID),
         shell,
-        ..process(9_001, command.start_time)
+        ..process(BOBS_COMMAND_PID, command.start_time)
     };
     daemon.add_process(bobs);
     eventually("a sample with both commands", || async {
-        root_of(other).await == Some(9_001)
+        root_of(other).await == Some(BOBS_COMMAND_PID)
     })
     .await;
     assert_eq!(root_of(first).await, None);
