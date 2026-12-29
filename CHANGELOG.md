@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-29
+
 ### Added
 
 - Automatic leases, off by default (`hook.automatic_leases`; Settings > Service > Automatic
@@ -701,7 +703,8 @@ First public release.
 - A logon task for autostart, and a runbook for health checks, troubleshooting, and
   configuration.
 
-[Unreleased]: https://github.com/meh7an/allot/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/meh7an/allot/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/meh7an/allot/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/meh7an/allot/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/meh7an/allot/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/meh7an/allot/compare/v0.9.0...v0.9.1
