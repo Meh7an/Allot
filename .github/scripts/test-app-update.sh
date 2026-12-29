@@ -95,7 +95,7 @@ for file in "$zip" "$zip.sha256"; do
 done
 (cd "$work" && shasum -a 256 -c "$zip.sha256")
 ditto -x -k "$work/$zip" /Applications
-codesign -dv "$app" 2>&1 | grep -qx 'Signature=adhoc' || die "release $old is not signed ad hoc"
+[[ $(codesign -dv "$app" 2>&1) == *Signature=adhoc* ]] || die "release $old is not signed ad hoc"
 
 serve "${zips[0]}" "$new"
 python3 "$root/.github/scripts/serve-release.py" "$work/releases" "$port" "v$new" \

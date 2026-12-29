@@ -219,7 +219,7 @@ check() {
     tar -xzf "$out/$name.tar.gz" -C "$try"
     for file in "${binaries[@]}"; do
         codesign --verify --strict -R="$(requirement)" "$try/$name/$file"
-        codesign --verify --check-notarization -R="notarized""$try/$name/$file"
+        codesign --verify --check-notarization -R="notarized" "$try/$name/$file"
         cmp "$try/$name/$file" "$try/Allot.app/Contents/Helpers/$file"
         "$try/$name/$file" --version | grep -qx "$file $version"
     done
