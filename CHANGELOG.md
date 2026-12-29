@@ -19,6 +19,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- With automatic leases on, the lease check hook waits for room as long as `hook.wait_secs` says.
+  The plugin and `allot install` did not tell the hook its timeout, so it stopped after 5 s. The
+  plugin now needs Allot 0.11.0 or newer: an older `allot` refuses the argument and skips the lease
+  check with a warning. A hook entry an older `allot install` wrote to `settings.json` stays as it
+  is, and `allot doctor` says how to change it.
 - Windows: with `windows.lease_peaks` on, every lease put the session's `claude.exe` in one more
   nested job for good. The limit of 64 per session started over with each allotd restart, so a long
   session reached the most Windows nests, about 100, and CMake, Node and other programs in it could

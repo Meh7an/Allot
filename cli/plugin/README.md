@@ -24,8 +24,9 @@ only to `allotd` on `127.0.0.1`.
 
 ## Install
 
-Install Allot first (see the [main README](https://github.com/meh7an/allot#install)). Its
-`allot install` installs this plugin and sets `bin` for you. By hand:
+Install Allot 0.11.0 or newer first (see the
+[main README](https://github.com/meh7an/allot#install)). With an older one the lease check is
+skipped with a warning. Its `allot install` installs this plugin and sets `bin` for you. By hand:
 
 ```bash
 claude plugin install allot@allot --marketplace meh7an/allot --config bin=$HOME/.allot/bin

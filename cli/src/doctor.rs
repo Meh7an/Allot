@@ -394,12 +394,12 @@ fn check_automatic_setting(hook: &HookConfig) -> Check {
     Check::ok("automatic leases", detail)
 }
 
-/// What the lease check hook's registration leaves of `wait_secs`. The shipped registration passes
-/// no `--timeout`, so the hook plans for 10 s and waits 5 s at most: that is reported, but it is
-/// no warning, since nothing in the setup can change it until a release registers the argument.
-/// A warning is for a registration someone can fix: a `timeout` shorter than the hook plans for,
-/// or a `--timeout` shorter than the wait and its 5 s. `None` when there is no entry, which the
-/// hooks check reports.
+/// What the lease check hook's registration leaves of `wait_secs`. An entry an older allot wrote
+/// passes no `--timeout`, so the hook plans for 10 s and waits 5 s at most: that is reported, but
+/// it is no warning, since the entry works and `allot install` leaves it as it is. A warning is for
+/// a registration that contradicts itself or the setting: a `timeout` shorter than the hook plans
+/// for, or a `--timeout` shorter than the wait and its 5 s. `None` when there is no entry, which
+/// the hooks check reports.
 fn check_hook_wait(wait_secs: u64, registered: PreToolHook) -> Option<Check> {
     const NAME: &str = "hook wait";
     let (PreToolHook::Plugin(hook) | PreToolHook::Entry(hook)) = registered else {
@@ -438,11 +438,13 @@ fn check_hook_wait(wait_secs: u64, registered: PreToolHook) -> Option<Check> {
         ));
     }
     let detail = if waits < wait_secs {
+        let shipped = PreTool::shipped();
         format!(
             "the hook waits at most {waits} s of the {wait_secs} s hook.wait_secs allows: its \
-             registration passes no --timeout, so it plans for {planned} s, until a release that \
-             registers it; a command that still has no room is blocked, and Claude waits for its \
-             lease"
+             entry in ~/.claude/settings.json is from an older Allot and passes no --timeout, so \
+             it plans for {planned} s; for the whole wait, set the entry's `timeout` to {} and add \
+             \"--timeout\", \"{}\" to its `args`",
+            shipped.timeout, shipped.timeout
         )
     } else {
         format!("the hook waits up to {waits} s for room; its timeout is {timeout} s")
@@ -587,6 +589,8 @@ fn check_running(health: &HealthResponse, url: &str) -> Check {
 #[cfg(test)]
 mod tests {
     use std::{fs, process};
+
+    use allot_shared::config::MAX_HOOK_WAIT_SECS;
 
     use super::*;
     use crate::{output::plain, registered::ClaudeVersion, test_support::TempDir};
@@ -822,21 +826,30 @@ mod tests {
     }
 
     #[test]
-    fn test_check_hook_wait_reports_the_shipped_registrations_limit_without_a_warning() {
-        // 330 s registered, no `--timeout`: the hook plans for 10 s and waits 5. Nobody can fix
-        // that before a release registers the argument, so it is no warning and has no fix.
-        let check = check_hook_wait(60, PreToolHook::Plugin(PreTool::shipped())).unwrap();
-        assert_eq!(check.outcome, Outcome::Ok);
-        assert_eq!(check.fix, None);
+    fn test_check_hook_wait_is_plain_for_the_shipped_registration_up_to_the_longest_wait() {
+        for wait in [60, MAX_HOOK_WAIT_SECS] {
+            let check = check_hook_wait(wait, PreToolHook::Plugin(PreTool::shipped())).unwrap();
+            assert_eq!((check.outcome, check.fix), (Outcome::Ok, None));
+            assert!(
+                check.detail.contains(&format!("up to {wait} s")),
+                "{}",
+                check.detail
+            );
+        }
+    }
+
+    #[test]
+    fn test_check_hook_wait_reports_an_older_entrys_limit_without_a_warning() {
+        // No `--timeout`: the hook plans for 10 s and waits 5.
+        let check = check_hook_wait(60, hook(10, None)).unwrap();
+        assert_eq!((check.outcome, check.fix), (Outcome::Ok, None));
         assert!(
-            check.detail.contains("at most 5 s of the 60 s"),
+            check.detail.contains("at most 5 s of the 60 s")
+                && check.detail.contains("no --timeout")
+                && check.detail.contains("\"--timeout\", \"330\""),
             "{}",
             check.detail
         );
-        assert!(check.detail.contains("no --timeout"), "{}", check.detail);
-        // Also for an entry an older allot wrote, which has 10 s.
-        let older = check_hook_wait(60, hook(10, None)).unwrap();
-        assert_eq!((older.outcome, older.fix), (Outcome::Ok, None));
     }
 
     #[test]

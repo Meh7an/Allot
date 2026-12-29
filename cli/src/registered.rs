@@ -495,17 +495,17 @@ mod tests {
     }
 
     #[test]
-    fn test_pre_tool_passes_no_timeout_until_released_allots_know_it() {
-        // A plugin install takes this file from main next to a released `allot`. 0.11.0-beta.1 and
-        // older refuse `--timeout` and then skip every lease check, so the file must not pass it
-        // before a release that knows it is out. Until then the hook assumes 10 s.
+    fn test_pre_tool_passes_the_timeout_it_is_registered_with() {
+        // A plugin install takes this file from main next to a released `allot`. Those from
+        // 0.11.0-beta.2 on know `--timeout`; older ones refuse it and skip every lease check.
+        // Without it the hook assumes 10 s and cannot wait for room as long as the setting says.
         let pre_tool = HOOKS
             .iter()
             .find(|hook| hook.event == "PreToolUse")
             .unwrap();
         assert_eq!(pre_tool.args, ["hook", "pre-tool"]);
         assert_eq!(pre_tool.timeout, 330);
-        assert!(pre_tool.extra_args.is_empty());
+        assert_eq!(pre_tool.extra_args, ["--timeout", "330"]);
         assert_eq!(
             pre_tool.status_message,
             Some("Allot: checking this command (may wait for room)")
@@ -648,12 +648,12 @@ mod tests {
     }
 
     #[test]
-    fn test_the_shipped_pre_tool_hook_has_330_seconds_and_no_timeout_argument() {
+    fn test_the_shipped_pre_tool_hook_has_330_seconds_and_says_so() {
         assert_eq!(
             PreTool::shipped(),
             PreTool {
                 timeout: 330,
-                timeout_arg: None
+                timeout_arg: Some(330)
             }
         );
     }

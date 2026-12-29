@@ -249,7 +249,7 @@ const ROOMY: &str = "[admission]\nheadroom_pct = 0.0\n\n[classes.cpu_heavy]\ncor
 /// A `cpu_heavy` class above the 256 MB that may run beside an exclusive lease, and exclusive
 /// leases that start after a second, however busy the machine is, for [`Home::occupy`].
 const TIGHT: &str = "[admission]\nheadroom_pct = 0.0\n\n[benchmark]\nquiet_cpu_pct = 100.0\nquiet_gpu_pct = 100.0\nquiet_secs = 1\nmax_quiet_wait_secs = 1\n\n[classes.cpu_heavy]\ncores = 0.01\nmin_cores = 0.01\nram_mb = 512\n";
-/// The hook's registered timeout, as `hooks.json` has it and will pass once released.
+/// The hook's registered timeout, as `hooks.json` has it and passes it.
 const REGISTERED: &str = "330";
 
 /// The PreToolUse payload of the fixture call, for [`COMMAND`].
