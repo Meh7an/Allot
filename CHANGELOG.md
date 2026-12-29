@@ -6,6 +6,27 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- On Windows, `allot doctor` shows how many more jobs the session it runs in can nest (`job
+  nesting`) and asks for a restart of the session when fewer than 16 are left. The lease check
+  hook gives the same warning before a heavy command.
+
+### Changed
+
+- `windows.lease_peaks` does nothing any more: a lease's memory on Windows is its session's, as it
+  was with the setting off. A `config.toml` with the key stays valid.
+
+### Fixed
+
+- Windows: with `windows.lease_peaks` on, every lease put the session's `claude.exe` in one more
+  nested job for good. The limit of 64 per session started over with each allotd restart, so a long
+  session reached the most Windows nests, about 100, and CMake, Node and other programs in it could
+  no longer start child processes ("AssignProcessToJobObject: (50) The request is not supported").
+  Leases get no job now. Restart a session that is already affected.
+- Windows: a Claude process that shares its session with another one could get a new nested job each
+  time the two took turns. It keeps its first one now.
+
 ## [0.11.0] - 2026-12-29
 
 ### Added

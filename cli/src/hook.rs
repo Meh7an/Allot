@@ -35,6 +35,7 @@ mod session_start;
 mod test_support;
 
 use std::{
+    cell::Cell,
     ffi::OsStr,
     fmt::Write as _,
     io::{self, Read},
@@ -55,6 +56,8 @@ use allot_shared::{
     ui::SessionNotice,
 };
 use serde::{Deserialize, Serialize};
+
+use crate::nesting;
 
 pub use post_tool::post_tool;
 pub use prompt::prompt;
@@ -125,6 +128,8 @@ enum Outcome {
     },
     /// Like [`Outcome::Pass`], and the user is shown why the check was skipped.
     Warn(String),
+    /// Like [`Outcome::Context`] for PreToolUse, and the user is shown `message`.
+    ContextAndWarn { context: String, message: String },
     /// The call is blocked; the reason goes to Claude.
     Deny(String),
     /// The user is asked to allow the call; the reason goes to the user.
@@ -349,17 +354,43 @@ pub fn pre_tool(timeout_secs: Option<u64>) -> ExitCode {
             )));
         }
     };
-    let outcome = match setup() {
+    let heavy = Cell::new(false);
+    let mut outcome = match setup() {
         Ok((paths, config)) => evaluate(
             &stdin,
             &config,
-            |budget| connect_within(&paths, &config, budget),
+            |budget| {
+                heavy.set(budget != Budget::Light);
+                connect_within(&paths, &config, budget)
+            },
             hook_holder,
             || timeout.saturating_sub(started.elapsed()),
         ),
         Err(error) => skipped(format_args!("cannot load the configuration: {error}")),
     };
+    // Only for heavy commands: the count takes a process of its own.
+    if heavy.get()
+        && let Some(left) = nesting::low_headroom()
+    {
+        outcome = with_nesting(outcome, left);
+    }
     emit(&outcome)
+}
+
+/// `outcome` with the warning that the session can nest only `left` more jobs, for a command
+/// that runs. One that is blocked or skipped is warned about when it is tried again.
+fn with_nesting(outcome: Outcome, left: u32) -> Outcome {
+    let fact = nesting::describe(left);
+    let told = match outcome {
+        Outcome::Pass => None,
+        Outcome::Context { context, .. } => Some(context),
+        other => return other,
+    };
+    let context = format!("Allot measured that {fact}. Only a restart of the session clears it.");
+    Outcome::ContextAndWarn {
+        context: told.map_or(context.clone(), |told| format!("{told}\n{context}")),
+        message: format!("{MCP_SERVER}: {fact}. Restart this session to clear it."),
+    }
 }
 
 /// The holder of `session`'s leases, found from this hook's ancestors; `None` when Claude Code
@@ -755,6 +786,15 @@ fn render(outcome: &Outcome) -> Option<String> {
         },
         Outcome::Warn(message) => HookOutput {
             hook_specific_output: None,
+            system_message: Some(message),
+        },
+        Outcome::ContextAndWarn { context, message } => HookOutput {
+            hook_specific_output: Some(SpecificOutput {
+                hook_event_name: "PreToolUse",
+                permission_decision: None,
+                permission_decision_reason: None,
+                additional_context: Some(context),
+            }),
             system_message: Some(message),
         },
         Outcome::Deny(reason) => HookOutput {
@@ -2103,6 +2143,37 @@ mod tests {
         let json: Value =
             serde_json::from_str(&render(&Outcome::Warn("hm".into())).unwrap()).unwrap();
         assert_eq!(json, serde_json::json!({ "systemMessage": "hm" }));
+    }
+
+    #[test]
+    fn test_with_nesting_tells_claude_and_the_user_beside_the_notices() {
+        let told = Outcome::Context {
+            event: "PreToolUse",
+            context: "a notice".into(),
+        };
+        let json: Value = serde_json::from_str(&render(&with_nesting(told, 5)).unwrap()).unwrap();
+        let context = json["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(context.starts_with("a notice\n"), "{context}");
+        assert!(context.contains("with 5 left"), "{context}");
+        assert!(
+            json["hookSpecificOutput"]
+                .get("permissionDecision")
+                .is_none()
+        );
+        let message = json["systemMessage"].as_str().unwrap();
+        assert!(message.contains("Restart this session"), "{message}");
+        assert!(matches!(
+            with_nesting(Outcome::Pass, 0),
+            Outcome::ContextAndWarn { .. }
+        ));
+    }
+
+    #[test]
+    fn test_with_nesting_leaves_a_blocked_command_blocked() {
+        let denied = Outcome::Deny("why".into());
+        assert_eq!(with_nesting(denied, 0), Outcome::Deny("why".into()));
     }
 
     #[test]

@@ -29,4 +29,4 @@ pub use crate::table::{current_ancestry, process_table};
 #[cfg(unix)]
 pub use crate::unix::kill_tree;
 #[cfg(windows)]
-pub use crate::windows::{LeaseJobs, SystemSampler, keep_std_handles_private, kill_tree};
+pub use crate::windows::{SystemSampler, job_headroom, keep_std_handles_private, kill_tree};

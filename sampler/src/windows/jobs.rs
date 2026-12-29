@@ -17,6 +17,10 @@
 //! away fails to start in a strict job, so `windows.strict_jobs` turns strictness off; the job
 //! then sets no limits and allows breakaway, and membership is not reported. The setting
 //! applies to holders tracked afterwards. A job goes away with its last member.
+//!
+//! For the same reason each job costs the holder a level of nesting for good, and Windows stops
+//! at about 100. So a holder gets one job in a run of allotd, kept while the holder runs even
+//! when no session names it for a while, and nothing may nest one per lease or per command.
 
 use std::collections::{HashMap, HashSet};
 
@@ -56,6 +60,9 @@ type ProcessKey = (u32, u64);
 #[derive(Default)]
 pub(crate) struct HolderJobs {
     holders: HashMap<HolderKey, Tracked>,
+    /// The jobs of holders that still run but were left out of the latest list, for their
+    /// return: two processes that share a session take turns in it.
+    parked: HashMap<HolderKey, HolderJob>,
     /// Whether jobs made from now on refuse breakaway.
     strict: bool,
     /// The strict job each process was found in, if any. A process joins a job only when it
@@ -93,24 +100,50 @@ struct HolderJob {
     owed_ms: f64,
 }
 
+impl HolderJob {
+    /// The job, measured from now on: what it used while its holder was not tracked is nobody's.
+    fn resumed(self) -> Self {
+        Self {
+            cpu_ms: cpu_ms(*self.job),
+            owed_ms: 0.0,
+            ..self
+        }
+    }
+}
+
 impl HolderJobs {
     /// Whether the jobs of holders tracked from now on refuse breakaway.
     pub(crate) fn set_strict(&mut self, strict: bool) {
         self.strict = strict;
     }
 
-    /// Starts tracking the holders not tracked yet and forgets the ones left out.
+    /// Starts tracking the holders not tracked yet and stops tracking the ones left out. A
+    /// holder that comes back gets the job it had.
     pub(crate) fn track(&mut self, holders: &[Holder]) {
         let keys: Vec<HolderKey> = holders
             .iter()
             .map(|holder| (holder.pid, holder.pid_start_time))
             .collect();
-        let before = self.holders.len();
-        self.holders.retain(|key, _| keys.contains(key));
-        let mut changed = self.holders.len() != before;
+        let left: Vec<HolderKey> = self
+            .holders
+            .keys()
+            .filter(|key| !keys.contains(key))
+            .copied()
+            .collect();
+        let mut changed = !left.is_empty();
+        for key in left {
+            if let Some(Tracked::Job(job)) = self.holders.remove(&key) {
+                self.parked.insert(key, job);
+            }
+        }
+        self.parked.retain(|&key, _| open_holder(key).is_some());
         for key in keys {
             if !self.holders.contains_key(&key) {
-                let tracked = self.join(key).map_or(Tracked::Untracked, Tracked::Job);
+                let job = match self.parked.remove(&key) {
+                    Some(job) => Some(job.resumed()),
+                    None => self.join(key),
+                };
+                let tracked = job.map_or(Tracked::Untracked, Tracked::Job);
                 self.holders.insert(key, tracked);
                 changed = true;
             }
@@ -234,7 +267,7 @@ impl HolderJobs {
 }
 
 /// The holder `key`, opened with the access a job needs; `None` once it exited.
-pub(super) fn open_holder((pid, start_time): HolderKey) -> Option<Owned<HANDLE>> {
+fn open_holder((pid, start_time): HolderKey) -> Option<Owned<HANDLE>> {
     let access = PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION;
     // SAFETY: plain FFI call; `Owned` closes the handle.
     let holder = unsafe { Owned::new(OpenProcess(access, false, pid).ok()?) };
@@ -321,7 +354,7 @@ fn is_member(process: HANDLE, job: HANDLE) -> bool {
     unsafe { IsProcessInJob(process, Some(job), &mut member) }.is_ok() && member.as_bool()
 }
 
-pub(super) fn size_of_u32<T>() -> u32 {
+fn size_of_u32<T>() -> u32 {
     u32::try_from(size_of::<T>()).unwrap_or(u32::MAX)
 }
 
@@ -565,6 +598,38 @@ mod tests {
             "cmd.exe still runs"
         );
         assert!(sessions[0].processes.iter().any(|p| p.pid == orphan.pid));
+    }
+
+    #[test]
+    fn test_track_gives_a_holder_that_comes_back_the_job_it_had() {
+        let mut child = Command::new(env::current_exe().unwrap())
+            .args([HOLDER, "--exact", "--ignored", "--quiet", "--nocapture"])
+            .env(HOLD_VAR, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let key = (child.id(), process::start_time_of(child.id()).unwrap());
+        let holder = Holder {
+            session: SessionKey("holder".into()),
+            pid: key.0,
+            pid_start_time: key.1,
+        };
+        let handle_of = |jobs: &HolderJobs| match &jobs.holders[&key] {
+            Tracked::Job(job) => *job.job,
+            Tracked::Untracked => panic!("the holder has no job"),
+        };
+        let mut jobs = HolderJobs::default();
+        jobs.track(std::slice::from_ref(&holder));
+        let first = handle_of(&jobs);
+        for _ in 0..3 {
+            jobs.track(&[]);
+            assert!(jobs.holders.is_empty());
+            jobs.track(std::slice::from_ref(&holder));
+            assert_eq!(handle_of(&jobs), first);
+        }
+        drop(child.stdin.take());
+        child.wait().unwrap();
     }
 
     #[test]

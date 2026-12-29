@@ -153,7 +153,6 @@ mod tests {
             current_mb: 500,
             peak_mb: 500,
             incomplete: false,
-            members: None,
         };
         let leases = std::slice::from_ref(&lease);
         let deadline = Instant::now() + Duration::from_millis(1_000);

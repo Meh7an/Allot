@@ -599,10 +599,9 @@ pub struct WindowsConfig {
     /// running command as incomplete. A session already in a strict job stays in it until it
     /// restarts.
     pub strict_jobs: bool,
-    /// Measure the memory of each lease that a RAM resize could lower in a job of its own,
-    /// nested at its grant, so its peak is complete. Needs `strict_jobs`, `resize.enabled` and
-    /// `resize.ram_enabled`. Off by default while nothing lowers RAM yet: each job stays for the
-    /// life of its Claude session, and Windows nests about 95.
+    /// Does nothing, and is still read so that a file with it stays valid. It gave each lease a
+    /// job of its own, which stayed for the life of the Claude session, until Windows nested no
+    /// more and the session's programs could not start children.
     pub lease_peaks: bool,
 }
 

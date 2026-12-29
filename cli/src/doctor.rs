@@ -27,6 +27,7 @@ use crate::{
     daemon::describe_stop,
     guard::{self, Installed},
     hook::longest_wait_secs,
+    nesting,
     output::{BAD, GOOD, WAIT, paint, print_json},
     registered::PreTool,
     registration::{self, PreToolHook, Signal, State},
@@ -112,6 +113,7 @@ pub fn doctor(json: bool) -> anyhow::Result<()> {
         },
     ));
     checks.extend(check_automatic_leases(&paths));
+    checks.extend(nesting::headroom().map(check_nesting));
     if json {
         print_json(&checks)?;
     } else {
@@ -355,6 +357,27 @@ fn check_automatic_leases(paths: &Paths) -> Vec<Check> {
             .map(|signals| check_end_signals(hook.automatic_leases, &signals)),
     );
     checks
+}
+
+/// Whether commands started here can still nest jobs, given the `left` levels: those of the
+/// Claude session doctor runs in, or of the terminal.
+fn check_nesting(left: u32) -> Check {
+    const NAME: &str = "job nesting";
+    if left < nesting::LOW {
+        return Check::problem(
+            NAME,
+            Outcome::Warn,
+            nesting::describe(left),
+            "restart this Claude Code session; its processes keep their jobs until they end",
+        );
+    }
+    Check::ok(
+        NAME,
+        format!(
+            "commands started here can nest {left} more Windows jobs (only this session or \
+             terminal is measured)"
+        ),
+    )
 }
 
 fn check_automatic_setting(hook: &HookConfig) -> Check {
@@ -970,6 +993,19 @@ mod tests {
         // A config that cannot be read is the config check's to report.
         fs::write(paths.config_file(), "[hook]\nautomatic_leases = 3\n").unwrap();
         assert!(check_automatic_leases(&paths).is_empty());
+    }
+
+    #[test]
+    fn test_check_nesting_asks_for_a_restart_near_and_at_the_limit() {
+        for left in [0, nesting::LOW - 1] {
+            let check = check_nesting(left);
+            assert_eq!(check.outcome, Outcome::Warn);
+            assert!(
+                check.fix.unwrap().starts_with("restart this Claude Code"),
+                "{left} left"
+            );
+        }
+        assert_eq!(check_nesting(nesting::LOW).outcome, Outcome::Ok);
     }
 
     #[test]

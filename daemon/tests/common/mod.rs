@@ -36,7 +36,7 @@ pub const BOB_PID: u32 = 5_005_353;
 /// A holder no machine in these tests lists until a test adds it.
 pub const CAROL_PID: u32 = 5_006_464;
 
-pub struct FakeSampler(Arc<Mutex<RawSample>>);
+pub struct FakeSampler(pub Arc<Mutex<RawSample>>);
 
 impl Sampler for FakeSampler {
     /// The current machine state, stamped now: the quiet window and the benchmark meter
@@ -224,7 +224,8 @@ impl Daemon {
         Self::serve(dir, config, machine, Duration::from_millis(20), |_| {}).await
     }
 
-    async fn serve(
+    /// Starts a daemon on the files in `dir`, with its options changed by `adjust`.
+    pub async fn serve(
         dir: TempDir,
         config: Config,
         machine: Arc<Mutex<RawSample>>,

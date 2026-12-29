@@ -1321,7 +1321,7 @@ mod tests {
     /// A key `config.toml` takes that no page shows until a resize lowers RAM.
     const UNSHOWN_RESIZE_KEY: &str = "resize.ram_floor_mb";
 
-    /// Off by default and on no page until RAM resizing uses the peaks it measures.
+    /// Read for old files only: it does nothing.
     const UNSHOWN_WINDOWS_KEY: &str = "windows.lease_peaks";
 
     /// Every field of a size table's rows.

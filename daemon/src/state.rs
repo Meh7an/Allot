@@ -19,7 +19,7 @@ use allot_core::{
 };
 use allot_shared::{
     config::Config,
-    types::{Holder, JobProfile, Lease, LeaseId, LeaseMemory, LeaseState, SessionKey, Snapshot},
+    types::{Holder, JobProfile, Lease, LeaseId, LeaseMemory, SessionKey, Snapshot},
 };
 use diesel::{Connection, sqlite::SqliteConnection};
 use tokio::sync::{Mutex as AsyncMutex, watch};
@@ -482,31 +482,11 @@ impl Shared {
         };
         let now = now_ms();
         let transitions = ledger.tick(now, &latest.snapshot, &latest.processes);
-        // At the grant itself: a command started before its lease's job is made is not in it.
-        self.measure_granted(ledger, &transitions, &latest);
         self.persist(&transitions, now).await?;
         if !transitions.is_empty() {
             self.notify_changes();
         }
         Ok(())
-    }
-
-    fn measure_granted(&self, ledger: &Ledger, transitions: &[Transition], latest: &Latest) {
-        let settings = self.settings();
-        for transition in transitions {
-            let granted = ledger
-                .leases()
-                .iter()
-                .find(|lease| lease.id == transition.id && lease.state == LeaseState::Active);
-            if let Some(lease) = granted {
-                self.memory.granted(
-                    lease,
-                    &settings.config,
-                    &latest.processes,
-                    &latest.snapshot.sessions,
-                );
-            }
-        }
     }
 
     /// The memory of lease `id` as it ends. Call it while the lease's processes still run.

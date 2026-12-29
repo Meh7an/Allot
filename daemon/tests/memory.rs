@@ -1,4 +1,5 @@
-//! What `GET /ui/state` and the history say about each lease's memory.
+//! What `GET /ui/state` and the history say about each lease's memory, and that measuring it
+//! costs a session on Windows no nested jobs.
 
 mod common;
 
@@ -60,8 +61,8 @@ fn last_run(daemon: &Daemon) -> JobRun {
         .remove(0)
 }
 
-/// Without a job or cgroup of its own, as on macOS, on Linux without scopes, and on Windows
-/// with `lease_peaks` off, a lease follows its session and its peak is never complete.
+/// Without a cgroup of its own, as on Windows, macOS, and Linux without scopes, a lease follows
+/// its session and its peak is never complete.
 #[tokio::test]
 async fn test_lease_without_its_own_measurement_follows_its_session_and_stays_incomplete() {
     let daemon = Daemon::start().await;
@@ -94,60 +95,68 @@ mod windows {
         env,
         io::{BufRead, BufReader, Lines, Write},
         process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+        sync::{Arc, Mutex},
+        time::Duration,
     };
 
-    use allot_core::sampler::Sampler;
-    use allot_sampler::SystemSampler;
-    use allot_shared::{api::RegisterSessionRequest, config::Config, types::SessionKey};
+    use allot_core::sampler::{RawSample, Sampler};
+    use allot_sampler::{SystemSampler, job_headroom, process_table};
+    use allot_shared::{
+        api::{BindRequest, RegisterSessionRequest},
+        config::Config,
+        types::{LeaseState, SessionKey},
+    };
+    use tempfile::TempDir;
 
     use super::*;
+    use crate::common::{FakeSampler, idle_machine, process};
 
-    const COMMIT_VAR: &str = "ALLOT_DAEMON_TEST_COMMIT_MB";
     const HOLD_VAR: &str = "ALLOT_DAEMON_TEST_HOLD";
-    const HOLDER: &str = "windows::memory_holder_helper";
-    const COMMITTER: &str = "windows::commit_helper";
-    const SPIKE_MB: u64 = 400;
+    const HOLDER: &str = "windows::holder_helper";
+    const COMMAND: &str = "windows::command_helper";
+    const ANSWER: &str = "headroom ";
+    /// Far more levels than Windows nests.
+    const MOST_LEVELS: u32 = 1_000;
+    /// Leases of one session, more than Windows nests jobs, taken over two runs of allotd.
+    const LEASES_PER_RUN: u32 = 75;
+    const RUNS: u32 = 2;
 
-    /// Not a test: a child of [`memory_holder_helper`] that commits
-    /// `ALLOT_DAEMON_TEST_COMMIT_MB` and exits at once.
+    /// Not a test: a command of the stand-in session. Puts a child of its own in one new job
+    /// after another, as CMake does with one, and says how many Windows took.
     #[test]
-    #[ignore = "helper process for the lease memory test"]
-    fn commit_helper() {
-        if let Some(mb) = env::var(COMMIT_VAR)
-            .ok()
-            .and_then(|mb| mb.parse::<usize>().ok())
-        {
-            drop(std::hint::black_box(vec![0_u8; mb << 20]));
+    #[ignore = "helper process for the nested job test"]
+    fn command_helper() {
+        if env::var(HOLD_VAR).is_ok() {
+            println!("\n{ANSWER}{}", job_headroom(MOST_LEVELS).unwrap());
         }
     }
 
-    /// Not a test: a stand-in `claude.exe`. For each number read from stdin it runs a child
-    /// that commits that many MB, and says `done`.
+    /// Not a test: a stand-in `claude.exe`. For each line read from stdin it runs
+    /// [`command_helper`] and passes its answer on.
     #[test]
-    #[ignore = "helper process for the lease memory test"]
-    fn memory_holder_helper() {
+    #[ignore = "helper process for the nested job test"]
+    fn holder_helper() {
         if env::var(HOLD_VAR).is_err() {
             return;
         }
         for line in BufReader::new(std::io::stdin()).lines() {
-            Command::new(env::current_exe().unwrap())
-                .args([COMMITTER, "--exact", "--ignored"])
-                .env(COMMIT_VAR, line.unwrap())
-                .env_remove(HOLD_VAR)
-                .stdout(Stdio::null())
-                .status()
+            line.unwrap();
+            let output = Command::new(env::current_exe().unwrap())
+                .args([COMMAND, "--exact", "--ignored", "--quiet", "--nocapture"])
+                .output()
                 .unwrap();
-            println!("done");
+            let output = String::from_utf8_lossy(&output.stdout).into_owned();
+            let answer = output.lines().find(|line| line.starts_with(ANSWER));
+            println!("\n{}", answer.unwrap_or("headroom unknown"));
             std::io::stdout().flush().unwrap();
         }
     }
 
-    /// The only process the daemon under test may put in a job: a child of this test.
+    /// The only process the daemon under test puts in jobs: a child of this test.
     struct StandIn {
         child: Child,
         stdin: Option<ChildStdin>,
         lines: Lines<BufReader<ChildStdout>>,
-        start_time: u64,
     }
 
     impl StandIn {
@@ -161,34 +170,33 @@ mod windows {
                 .unwrap();
             let stdin = child.stdin.take();
             let lines = BufReader::new(child.stdout.take().unwrap()).lines();
-            let raw = SystemSampler::new().unwrap().sample().unwrap();
-            let listed = raw.processes.iter().find(|p| p.pid == child.id());
-            let start_time = listed.expect("the stand-in runs").start_time;
             Self {
                 child,
                 stdin,
                 lines,
-                start_time,
             }
         }
 
         fn holder(&self) -> Holder {
+            let pid = self.child.id();
+            let started = process_table().get(pid).map(|node| node.start_time);
             Holder {
                 session: SessionKey("carol".into()),
-                pid: self.child.id(),
-                pid_start_time: self.start_time,
+                pid,
+                pid_start_time: started.expect("the stand-in runs"),
             }
         }
 
-        /// Runs a child that commits `mb` and has exited when this returns.
-        fn run_child(&mut self, mb: u64) {
-            writeln!(self.stdin.as_mut().unwrap(), "{mb}").unwrap();
-            let done = self
+        /// How many jobs a command of the stand-in can still nest around its own child.
+        fn headroom(&mut self) -> u32 {
+            writeln!(self.stdin.as_mut().unwrap(), "count").unwrap();
+            let answer = self
                 .lines
                 .by_ref()
                 .map_while(Result::ok)
-                .any(|line| line.trim() == "done");
-            assert!(done, "the stand-in never ran its child");
+                .find_map(|line| line.strip_prefix(ANSWER).map(str::to_owned));
+            let answer = answer.expect("the stand-in answers");
+            answer.trim().parse().expect("its command counted")
         }
     }
 
@@ -200,17 +208,42 @@ mod windows {
         }
     }
 
-    /// A daemon measuring lease jobs, with `stand_in` registered and listed as its sampler
-    /// would list a holder in its own strict job.
-    async fn measuring(holder: &Holder) -> Daemon {
-        let mut config = Config::default();
-        config.windows.lease_peaks = true;
-        let daemon = Daemon::start_with(config, |_| {}).await;
-        {
-            let mut listed = common::process(holder.pid, holder.pid_start_time);
-            listed.job = Some((holder.pid, holder.pid_start_time));
-            daemon.machine.lock().unwrap().processes.push(listed);
+    /// The fake machine, with holders tracked in real jobs.
+    struct RealJobs {
+        machine: FakeSampler,
+        jobs: SystemSampler,
+    }
+
+    impl Sampler for RealJobs {
+        fn track_holders(&mut self, holders: &[Holder]) {
+            self.jobs.track_holders(holders);
         }
+
+        fn set_strict_jobs(&mut self, strict: bool) {
+            self.jobs.set_strict_jobs(strict);
+        }
+
+        fn sample(&mut self) -> allot_shared::Result<RawSample> {
+            self.machine.sample()
+        }
+    }
+
+    /// A daemon on the files in `dir` that `holder` has registered with.
+    async fn serve(dir: TempDir, machine: Arc<Mutex<RawSample>>, holder: &Holder) -> Daemon {
+        let mut config = Config::default();
+        // What nested a job per lease up to 0.11.0.
+        config.windows.lease_peaks = true;
+        let sampled = machine.clone();
+        let poll = Duration::from_millis(20);
+        let daemon = Daemon::serve(dir, config, machine, poll, move |options| {
+            options.sampler = Box::new(move || {
+                Ok(Box::new(RealJobs {
+                    machine: FakeSampler(sampled),
+                    jobs: SystemSampler::new()?,
+                }) as Box<dyn Sampler>)
+            });
+        })
+        .await;
         let registration = RegisterSessionRequest {
             holder: holder.clone(),
         };
@@ -219,52 +252,42 @@ mod windows {
         daemon
     }
 
-    #[tokio::test]
-    async fn test_lease_peak_is_incomplete_once_the_session_grows_outside_the_job() {
-        const OUTSIDE_PID: u32 = 7_575;
-        let stand_in = StandIn::start();
-        let holder = stand_in.holder();
-        let daemon = measuring(&holder).await;
-        acquire(&daemon, holder.clone()).await;
-        assert!(memory(&daemon).await.complete);
-
-        // A child of the holder that the lease's job does not hold, as a shell started before
-        // the grant and what it runs.
-        {
-            let mut outside = common::process(OUTSIDE_PID, holder.pid_start_time);
-            outside.parent_pid = Some(holder.pid);
-            outside.usage.ram_mb = 2_000;
-            daemon.machine.lock().unwrap().processes.push(outside);
-        }
-        // Two samples: one to see it, a second to know it did not exit before the job was read.
-        let measured = memory(&daemon).await;
-        assert!(
-            !measured.complete && !measured.whole_session,
-            "{measured:?}"
-        );
+    async fn bind(daemon: &Daemon, id: LeaseId) {
+        let request = BindRequest {
+            tool_use_id: format!("toolu_{}", id.0),
+            command: Some("cargo build".into()),
+        };
+        let path = format!("/leases/{}/bind?session=carol", id.0);
+        let response = send(daemon.post(&path).json(&request)).await;
+        assert!(response.status().is_success(), "{}", response.status());
     }
 
     #[tokio::test]
-    async fn test_lease_job_peak_reaches_the_panels_and_history_and_a_restart_ends_it() {
+    async fn test_leases_of_a_long_session_leave_its_commands_room_to_nest_jobs() {
         let mut stand_in = StandIn::start();
         let holder = stand_in.holder();
-        let daemon = measuring(&holder).await;
+        let before = stand_in.headroom();
 
-        let lease = acquire(&daemon, holder.clone()).await.lease;
-        stand_in.run_child(SPIKE_MB);
-        let measured = memory(&daemon).await;
-        assert!(measured.peak_mb >= SPIKE_MB, "{measured:?}");
-        assert!(measured.current_mb < SPIKE_MB / 2, "{measured:?}");
-        assert!(measured.complete && !measured.whole_session, "{measured:?}");
+        let machine = Arc::new(Mutex::new(idle_machine()));
+        // Listed as the sampler lists a holder in its own strict job.
+        let mut listed = process(holder.pid, holder.pid_start_time);
+        listed.job = Some((holder.pid, holder.pid_start_time));
+        machine.lock().unwrap().processes.push(listed);
 
-        release(&daemon, lease.id, "carol").await;
-        let stored = last_run(&daemon).lease_peak_ram_mb;
-        assert!(stored.is_some_and(|mb| mb >= SPIKE_MB), "{stored:?}");
+        let mut dir = TempDir::new().unwrap();
+        for _ in 0..RUNS {
+            let mut daemon = serve(dir, machine.clone(), &holder).await;
+            for _ in 0..LEASES_PER_RUN {
+                let lease = acquire(&daemon, holder.clone()).await.lease;
+                assert_eq!(lease.state, LeaseState::Active);
+                bind(&daemon, lease.id).await;
+                release(&daemon, lease.id, "carol").await;
+            }
+            daemon.stop_server().await;
+            dir = daemon.dir;
+        }
 
-        acquire(&daemon, holder).await;
-        assert!(memory(&daemon).await.complete);
-        let daemon = daemon.restart().await;
-        let restored = memory(&daemon).await;
-        assert!(!restored.complete, "{restored:?}");
+        // One level per run of allotd, for the session's own job, and none per lease.
+        assert_eq!(stand_in.headroom(), before - RUNS);
     }
 }

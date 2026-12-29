@@ -30,6 +30,7 @@ mod hook;
 mod install;
 #[cfg(windows)]
 mod legacy;
+mod nesting;
 mod output;
 mod plugin;
 mod probe;
