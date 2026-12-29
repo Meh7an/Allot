@@ -188,8 +188,13 @@ PlasmaExtras.Representation {
                 icon.name: "overflow-menu"
                 text: "More options"
                 display: PlasmaComponents.AbstractButton.IconOnly
-                Accessible.expandable: true
-                Accessible.expanded: full.moreOpen
+                // Qt 6.10 has neither property, and naming one it lacks keeps the widget from loading.
+                Component.onCompleted: {
+                    if (moreButton.Accessible.expandable !== undefined) {
+                        moreButton.Accessible.expandable = true;
+                        moreButton.Accessible.expanded = Qt.binding(() => full.moreOpen);
+                    }
+                }
                 PlasmaComponents.ToolTip.text: text
                 PlasmaComponents.ToolTip.visible: hovered
                 PlasmaComponents.ToolTip.delay: Kirigami.Units.toolTipDelay

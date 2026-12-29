@@ -72,8 +72,13 @@ Item {
             focusPolicy: Qt.StrongFocus
             Accessible.name: dock.view.isExpanded ? "Collapse resources" : "Expand resources"
             Accessible.description: dock.view.summary
-            Accessible.expandable: true
-            Accessible.expanded: dock.view.isExpanded
+            // Qt 6.10 has neither property, and naming one it lacks keeps the widget from loading.
+            Component.onCompleted: {
+                if (header.Accessible.expandable !== undefined) {
+                    header.Accessible.expandable = true;
+                    header.Accessible.expanded = Qt.binding(() => dock.view.isExpanded);
+                }
+            }
             onClicked: dock.widget.toggleResources()
             Keys.onReturnPressed: clicked()
             Keys.onEnterPressed: clicked()

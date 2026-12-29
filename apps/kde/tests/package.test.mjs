@@ -31,6 +31,21 @@ test("the generated code is current: run pnpm build after changing its sources",
   }
 });
 
+test("every generated file and import is a .mjs, as Qt 6.10 reads a .js as a plain script", () => {
+  for (const [path, contents] of emit()) {
+    assert.match(path, /\.mjs$/);
+    assert.doesNotMatch(contents, /^(import|export|\}) .*\.js"/m, path);
+  }
+});
+
+test("no view names an accessibility property that Qt 6.10 lacks", () => {
+  const ui = new URL("contents/ui/", PACKAGE_DIR);
+  for (const view of readdirSync(ui)) {
+    const text = readFileSync(new URL(view, ui), "utf8");
+    assert.doesNotMatch(text, /^\s*Accessible\.(expandable|expanded):/m, view);
+  }
+});
+
 test("no generated code uses a WeakMap, which Qt 6.12's collector corrupts", () => {
   for (const [path, contents] of emit()) {
     assert.doesNotMatch(contents, /WeakMap|__classPrivateField/, path);

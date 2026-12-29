@@ -8,40 +8,40 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
         step((generator = generator.apply(thisArg, _arguments || [])).next());
     });
 };
-import { Announcer } from "./shared/accessible-text.js";
-import { dataPaths } from "./shared/config.js";
-import { accessibleName, iconFile } from "./shared/indicator-status.js";
-import { NotificationRules } from "./shared/notification-rules.js";
-import { resetPanel, setToggle } from "./shared/panel-toggles.js";
-import { DaemonPoller } from "./shared/poller.js";
-import { PopupModel } from "./shared/popup-model.js";
-import { SystemdServiceLauncher } from "./shared/service-launcher.js";
-import { STOP_CONFIRM_TITLE, serviceMenuItem, stopConfirmation, } from "./shared/service-menu.js";
-import { decodeSettings, encodeSettings } from "./shared/settings.js";
-import { SettingsWindowModel } from "./shared/settings-window.js";
-import { DO_NOT_DISTURB_TEXT, WELCOME_BODY, WELCOME_TITLE, } from "./shared/snapshot.js";
-import { UpdateActions } from "./shared/update-actions.js";
-import { AppIcons } from "./app-icons.js";
-import { DEFAULT_PORT, portFromToml, tokenPath } from "./daemon-config.js";
-import { DaemonClient } from "./http-client.js";
-import { CommandRunner, XhrTransport, copyFile, detachedCommand, fileExists, fileUrl, localPath, readTextFile, serviceSystem, showItemsCommand, writeTextFile, } from "./io.js";
-import { INHIBITED_COMMAND, NOTIFY_COMPONENT, NOTIFY_EVENT, NOTIFY_RC_FILE, SETTINGS_ARGV, isOffInSettings, parseInhibited, } from "./notification-state.js";
-import { Notifier } from "./notifier.js";
-import { RowKeeper, listRows } from "./rows.js";
+import { Announcer } from "./shared/accessible-text.mjs";
+import { dataPaths } from "./shared/config.mjs";
+import { accessibleName, iconFile } from "./shared/indicator-status.mjs";
+import { NotificationRules } from "./shared/notification-rules.mjs";
+import { resetPanel, setToggle } from "./shared/panel-toggles.mjs";
+import { DaemonPoller } from "./shared/poller.mjs";
+import { PopupModel } from "./shared/popup-model.mjs";
+import { SystemdServiceLauncher } from "./shared/service-launcher.mjs";
+import { STOP_CONFIRM_TITLE, serviceMenuItem, stopConfirmation, } from "./shared/service-menu.mjs";
+import { decodeSettings, encodeSettings } from "./shared/settings.mjs";
+import { SettingsWindowModel } from "./shared/settings-window.mjs";
+import { DO_NOT_DISTURB_TEXT, WELCOME_BODY, WELCOME_TITLE, } from "./shared/snapshot.mjs";
+import { UpdateActions } from "./shared/update-actions.mjs";
+import { AppIcons } from "./app-icons.mjs";
+import { DEFAULT_PORT, portFromToml, tokenPath } from "./daemon-config.mjs";
+import { DaemonClient } from "./http-client.mjs";
+import { CommandRunner, XhrTransport, copyFile, detachedCommand, fileExists, fileUrl, localPath, readTextFile, serviceSystem, showItemsCommand, writeTextFile, } from "./io.mjs";
+import { INHIBITED_COMMAND, NOTIFY_COMPONENT, NOTIFY_EVENT, NOTIFY_RC_FILE, SETTINGS_ARGV, isOffInSettings, parseInhibited, } from "./notification-state.mjs";
+import { Notifier } from "./notifier.mjs";
+import { RowKeeper, listRows } from "./rows.mjs";
 /** @import { ResizeAnswer } from "./contract.g.mjs" */
-/** @import { PollResult, ServiceStatus } from "./shared/results.js" */
-/** @import { PanelToggle } from "./shared/panel-toggles.js" */
-/** @import { WindowHost } from "./shared/settings-window.js" */
-/** @import { DataPaths } from "./shared/config.js" */
-/** @import { Timers } from "./shared/poller.js" */
-/** @import { NotificationButton } from "./shared/notification-text.js" */
-/** @import { ModelChange } from "./shared/popup-model.js" */
-/** @import { ServiceMenuItem } from "./shared/service-menu.js" */
-/** @import { IdleLine } from "./shared/snapshot.js" */
-/** @import { JobGroupKind } from "./shared/snapshot.js" */
-/** @import { XhrFactory } from "./io.js" */
-/** @import { NotificationFields, SentNotification } from "./notifier.js" */
-/** @import { Row, RowModel } from "./rows.js" */
+/** @import { PollResult, ServiceStatus } from "./shared/results.mjs" */
+/** @import { PanelToggle } from "./shared/panel-toggles.mjs" */
+/** @import { WindowHost } from "./shared/settings-window.mjs" */
+/** @import { DataPaths } from "./shared/config.mjs" */
+/** @import { Timers } from "./shared/poller.mjs" */
+/** @import { NotificationButton } from "./shared/notification-text.mjs" */
+/** @import { ModelChange } from "./shared/popup-model.mjs" */
+/** @import { ServiceMenuItem } from "./shared/service-menu.mjs" */
+/** @import { IdleLine } from "./shared/snapshot.mjs" */
+/** @import { JobGroupKind } from "./shared/snapshot.mjs" */
+/** @import { XhrFactory } from "./io.mjs" */
+/** @import { NotificationFields, SentNotification } from "./notifier.mjs" */
+/** @import { Row, RowModel } from "./rows.mjs" */
 export { DO_NOT_DISTURB_TEXT, NOTIFY_COMPONENT, NOTIFY_EVENT, STOP_CONFIRM_TITLE, WELCOME_BODY, WELCOME_TITLE, };
 /** Breeze icons for the group headings, the handoff's timer, play and clock. */
 export const GROUP_ICONS = {

@@ -1,30 +1,30 @@
 // Generated from apps/kde/src/settings-view.js by apps/kde/tools/emit.mjs (pnpm build); do not edit.
-import { resetField } from "./shared/field-reset.js";
-import { NOT_YET_TEXT } from "./shared/fit-previews.js";
-import { METERS_HELP, METERS_TITLE, NOTIFICATIONS_TITLE, changedPanelLines, meterToggles, notificationToggles, toggleEnabled, toggleValue, } from "./shared/panel-toggles.js";
-import { formatRowNumber, markupEscaped, rowDescription, } from "./shared/row-text.js";
-import { NO_RULES_TEXT, matchedRules, ruleDialogTitle, rulesStatus, useBuiltInConfirmation, } from "./shared/rules-text.js";
-import { DurationModel, NO_PINS_TEXT, NumberModel, PinRamModel, StringListModel, SwitchModel, issueText, } from "./shared/setting-values.js";
-import { bannerActionLabel } from "./shared/settings-banners.js";
-import { debounced, deleteRule, draftRules, moveRule, numberEnabled, pinNumberLines, removeSizeRow, resettableRow, ruleRowItems, savedRules, settingNotes, sizeDialogFit, sizeRowItems, testCommand, } from "./shared/settings-editors.js";
-import { LOADING_TEXT, NOTHING_TO_RESET, fieldResetText, resetButtonName, resetPageLines, } from "./shared/settings-text.js";
-import { ALLOTD_PAGES, TEST_COMMAND_HELP, TEST_COMMAND_TITLE, TEST_RULE_HELP, WHAT_FITS_TITLE, pageSections, } from "./shared/settings-window.js";
-import { deletePresetConfirmation, minimumChoice, renameWarning, sizeDialogTitle, } from "./shared/sizes-text.js";
-import { DO_NOT_DISTURB_TEXT } from "./shared/snapshot.js";
+import { resetField } from "./shared/field-reset.mjs";
+import { NOT_YET_TEXT } from "./shared/fit-previews.mjs";
+import { METERS_HELP, METERS_TITLE, NOTIFICATIONS_TITLE, changedPanelLines, meterToggles, notificationToggles, toggleEnabled, toggleValue, } from "./shared/panel-toggles.mjs";
+import { formatRowNumber, markupEscaped, rowDescription, } from "./shared/row-text.mjs";
+import { NO_RULES_TEXT, matchedRules, ruleDialogTitle, rulesStatus, useBuiltInConfirmation, } from "./shared/rules-text.mjs";
+import { DurationModel, NO_PINS_TEXT, NumberModel, PinRamModel, StringListModel, SwitchModel, issueText, } from "./shared/setting-values.mjs";
+import { bannerActionLabel } from "./shared/settings-banners.mjs";
+import { debounced, deleteRule, draftRules, moveRule, numberEnabled, pinNumberLines, removeSizeRow, resettableRow, ruleRowItems, savedRules, settingNotes, sizeDialogFit, sizeRowItems, testCommand, } from "./shared/settings-editors.mjs";
+import { LOADING_TEXT, NOTHING_TO_RESET, fieldResetText, resetButtonName, resetPageLines, } from "./shared/settings-text.mjs";
+import { ALLOTD_PAGES, TEST_COMMAND_HELP, TEST_COMMAND_TITLE, TEST_RULE_HELP, WHAT_FITS_TITLE, pageSections, } from "./shared/settings-window.mjs";
+import { deletePresetConfirmation, minimumChoice, renameWarning, sizeDialogTitle, } from "./shared/sizes-text.mjs";
+import { DO_NOT_DISTURB_TEXT } from "./shared/snapshot.mjs";
 /**
- * @import { PanelToggle } from "./shared/panel-toggles.js"
- * @import { SettingsBanner } from "./shared/settings-banners.js"
+ * @import { PanelToggle } from "./shared/panel-toggles.mjs"
+ * @import { SettingsBanner } from "./shared/settings-banners.mjs"
  * @import { PinListModel, PinRow, RowDraft, RuleDraft, RuleListModel, ValueModel }
- *   from "./shared/setting-values.js"
- * @import { TestAgainst } from "./shared/settings-editors.js"
- * @import { Confirmation } from "./shared/settings-text.js"
- * @import { MinimumChoice } from "./shared/sizes-text.js"
- * @import { TraySettings } from "./shared/settings.js"
+ *   from "./shared/setting-values.mjs"
+ * @import { TestAgainst } from "./shared/settings-editors.mjs"
+ * @import { Confirmation } from "./shared/settings-text.mjs"
+ * @import { MinimumChoice } from "./shared/sizes-text.mjs"
+ * @import { TraySettings } from "./shared/settings.mjs"
  */
 // What the KDE Settings window's QML shows, worked out here so the views only bind to it
 // (DESIGN.md section 10, KDE): one plain object per row, read again whenever the window's
 // revision moves on, and the shared texts and editors the views call.
-export { fileUrl } from "./io.js";
+export { fileUrl } from "./io.mjs";
 // QML reads these under the names its views use; the code is the GNOME window's.
 export { formatRowNumber as localeNumber, markupEscaped as escaped };
 export { ALLOTD_PAGES, DO_NOT_DISTURB_TEXT, LOADING_TEXT, METERS_HELP, METERS_TITLE, NOTHING_TO_RESET, NOTIFICATIONS_TITLE, NOT_YET_TEXT, NO_PINS_TEXT, NO_RULES_TEXT, TEST_COMMAND_HELP, TEST_COMMAND_TITLE, TEST_RULE_HELP, WHAT_FITS_TITLE, debounced, deletePresetConfirmation, deleteRule, draftRules, matchedRules, moveRule, pageSections, removeSizeRow, renameWarning, resettableRow, ruleDialogTitle, ruleRowItems, rulesStatus, savedRules, sizeDialogFit, sizeDialogTitle, sizeRowItems, testCommand, useBuiltInConfirmation, };

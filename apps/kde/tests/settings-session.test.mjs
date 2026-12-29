@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { FakeTimers, fixtureText, settle } from "../../gnome/tests/support.mjs";
-import { settingsBanners } from "../tech.mehran.allot/contents/code/shared/settings-banners.js";
-import { SettingsSession } from "../tech.mehran.allot/contents/code/shared/settings-session.js";
-import { DaemonClient } from "../tech.mehran.allot/contents/code/http-client.js";
-import { XhrTransport } from "../tech.mehran.allot/contents/code/io.js";
+import { settingsBanners } from "../tech.mehran.allot/contents/code/shared/settings-banners.mjs";
+import { SettingsSession } from "../tech.mehran.allot/contents/code/shared/settings-session.mjs";
+import { DaemonClient } from "../tech.mehran.allot/contents/code/http-client.mjs";
+import { XhrTransport } from "../tech.mehran.allot/contents/code/io.mjs";
 import { fakeRequests } from "./support.mjs";
 
 /** @import { FakeXhr } from "./support.mjs" */

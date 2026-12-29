@@ -1,12 +1,12 @@
 // Generated from apps/kde/src/card-view.js by apps/kde/tools/emit.mjs (pnpm build); do not edit.
 // What the job cards' QML computes beyond its layout, as plain functions a test can reach.
-import { cardDescription, driveDescription, driveName, meterName, } from "./shared/accessible-text.js";
-import { barMove } from "./shared/bar-move.js";
-import { QUIET_TICKS } from "./shared/benchmark-status.js";
-import { AUTO_CHIP, AUTO_NAME, AUTO_TOOLTIP } from "./shared/job-card.js";
-/** @import { BenchmarkStep } from "./shared/benchmark-status.js" */
-/** @import { JobCard } from "./shared/job-card.js" */
-/** @import { DriveRow, MeterRow } from "./shared/resources-view.js" */
+import { cardDescription, driveDescription, driveName, meterName, } from "./shared/accessible-text.mjs";
+import { barMove } from "./shared/bar-move.mjs";
+import { QUIET_TICKS } from "./shared/benchmark-status.mjs";
+import { AUTO_CHIP, AUTO_NAME, AUTO_TOOLTIP } from "./shared/job-card.mjs";
+/** @import { BenchmarkStep } from "./shared/benchmark-status.mjs" */
+/** @import { JobCard } from "./shared/job-card.mjs" */
+/** @import { DriveRow, MeterRow } from "./shared/resources-view.mjs" */
 /**
  * @typedef {object} Color
  * @property {number} r

@@ -69,25 +69,23 @@ export const SHARED_MODULES = [
   "update-view",
 ];
 
-/**
- * The KDE modules and their names in `code/`. QML imports only `.mjs` files as modules; the
- * modules they import may keep `.js`.
- */
-const KDE_MODULES = {
-  "app-icons": "app-icons.js",
-  "card-view": "card-view.mjs",
-  "daemon-config": "daemon-config.js",
-  "http-client": "http-client.js",
-  io: "io.js",
-  "notification-state": "notification-state.js",
-  notifier: "notifier.js",
-  rows: "rows.js",
-  "settings-view": "settings-view.mjs",
-  widget: "widget.mjs",
-};
+/** The KDE modules in src/, written to `code/`. */
+const KDE_MODULES = [
+  "app-icons",
+  "card-view",
+  "daemon-config",
+  "http-client",
+  "io",
+  "notification-state",
+  "notifier",
+  "rows",
+  "settings-view",
+  "widget",
+];
 
 /**
- * The generated files, keyed by their path under `code/`.
+ * The generated files, keyed by their path under `code/`. All are `.mjs`: Qt 6.10 reads a `.js`
+ * file as a plain script even when a module imports it, and then the widget does not load.
  *
  * @returns {Map<string, string>}
  */
@@ -96,7 +94,7 @@ export function emit() {
   try {
     const sources = [
       ...SHARED_MODULES.map((name) => `${GNOME_LIB}${name}.js`),
-      ...Object.keys(KDE_MODULES).map((name) => `kde/src/${name}.js`),
+      ...KDE_MODULES.map((name) => `kde/src/${name}.js`),
     ];
     lower(sources, out);
 
@@ -105,11 +103,13 @@ export function emit() {
     files.set("contract.g.mjs", readFileSync(CONTRACT, "utf8"));
     for (const name of SHARED_MODULES) {
       const source = `${GNOME_LIB}${name}.js`;
-      files.set(`shared/${name}.js`, banner(source) + readFileSync(join(out, source), "utf8"));
+      const code = readFileSync(join(out, source), "utf8");
+      files.set(`shared/${name}.mjs`, banner(source) + asModules(code));
     }
-    for (const [name, target] of Object.entries(KDE_MODULES)) {
+    for (const name of KDE_MODULES) {
       const source = `kde/src/${name}.js`;
-      files.set(target, banner(source) + relink(readFileSync(join(out, source), "utf8")));
+      const code = readFileSync(join(out, source), "utf8");
+      files.set(`${name}.mjs`, banner(source) + asModules(relink(code)));
     }
     return files;
   } finally {
@@ -176,6 +176,16 @@ function relink(code) {
   return code
     .replaceAll(`"../../${GNOME_LIB}`, `"./shared/`)
     .replaceAll(`"../../gnome/allot@mehran.tech/contract.g.mjs"`, `"./contract.g.mjs"`);
+}
+
+/**
+ * Points a module's imports at the other modules' generated names.
+ *
+ * @param {string} code
+ * @returns {string}
+ */
+function asModules(code) {
+  return code.replace(/( from |import\()"(\.[^"]+)\.js"/g, `$1"$2.mjs"`);
 }
 
 /**
