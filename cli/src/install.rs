@@ -494,9 +494,10 @@ fn replace_binary(source: &Path, target: &Path) -> anyhow::Result<()> {
 }
 
 /// Removes the flag macOS sets on what a browser downloads, which the copy keeps from a DMG or
-/// an unpacked archive. The release is signed ad hoc and not notarized, so Gatekeeper would stop
-/// an installed binary that carries it the first time launchd or a session runs it. Installing
-/// is the user's choice to run these binaries, as Homebrew takes it for what it installs.
+/// an unpacked archive. With it, Gatekeeper would stop an ad hoc binary the first time launchd or
+/// a session runs it, and a notarized one while the Mac is offline, since a bare binary carries
+/// no ticket. Installing is the user's choice to run these binaries, as Homebrew takes it for
+/// what it installs.
 #[cfg(target_os = "macos")]
 fn clear_quarantine(path: &Path) -> anyhow::Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};

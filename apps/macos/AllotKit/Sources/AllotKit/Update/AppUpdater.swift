@@ -7,10 +7,15 @@ public struct InstalledApp: Sendable, Equatable {
     public let bundleId: String
     public let version: ServiceVersion
 
-    public init(url: URL, bundleId: String, version: ServiceVersion) {
+    /// The team whose Developer ID signed the app, or `nil` for an ad hoc build. Updates of a
+    /// signed app must come from the same team.
+    public let team: String?
+
+    public init(url: URL, bundleId: String, version: ServiceVersion, team: String? = nil) {
         self.url = url
         self.bundleId = bundleId
         self.version = version
+        self.team = team
     }
 
     /// - Returns: `nil` for what is not an app bundle with an id and a version, as a test run.
@@ -22,7 +27,9 @@ public struct InstalledApp: Sendable, Equatable {
         else {
             return nil
         }
-        self.init(url: bundle.bundleURL, bundleId: bundleId, version: version)
+        self.init(
+            url: bundle.bundleURL, bundleId: bundleId, version: version,
+            team: DeveloperId.runningTeam())
     }
 }
 
@@ -78,6 +85,7 @@ public enum AppUpdateError: Error, Sendable, Equatable {
     case unpack(String)
     case noApp
     case signature(String)
+    case otherSigner
     case otherApp(String)
     case otherVersion(String)
 
@@ -107,6 +115,8 @@ public enum AppUpdateError: Error, Sendable, Equatable {
             "the download has no readable Allot.app"
         case .signature(let reason):
             "the downloaded app's signature is broken: \(reason)"
+        case .otherSigner:
+            "the downloaded app is not signed by the developer who signed this one"
         case .otherApp(let bundleId):
             "the download is not Allot but \(bundleId)"
         case .otherVersion(let version):
@@ -290,6 +300,14 @@ public final class AppUpdater {
             "/usr/bin/codesign", ["--verify", "--strict", "--deep", new.path])
         guard signature.succeeded else {
             throw AppUpdateError.signature(signature.lastLine)
+        }
+        if let team = app.team {
+            let signer = await tools.run(
+                "/usr/bin/codesign",
+                ["--verify", "-R=" + DeveloperId.requirement(team: team), new.path])
+            guard signer.succeeded else {
+                throw AppUpdateError.otherSigner
+            }
         }
         let plist = new.appendingPathComponent("Contents/Info.plist")
         guard let data = try? Data(contentsOf: plist),

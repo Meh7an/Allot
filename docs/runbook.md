@@ -129,7 +129,8 @@ as reserved, so other leases wait more than they need to until it ends.
 | Symptom | Cause and fix |
 |---------|---------------|
 | `brew` refuses the tap, formula, or cask as untrusted | `brew trust --tap meh7an/allot`. |
-| "Apple could not verify Allot" | The app is signed ad hoc. System Settings > Privacy & Security > Open Anyway, once per version that came from a download; an update the app installs itself does not ask. |
+| "Apple could not verify Allot" | The app is signed ad hoc: 0.10.0 or older, or a build of your own. System Settings > Privacy & Security > Open Anyway, once per version that came from a download; an update the app installs itself does not ask. A release from 0.11.0 on should never say this; see Signing the Mac downloads. |
+| An update fails with "the downloaded app is not signed by the developer who signed this one" | The running app has a Developer ID signature and the download has another team's or none, such as a local or ad hoc build served through `ALLOT_UPDATE_BASE`. Nothing was replaced. To test such a build, start from an ad hoc app, or install it by hand. |
 | The app says "Install Allot \<version\> by hand" | macOS refused the swap, and the administrator retry was cancelled or failed too. The old app keeps running; the banner and Settings > Service give the reason, Show in Finder (the checked new app), Release Page and, when App Management was the refusal, a button for Privacy & Security. Quit Allot, drag the new app into Applications, and open it. |
 | `allot update` ends with "Allot.app has not brought ... within 180 s" | The app took the hand-off but did not finish: an administrator prompt left unanswered, or its hand-over card is waiting for you. Open the app to see why. |
 | The app says to move it to Applications | It runs from a copy macOS moved aside, which cannot launch at login. Move it to `/Applications`. |
@@ -858,7 +859,8 @@ Publishing the draft release is the one gate: nothing reaches a package manager 
 2. Review the diff, commit it, push `main`, and wait for CI. A test in CI's `check` job fails if
    the places disagree; `cargo xtask version --check` runs the same check locally.
 3. `git tag v0.5.0` and `git push origin v0.5.0`. `release.yml` builds every platform and uploads
-   to a draft release.
+   to a draft release. Its `macos / sign` job waits for you: Review deployments on the run's page,
+   then approve `macos-signing` (see Signing the Mac downloads).
 4. Check the draft's assets, then publish it: click Publish, or run
    `gh release edit v0.5.0 --draft=false --latest`. It has to be a person's login, because an
    event caused by a workflow's `GITHUB_TOKEN` starts no workflow.
@@ -888,6 +890,82 @@ installs it from the release page's assets, or with `allot update --beta` from 0
 
 To ship the checked pre-release, `cargo xtask version 0.6.0` promotes `[Unreleased]` with a
 compare link from the last release, and its tag goes through the steps above.
+
+### Signing the Mac downloads
+
+`package-macos.yml` builds everything ad hoc in its `package` job, without secrets. For a tag, or
+a hand run with `signed=true`, its `sign` job then signs `allot`, `allotd`, `allot-mcp`, the app
+and the DMG with the Developer ID, has Apple notarize the app and the DMG, staples both, and
+fails unless `codesign`, `spctl` and `stapler` accept the finished files. A tag never falls back
+to ad hoc packages. The job runs `.github/scripts/sign-macos.sh` with Apple's tools only.
+
+To build signed packages without a release, with a test that 0.10.0 updates itself to them and
+that the signed app refuses an ad hoc update:
+
+```bash
+gh workflow run package-macos.yml --ref main -f signed=true
+```
+
+The secrets are in the environment `macos-signing` (repository Settings > Environments):
+
+- Required reviewer: Mehran, with "Prevent self-review" off, since nobody else can approve.
+- Deployment branches and tags: the branch `main` and the tag pattern `v*`, nothing else.
+
+| Name | Kind | Holds |
+|------|------|-------|
+| `MACOS_CERTIFICATE_P12` | Secret | The Developer ID Application certificate with its private key, as base64 of the `.p12` |
+| `MACOS_CERTIFICATE_PASSWORD` | Secret | The password the `.p12` was exported with |
+| `NOTARY_KEY` | Secret | The text of the App Store Connect API key's `.p8` file |
+| `NOTARY_KEY_ID` | Secret | That key's ID |
+| `NOTARY_ISSUER_ID` | Secret | The issuer ID shown above the team keys |
+| `APPLE_TEAM_ID` | Variable | The 10-character team ID, which the finished files are checked against |
+
+**The certificate.** Only the Account Holder can create one. In Keychain Access, Certificate
+Assistant > Request a Certificate From a Certificate Authority, saved to disk. At
+[Certificates](https://developer.apple.com/account/resources/certificates/list), add a Developer
+ID Application certificate with **G2 Sub-CA**; the older authority expires on 2027-02-01. Open the
+downloaded file, then export the certificate together with its key from My Certificates as a
+`.p12`. Keep a copy of that file and its password outside this Mac and GitHub. Then:
+
+```bash
+base64 -i DeveloperID.p12 | gh secret set MACOS_CERTIFICATE_P12 --env macos-signing --repo meh7an/allot
+gh secret set MACOS_CERTIFICATE_PASSWORD --env macos-signing --repo meh7an/allot
+```
+
+**The notary key.** In App Store Connect, Users and Access > Integrations > App Store Connect
+API, a **team** key: Apple does not let an individual key use the notary service. Start with the
+Developer role. The `.p8` downloads once.
+
+```bash
+gh secret set NOTARY_KEY --env macos-signing --repo meh7an/allot < AuthKey.p8
+gh secret set NOTARY_KEY_ID --env macos-signing --repo meh7an/allot
+gh secret set NOTARY_ISSUER_ID --env macos-signing --repo meh7an/allot
+gh variable set APPLE_TEAM_ID --env macos-signing --repo meh7an/allot
+```
+
+**Renewing.** A G2 certificate lasts one year. Make the next one some weeks before it ends (up to
+five can exist side by side), replace the two certificate secrets, and check them with the hand
+run above. The API key has no end date; to replace it, create the new one, set its three secrets,
+run the check, then revoke the old one.
+
+| What happened | Effect |
+|---------------|--------|
+| The certificate expired | Released versions keep installing, opening and updating, since a timestamp proves they were signed in time. Nothing new can be signed until it is renewed. |
+| The membership lapsed | The same, and no new certificate until it is renewed. |
+| The certificate was revoked | Every version signed with it stops opening, installed ones too. Ask for this only when its key has leaked: Apple takes the request at product-security@apple.com. Then sign and publish a new release at once; users have to install it from the DMG. |
+| The API key leaked | It can submit files in the team's name but not sign them. Revoke it in App Store Connect and create another. |
+| Releases move to another team | Signed apps refuse the new team's updates, so their users have to install one version by hand. |
+
+Once a signed release is out, every later one has to be signed by the same team: installed signed
+apps refuse anything else.
+
+| The `sign` job stops with | Do |
+|---------------------------|----|
+| "... is not set" | The environment lacks that secret or variable, or the job ran without the environment. |
+| "must hold one valid Developer ID Application certificate" | The `.p12` was exported without its key, holds another kind of certificate or several, or the certificate expired. |
+| "Apple did not notarize the ...: Invalid" | Read the log printed above it; it names each file and what is wrong with it. |
+| "Apple did not notarize the ...: In Progress", or no status | Apple took longer than 45 minutes. Re-run the failed job. |
+| "took no submission" | The key, its ID or the issuer is wrong, its role is too low, or an agreement waits to be accepted at developer.apple.com. |
 
 ### Re-running a channel
 

@@ -269,7 +269,8 @@ jobs:
             .github/scripts/test-npm.sh .github/scripts/publish-crates.sh \
             .github/scripts/test-cargo-install.sh .github/scripts/test-binstall.sh \
             .github/scripts/test-update.sh .github/scripts/build-next-version.sh \
-            .github/scripts/update-aur.sh .github/scripts/aur-build.sh .github/scripts/test-aur.sh
+            .github/scripts/update-aur.sh .github/scripts/aur-build.sh .github/scripts/test-aur.sh \
+            .github/scripts/sign-macos.sh .github/scripts/test-app-update.sh
 
       - name: install.sh
         if: matrix.shell == 'sh'

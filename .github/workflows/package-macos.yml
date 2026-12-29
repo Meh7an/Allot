@@ -1,11 +1,35 @@
 name: Package macOS
 
-# The release workflow calls this on a tag. Run by hand, it builds the same packages as this
-# run's artifacts and publishes nothing:
+# The release workflow calls this on a tag, signed. Run by hand, it builds the same packages as
+# this run's artifacts and publishes nothing; they are signed ad hoc unless asked otherwise:
 #   gh workflow run package-macos.yml --ref main
+#   gh workflow run package-macos.yml --ref main -f signed=true
+# A signed run waits for approval: its secrets are in the `macos-signing` environment (Signing
+# the Mac downloads in docs/runbook.md).
 on:
   workflow_call:
+    inputs:
+      signed:
+        description: Sign with the Developer ID and notarize
+        type: boolean
+        default: false
+    secrets:
+      MACOS_CERTIFICATE_P12:
+        required: false
+      MACOS_CERTIFICATE_PASSWORD:
+        required: false
+      NOTARY_KEY:
+        required: false
+      NOTARY_KEY_ID:
+        required: false
+      NOTARY_ISSUER_ID:
+        required: false
   workflow_dispatch:
+    inputs:
+      signed:
+        description: Sign with the Developer ID and notarize
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -169,9 +193,11 @@ jobs:
           test -f "$mount/.DS_Store"
           hdiutil detach "$mount"
 
+      # A release takes every artifact named allot-*, so what is still to be signed has another
+      # name.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: allot-macos
+          name: ${{ inputs.signed && 'unsigned-macos' || 'allot-macos' }}
           path: |
             ${{ env.ASSET }}.tar.gz
             ${{ env.ASSET }}.tar.gz.sha256
@@ -180,3 +206,98 @@ jobs:
             allot-*.dmg
             allot-*.dmg.sha256
           if-no-files-found: error
+
+  # A job of its own, so nothing the job above downloads or builds with runs beside the secrets.
+  # Each secret is given only to the step that uses it.
+  sign:
+    if: inputs.signed
+    needs: package
+    runs-on: macos-26
+    timeout-minutes: 150
+    environment: macos-signing
+    outputs:
+      team: ${{ steps.check.outputs.team }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-macos
+          path: unsigned
+
+      - name: Unpack the packages
+        run: |
+          echo "SIGN_DIR=$RUNNER_TEMP/sign" >> "$GITHUB_ENV"
+          SIGN_DIR="$RUNNER_TEMP/sign" bash .github/scripts/sign-macos.sh unpack unsigned
+
+      - name: Import the certificate
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: bash .github/scripts/sign-macos.sh import
+
+      - name: Sign the binaries and the app
+        run: bash .github/scripts/sign-macos.sh sign
+
+      - name: Notarize the app
+        env:
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: bash .github/scripts/sign-macos.sh notarize app
+
+      - name: Staple the app, package it and sign the DMG
+        run: bash .github/scripts/sign-macos.sh pack
+
+      - name: Delete the keychain
+        if: always()
+        run: SIGN_DIR="$RUNNER_TEMP/sign" bash .github/scripts/sign-macos.sh forget
+
+      - name: Notarize the DMG
+        env:
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: bash .github/scripts/sign-macos.sh notarize dmg
+
+      - name: Staple the DMG
+        run: bash .github/scripts/sign-macos.sh finish
+
+      - name: Check the signed packages
+        id: check
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          bash .github/scripts/sign-macos.sh check
+          echo "team=$APPLE_TEAM_ID" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: allot-macos
+          path: ${{ runner.temp }}/sign/out/
+          if-no-files-found: error
+
+  # The last stable ad hoc release updates itself to the packages above, on a runner that is
+  # thrown away. Hand runs only, so a release does not wait on a login session's app.
+  update:
+    if: inputs.signed && github.event_name == 'workflow_dispatch'
+    needs: sign
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      OLD_VERSION: "0.10.0"
+      APPLE_TEAM_ID: ${{ needs.sign.outputs.team }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: allot-macos
+          path: signed
+
+      - name: Update Allot.app
+        run: bash .github/scripts/test-app-update.sh signed

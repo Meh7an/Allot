@@ -142,6 +142,16 @@ jobs:
 
   macos:
     uses: ./.github/workflows/package-macos.yml
+    with:
+      signed: true
+    # They exist only in the `macos-signing` environment, which that workflow's job names; a
+    # called workflow gets no secret it is not passed.
+    secrets:
+      MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+      NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+      NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
 
   # After the job above, which checks the tag against the version and creates the release.
   publish:

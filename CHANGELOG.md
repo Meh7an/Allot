@@ -64,6 +64,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
+- The macOS app, the DMG and the binaries in the macOS tarball are signed with an Apple Developer
+  ID and notarized by Apple, so macOS no longer sends you to Privacy & Security to open Allot.
+  Installed versions update to this one as usual. From then on the app only installs updates
+  signed by the same Apple developer team.
 - Update in a panel installs the version it offered, even when a newer release came out since.
 - The `resource-guard` skill has Claude name `min_ram_mb` only when `can_fit` says a build, test
   run or other command it can narrow would wait for RAM, at about half the RAM requested. When

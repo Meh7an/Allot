@@ -89,6 +89,7 @@ private final class FakeTools: UpdateTools, @unchecked Sendable {
     private let lock = NSLock()
     private let unpacked: (id: String, version: String)
     private let signature: Int32
+    private let signer: Int32
     private let administrator: ToolResult
     private var ran: [(program: String, arguments: [String])] = []
     private var spawns: [[String]] = []
@@ -97,10 +98,12 @@ private final class FakeTools: UpdateTools, @unchecked Sendable {
         version: String = "0.7.0",
         id: String = allotId,
         signature: Int32 = 0,
+        signer: Int32 = 0,
         administrator: ToolResult = ToolResult(status: 0)
     ) {
         unpacked = (id, version)
         self.signature = signature
+        self.signer = signer
         self.administrator = administrator
     }
 
@@ -122,6 +125,8 @@ private final class FakeTools: UpdateTools, @unchecked Sendable {
             let app = URL(fileURLWithPath: arguments[3]).appendingPathComponent("Allot.app")
             try? writeApp(app, id: unpacked.id, version: unpacked.version)
             return ToolResult(status: 0)
+        case "/usr/bin/codesign" where arguments.contains { $0.hasPrefix("-R=") }:
+            return ToolResult(status: signer)
         case "/usr/bin/codesign":
             return ToolResult(
                 status: signature, output: signature == 0 ? "" : "invalid signature")
@@ -180,9 +185,11 @@ private struct Layout {
         _ downloader: any UpdateDownloader,
         tools: any UpdateTools = FakeTools(),
         swapper: any BundleSwapper = RenameSwapper(),
-        environment: [String: String] = [:]
+        environment: [String: String] = [:],
+        team: String? = nil
     ) throws -> AppUpdater {
-        let installed = InstalledApp(url: app, bundleId: allotId, version: try version("0.6.0"))
+        let installed = InstalledApp(
+            url: app, bundleId: allotId, version: try version("0.6.0"), team: team)
         return AppUpdater(
             app: installed, folder: folder, environment: environment, downloader: downloader,
             tools: tools, swapper: swapper, processId: 4242)
@@ -385,6 +392,49 @@ private struct Layout {
 
         #expect(updater.run?.phase == .updating, "\(String(describing: updater.run))")
         #expect(versionIn(layout.app) == "0.7.0")
+    }
+
+    @Test func anAdHocAppDoesNotAskWhoSignedTheUpdate() async throws {
+        let layout = try Layout()
+        let tools = FakeTools(signer: 3)
+        let updater = try layout.updater(FakeDownloader(release("0.7.0")), tools: tools)
+
+        await updater.update(to: try version("0.7.0"))
+
+        #expect(versionIn(layout.app) == "0.7.0")
+        #expect(tools.calls(of: "codesign").count == 1)
+    }
+
+    @Test func aSignedAppTakesAnUpdateOfItsOwnTeam() async throws {
+        let layout = try Layout()
+        let tools = FakeTools()
+        let updater = try layout.updater(
+            FakeDownloader(release("0.7.0")), tools: tools, team: "TEAM123456")
+
+        await updater.update(to: try version("0.7.0"))
+
+        #expect(versionIn(layout.app) == "0.7.0")
+        let signer = try #require(tools.calls(of: "codesign").last)
+        #expect(signer.contains { $0.contains("certificate leaf[subject.OU] = \"TEAM123456\"") })
+        #expect(signer.last == layout.staged.path)
+    }
+
+    // The real codesign, which also has to accept the requirement's syntax.
+    @Test func aSignedAppRefusesAnAdHocUpdate() async throws {
+        let layout = try Layout()
+        let zip = try await signedZip(layout, version: "0.7.0")
+        let updater = try layout.updater(
+            FakeDownloader(release("0.7.0", zip: zip)), tools: RealToolsWithoutRelaunch(),
+            team: "TEAM123456")
+
+        await updater.update(to: try version("0.7.0"))
+
+        #expect(updater.run?.phase == .failed(AppUpdateError.otherSigner.message))
+        #expect(versionIn(layout.app) == "0.6.0")
+        let check = await SystemTools().run(
+            "/usr/bin/codesign",
+            ["--verify", "-R=" + DeveloperId.requirement(team: "TEAM123456"), layout.staged.path])
+        #expect(check.output.contains("failed to satisfy"), "\(check.output)")
     }
 
     // What runs as root, run here as the user, who owns everything it touches.

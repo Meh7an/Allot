@@ -84,9 +84,10 @@ Needs Apple Silicon and macOS 14 or newer. The menu bar app installs everything 
 download `allot-<version>.dmg` from the
 [latest release](https://github.com/meh7an/allot/releases/latest), drag Allot onto
 Applications, and open it. It carries `allot`, `allotd` and `allot-mcp`, and its first run
-installs or updates them, as [the DMG](docs/install.md#the-dmg) explains. It is signed ad hoc,
-so macOS stops it once: System Settings > Privacy & Security then offers Open Anyway. The app
-shows Liquid Glass on macOS 26 and newer, and a standard look on macOS 14 and 15.
+installs or updates them, as [the DMG](docs/install.md#the-dmg) explains. From 0.11.0 on it is
+notarized by Apple; macOS stops 0.10.0 and older once, and System Settings > Privacy & Security
+then offers Open Anyway. The app shows Liquid Glass on macOS 26 and newer, and a standard look on
+macOS 14 and 15.
 
 The script installs the service without the app. Homebrew works too:
 

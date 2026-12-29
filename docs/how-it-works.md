@@ -163,4 +163,5 @@ macOS 14 or newer on Apple Silicon: the sampler reads the Mach VM statistics and
 level, and IOKit for the GPU and drives (per-process GPU figures are estimates), autostart is a
 LaunchAgent, and the panel is a menu bar app, with Liquid Glass on macOS 26 and newer and a
 standard look on 14 and 15. Memory is shared with the GPU, so video memory counts against RAM.
-The app is signed ad hoc.
+Releases from 0.11.0 on are signed with a Developer ID and notarized. Older ones, and builds from
+source, are signed ad hoc.

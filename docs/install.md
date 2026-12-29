@@ -255,10 +255,13 @@ macOS 26 and newer, and a standard look on macOS 14 and 15.
 Download `allot-<version>.dmg` from the
 [latest release](https://github.com/meh7an/allot/releases/latest), open it, and drag Allot onto
 Applications. Then open Allot from Applications; from any other folder macOS runs a copy it
-moved aside, which cannot launch at login. The app is signed ad hoc, not with an Apple Developer
-ID, so macOS stops it once: it says Apple could not verify Allot, and System Settings > Privacy &
-Security then offers Open Anyway. A new version from a DMG asks again; an update that Allot.app
-installs itself does not (see [Updating](#updating)).
+moved aside, which cannot launch at login.
+
+From 0.11.0 on, the DMG and the app are signed with an Apple Developer ID and notarized by Apple,
+so macOS asks once whether to open an app from the internet, and Open starts it. 0.10.0 and older
+are signed ad hoc, so macOS stops them: it says Apple could not verify Allot, and System Settings >
+Privacy & Security then offers Open Anyway. A new version from a DMG asks again; an update that
+Allot.app installs itself does not (see [Updating](#updating)).
 
 Allot.app carries `allot`, `allotd`, and `allot-mcp`. The first time a version of the app runs,
 it installs them when `~/.allot/bin` holds older ones or none, by running the `allot install`
@@ -300,6 +303,10 @@ The release also has `allot-<version>-aarch64-apple-darwin.tar.gz` and
 `shasum -a 256 -c`, run `./allot install` from the unpacked tarball, and move `Allot.app` to
 Applications. `allot install` clears the quarantine flag macOS sets on a download from the
 binaries it copies, so Gatekeeper does not stop allotd.
+
+From 0.11.0 on, the tarball's binaries are signed and notarized too, the same files the app
+carries. A bare binary cannot hold Apple's ticket the way the app and the DMG do, so macOS looks
+it up online the first time you run one a browser downloaded.
 
 ### From source
 
@@ -453,7 +460,11 @@ The app updates itself and then the service: it downloads `allot-<version>-macos
 it against its `.sha256`, checks the new app's signature, bundle id and version, swaps it in for
 the running app, and opens the new one a moment later. The new app's first run installs the
 service it carries, as in [The DMG](#the-dmg). The app clears the quarantine flag from the new
-copy, so macOS does not ask for Open Anyway again.
+copy, so macOS does not ask about it again.
+
+An app signed with the Developer ID also refuses an update that the same Apple developer team did
+not sign. An ad hoc app (0.10.0 and older, or one you built) takes any release whose signature is
+intact, so it updates to a signed one like to any other.
 
 If macOS refuses the swap, for example because the app belongs to another user, the app asks once
 for an administrator password and does the swap as root. If you cancel, or that fails too, the old
