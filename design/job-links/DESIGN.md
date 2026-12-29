@@ -199,7 +199,7 @@ The note replaces the card's detail line for 4 seconds, with a warning glyph, th
 
 ## Accessibility
 
-- Contrast: the hover tint keeps text at its full color, so text contrast is that of the card (`design/macos` checked 63 pairs; Fluent, Adwaita and Breeze defaults pass for body text). The Breeze focus color `#3daee9` is 2.6:1 on white by itself; the hover fill under the ring (D003) is what keeps focus visible there. Not run with the contrast script in this session; M4.1 runs it on the built panels.
+- Contrast: the hover tint keeps text at its full color, so text contrast is that of the card (`design/macos` checked 63 pairs; Fluent, Adwaita and Breeze defaults pass for body text). The Breeze focus color `#3daee9` is 2.6:1 on white by itself; the hover fill under the ring (D003) is what keeps focus visible there. M4.1 ran the contrast script on the built colors: 103 of 110 pairs pass. The seven below are all platform colors or older than the links: the accent focus ring against the card (KDE light 2.0:1 and 1.8:1 in the strip, GNOME dark 2.7:1 and 2.1:1, macOS dark strip 2.5:1), where the hover fill backs the ring; the KDE light warning glyph (2.3:1), which stands beside its words; and the muted project name at rest in macOS dark (4.1:1 on an estimated panel tone).
 - Not color alone: links are found by hover, focus, tooltip and the menu; the failure note has a glyph and words.
 - Targets: links are text-sized (about 20 px tall); the right-click menu and keyboard reach the same actions, as WCAG 2.5.8 allows for inline targets.
 
@@ -210,3 +210,4 @@ Format `handoff.code-first`: the milestone sessions read this file and the per-p
 ## Change log
 
 - 2026-12-23: created in M0.1 (D001-D009) from Mehran's picks on the canvas, and approved by Mehran.
+- 2026-12-29: contrast results added in M4.1. On macOS, Increase Contrast adds a 1.5 pt edge to a hovered, focused or pressed link, as on the cards. On Windows, a pressed project name keeps the full text color instead of `TextFillColorSecondary`, since overriding it crashed the card (M3.1).

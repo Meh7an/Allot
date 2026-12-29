@@ -78,12 +78,18 @@ private struct CardLinkStyle: ButtonStyle {
     let isHighlighted: Bool
     let verticalInset: CGFloat
 
+    @Environment(\.colorSchemeContrast) private var contrast
+
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+        let hasEdge = contrast == .increased && (isHighlighted || configuration.isPressed)
         configuration.label
             .padding(.horizontal, Self.horizontalInset)
             .padding(.vertical, verticalInset)
             .background(shape.fill(fill(isPressed: configuration.isPressed)))
+            .overlay(
+                shape.strokeBorder(
+                    hasEdge ? Tokens.Border.card : .clear, lineWidth: Tokens.Size.Border.hc))
             .contentShape(shape)
             .contentShape(.focusEffect, shape)
             .padding(.horizontal, -Self.horizontalInset)

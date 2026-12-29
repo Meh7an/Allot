@@ -12,6 +12,7 @@ PlasmaExtras.Menu {
     required property var widget
 
     property string showText: ""
+    property var keyboardItem: null
 
     signal copyRequested(string text)
 
@@ -25,9 +26,24 @@ PlasmaExtras.Menu {
         menu.open(x, y);
     }
 
+    // From the keyboard.
     function openBelow(item) {
         menu.prepare(item);
         menu.openRelative();
+        menu.keyboardItem = item;
+    }
+
+    // The control gets the focus back once the menu has closed, but not as the keyboard's, so it
+    // would show no ring.
+    readonly property Connections focusReturn: Connections {
+        target: menu.keyboardItem
+
+        function onActiveFocusChanged() {
+            if (menu.keyboardItem.activeFocus) {
+                menu.keyboardItem.focusReason = Qt.TabFocusReason;
+                menu.keyboardItem = null;
+            }
+        }
     }
 
     placement: PlasmaExtras.Menu.BottomPosedLeftAlignedPopup

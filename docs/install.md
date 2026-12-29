@@ -313,6 +313,25 @@ cd apps/macos && xcodegen generate
 xcodebuild -project Allot.xcodeproj -scheme Allot -configuration Release -derivedDataPath build build
 ```
 
+## Links on a job card
+
+In every panel, a job card has two links:
+
+- **The command** of a running job brings the app that runs it to the front: the terminal, the
+  Claude desktop app or the editor.
+- **The project name** opens the job's folder.
+
+Right-click the card for both, and to copy the command or the folder path. From the keyboard, Tab
+reaches the links, Enter or Space follows one, and Shift+F10 or the menu key opens the card's menu
+(on macOS, Control-click, or VO+Shift+M in VoiceOver).
+
+- A link brings the app forward, not the exact terminal tab or chat.
+- With several windows open, the one whose title names the project's folder comes forward, or else
+  the most recent one. On Windows, a job in a terminal brings that terminal's own window.
+- macOS brings the app forward as a whole, not one of its windows.
+- When the app has ended or has no window, as for a job started over SSH, the card says so and the
+  panel stays open.
+
 ## The Claude Code plugin
 
 Claude Code gets Allot through the plugin `allot@allot`, from the marketplace in this repository.

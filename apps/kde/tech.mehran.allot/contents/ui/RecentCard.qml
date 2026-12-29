@@ -59,7 +59,7 @@ ColumnLayout {
                         PlasmaComponents.Label {
                             Layout.fillWidth: true
                             text: line.modelData.command
-                            font: Kirigami.Theme.fixedWidthFont
+                            font.family: "monospace"
                             elide: Text.ElideRight
                             PlasmaComponents.ToolTip.text: line.modelData.command
                             PlasmaComponents.ToolTip.visible: commandHover.hovered
@@ -72,7 +72,7 @@ ColumnLayout {
                         PlasmaComponents.Label {
                             visible: text !== ""
                             text: line.modelData.shortId
-                            font.family: Kirigami.Theme.fixedWidthFont.family
+                            font.family: "monospace"
                             font.pointSize: Kirigami.Theme.smallFont.pointSize
                             opacity: 0.8
                         }

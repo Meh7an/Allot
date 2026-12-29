@@ -54,6 +54,13 @@ All notable changes to this project are documented in this file. The format foll
   stable release is out.
 - `windows.lease_peaks` (off by default) measures each lease's memory in a job of its own, which
   RAM growth then reads in place of the whole session's.
+- Links on the job cards of all four panels: a running job's command brings the app that runs it
+  to the front, and the project name opens its folder. A right-click menu on the card has both,
+  plus Copy Command and Copy Folder Path, and all of it works from the keyboard and with screen
+  readers. When the app has ended or has no window, or the folder is gone, the card says so for a
+  few seconds. The links bring the app forward, not the exact terminal tab or chat, and macOS
+  brings the app forward as a whole. They need this version's allotd: with an older one the texts
+  stay plain.
 
 ### Changed
 
@@ -114,6 +121,12 @@ All notable changes to this project are documented in this file. The format foll
   two sessions' leases a shell belongs to, it binds neither. A command that starts no program,
   made only of shell built-ins or PowerShell cmdlets, has no process to bind. The PostToolUse
   hook now tells allotd when a call has ended.
+- The KDE widget loads on Qt 6.10, where Plasma showed an error in its place.
+- The KDE widget shows commands and session IDs in the fixed-width font; Plasma gave it the
+  normal one.
+- On GNOME 50, Pin, Stay open and More options answer a click while the panel is pinned, Enter and
+  Space on the panel button open the panel, and Orca no longer reads out a job's time each time it
+  changes.
 
 ## [0.10.0] - 2026-12-11
 

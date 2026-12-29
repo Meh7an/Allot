@@ -104,6 +104,7 @@ export class RowKeeper {
      *   the views. Called before the model changes, because a new view reads its row at once.
      */
     show(rows, animate, publish) {
+        var _a;
         const order = this._merged(rows, animate);
         /** @type {Map<string, Row>} */
         const shown = new Map();
@@ -116,6 +117,11 @@ export class RowKeeper {
             const row = /** @type {Row} */ (this._rows.get(key));
             shown.set(key, row);
             data[key] = row;
+        }
+        // A view about to go reads its row until the model drops it.
+        for (let index = 0; index < this._model.count; index += 1) {
+            const { key } = this._model.get(index);
+            (_a = data[key]) !== null && _a !== void 0 ? _a : (data[key] = this._rows.get(key));
         }
         this._rows = shown;
         publish(data);

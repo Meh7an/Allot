@@ -120,7 +120,7 @@ Rectangle {
 
                 PlasmaComponents.Label {
                     text: cardView.job.session.shortId
-                    font.family: Kirigami.Theme.fixedWidthFont.family
+                    font.family: "monospace"
                     font.pointSize: Kirigami.Theme.smallFont.pointSize
                 }
 
@@ -195,7 +195,7 @@ Rectangle {
                     anchors.centerIn: parent
                     visible: cardView.appIcon === null
                     text: cardView.card.tile
-                    font.family: Kirigami.Theme.fixedWidthFont.family
+                    font.family: "monospace"
                     font.pointSize: Math.max(6, Kirigami.Theme.smallFont.pointSize - 1)
                     font.weight: Font.DemiBold
                     Accessible.ignored: true
@@ -210,9 +210,9 @@ Rectangle {
                 action: () => CardView.showText(cardView.widget.appName(cardView.job.id))
                 describe: action
                 restOpacity: cardView.endedOpacity
-                font.family: Kirigami.Theme.fixedWidthFont.family
+                font.family: "monospace"
                 font.strikeout: cardView.card.isStruck
-                fullTextFont.family: Kirigami.Theme.fixedWidthFont.family
+                fullTextFont.family: "monospace"
                 onActivated: cardView.widget.pressShow(cardView.job.id)
             }
 

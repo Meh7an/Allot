@@ -223,6 +223,11 @@ once more. Kill ends only the processes that the lease's commands started, also 
 moved out of its process tree, never Claude Code itself. The session is told you stopped the job,
 and asks you whether to retry or skip. It never retries on its own.
 
+Click a running job's command to bring the app that runs it to the front, and the project name to
+open its folder. Right-click a job for both, and to copy the command or the folder path. This brings
+the app forward, not the exact terminal tab or chat, and on macOS the app as a whole rather than one
+of its windows.
+
 A **No lease** line names the sessions that keep the machine busy with no active lease, with what
 they run when you point at it, and a warning mark on a running job says its measurement may miss load,
 such as work in a container. A notification for work with no lease is on the Panel page, off by

@@ -121,6 +121,20 @@ test("the views can read a new row's data before it is inserted", () => {
   assert.equal(model.count, 1);
 });
 
+test("a view that goes at once can read its data until it is removed", () => {
+  const { model, published, show } = keeper();
+  show(lines("a", "b"), false);
+
+  show(lines("a"), false);
+
+  assert.deepEqual(model.keys, ["a"]);
+  assert.equal(published.at(-1)?.b?.key, "b");
+
+  show(lines("a"), false);
+
+  assert.equal(published.at(-1)?.b, undefined);
+});
+
 test("a row enters animated only when the list animates", () => {
   const { model, show } = keeper();
 

@@ -123,6 +123,11 @@ export class RowKeeper {
       shown.set(key, row);
       data[key] = row;
     }
+    // A view about to go reads its row until the model drops it.
+    for (let index = 0; index < this.#model.count; index += 1) {
+      const { key } = this.#model.get(index);
+      data[key] ??= /** @type {Row} */ (this.#rows.get(key));
+    }
     this.#rows = shown;
     publish(data);
 
