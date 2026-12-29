@@ -72,6 +72,7 @@ export const SHARED_MODULES = [
 /** The KDE modules in src/, written to `code/`. */
 const KDE_MODULES = [
   "app-icons",
+  "app-links",
   "card-view",
   "daemon-config",
   "http-client",

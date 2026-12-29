@@ -23,6 +23,8 @@ Rectangle {
     readonly property int rowLeft: Kirigami.Units.largeSpacing + Kirigami.Units.smallSpacing
     readonly property int innerRadius: radius - border.width
     readonly property url resizeIcon: Qt.resolvedUrl("../icons/" + CardView.RESIZE_ICON_FILE)
+    readonly property bool hasNote: job.note !== ""
+    readonly property string detailIcon: hasNote ? "note" : card.icon
 
     function press() {
         switch (card.action) {
@@ -41,6 +43,40 @@ Rectangle {
     color: CardView.withAlpha(Kirigami.Theme.textColor, 0.04)
     border.width: 1
     border.color: CardView.edgeColor(Kirigami.Theme.textColor, Kirigami.Theme.backgroundColor, 0.14)
+
+    // From whichever of the card's controls has the focus.
+    Keys.onPressed: (event) => {
+        if (event.key === Qt.Key_Menu
+                || (event.key === Qt.Key_F10 && event.modifiers === Qt.ShiftModifier)) {
+            menu.openBelow(cardView.Window.window.activeFocusItem);
+            event.accepted = true;
+        }
+    }
+
+    TapHandler {
+        acceptedButtons: Qt.RightButton
+        onTapped: (point) => menu.openAt(cardView, point.position.x, point.position.y)
+    }
+
+    JobMenu {
+        id: menu
+
+        job: cardView.job
+        widget: cardView.widget
+        onCopyRequested: (text) => {
+            clipboard.text = text;
+            clipboard.selectAll();
+            clipboard.copy();
+        }
+    }
+
+    // QML reaches the clipboard only through a text field.
+    TextEdit {
+        id: clipboard
+
+        visible: false
+        textFormat: TextEdit.PlainText
+    }
 
     ColumnLayout {
         id: body
@@ -88,19 +124,17 @@ Rectangle {
                     font.pointSize: Kirigami.Theme.smallFont.pointSize
                 }
 
-                PlasmaComponents.Label {
+                CardLink {
                     Layout.fillWidth: true
                     text: cardView.job.session.project
+                    isLink: cardView.job.links.folder
+                    fullText: cardView.job.session.projectPath
+                    action: () => CardView.OPEN_FOLDER
+                    describe: () => cardView.widget.folderDescription(
+                        cardView.job.session.projectPath)
+                    restOpacity: 0.8
                     font: Kirigami.Theme.smallFont
-                    elide: Text.ElideRight
-                    opacity: 0.8
-                    PlasmaComponents.ToolTip.text: cardView.job.session.projectPath
-                    PlasmaComponents.ToolTip.visible: projectHover.hovered
-                        && cardView.job.session.projectPath !== ""
-
-                    HoverHandler {
-                        id: projectHover
-                    }
+                    onActivated: cardView.widget.pressOpenFolder(cardView.job.id)
                 }
 
                 PlasmaComponents.Label {
@@ -168,20 +202,18 @@ Rectangle {
                 }
             }
 
-            PlasmaComponents.Label {
+            CardLink {
                 Layout.fillWidth: true
                 text: cardView.job.command
+                isLink: cardView.job.links.command
+                fullText: cardView.job.command
+                action: () => CardView.showText(cardView.widget.appName(cardView.job.id))
+                describe: action
+                restOpacity: cardView.endedOpacity
                 font.family: Kirigami.Theme.fixedWidthFont.family
                 font.strikeout: cardView.card.isStruck
-                elide: Text.ElideRight
-                opacity: cardView.endedOpacity
-                Accessible.name: cardView.job.command
-                PlasmaComponents.ToolTip.text: cardView.job.command
-                PlasmaComponents.ToolTip.visible: commandHover.hovered
-
-                HoverHandler {
-                    id: commandHover
-                }
+                fullTextFont.family: Kirigami.Theme.fixedWidthFont.family
+                onActivated: cardView.widget.pressShow(cardView.job.id)
             }
 
             Rectangle {
@@ -271,11 +303,13 @@ Rectangle {
 
             Kirigami.Icon {
                 Layout.alignment: Qt.AlignTop
-                visible: cardView.card.icon !== "none"
+                visible: cardView.detailIcon !== "none"
                 implicitWidth: Kirigami.Units.iconSizes.small - Kirigami.Units.smallSpacing / 2
                 implicitHeight: implicitWidth
                 source: {
-                    switch (cardView.card.icon) {
+                    switch (cardView.detailIcon) {
+                    case "note":
+                        return CardView.NOTE_ICON;
                     case "check":
                         return CardView.CHECK_ICON;
                     case "resize":
@@ -286,7 +320,9 @@ Rectangle {
                 }
                 isMask: true
                 color: {
-                    switch (cardView.card.icon) {
+                    switch (cardView.detailIcon) {
+                    case "note":
+                        return Kirigami.Theme.neutralTextColor;
                     case "check":
                         return Kirigami.Theme.positiveTextColor;
                     case "resize":
@@ -297,8 +333,19 @@ Rectangle {
                 }
             }
 
+            // A failed link's note takes the detail line's place.
             PlasmaComponents.Label {
                 Layout.fillWidth: true
+                visible: cardView.hasNote
+                text: cardView.job.note
+                textFormat: Text.PlainText
+                font: Kirigami.Theme.smallFont
+                wrapMode: Text.Wrap
+            }
+
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                visible: !cardView.hasNote
                 text: CardView.detailMarkup(cardView.card)
                 textFormat: Text.StyledText
                 font: Kirigami.Theme.smallFont

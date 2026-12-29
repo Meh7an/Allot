@@ -198,6 +198,12 @@ PlasmoidItem {
         iconDirectory: root.iconFolder
     }
 
+    Loader {
+        id: hostWindows
+
+        source: "HostWindows.qml"
+    }
+
     ListModel {
         id: listRows
     }
@@ -237,8 +243,15 @@ PlasmoidItem {
             expand: () => {
                 root.expanded = true;
             },
+            collapse: () => {
+                root.expanded = false;
+            },
             scrollTo: (key) => {
                 root.scrollRequest = { key: key };
+            },
+            windows: {
+                list: () => hostWindows.item?.list() ?? [],
+                activate: (row) => hostWindows.item.activate(row),
             },
             openUrl: (url) => Qt.openUrlExternally(url),
             announce: (text) => root.fullRepresentationItem?.announce(text),

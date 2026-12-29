@@ -1,6 +1,7 @@
 import { Announcer } from "../../gnome/allot@mehran.tech/lib/accessible-text.js";
 import { dataPaths } from "../../gnome/allot@mehran.tech/lib/config.js";
 import { accessibleName, iconFile } from "../../gnome/allot@mehran.tech/lib/indicator-status.js";
+import { openFolderDescription } from "../../gnome/allot@mehran.tech/lib/job-links.js";
 import { NotificationRules } from "../../gnome/allot@mehran.tech/lib/notification-rules.js";
 import { resetPanel, setToggle } from "../../gnome/allot@mehran.tech/lib/panel-toggles.js";
 import { DaemonPoller } from "../../gnome/allot@mehran.tech/lib/poller.js";
@@ -20,6 +21,7 @@ import {
 } from "../../gnome/allot@mehran.tech/lib/snapshot.js";
 import { UpdateActions } from "../../gnome/allot@mehran.tech/lib/update-actions.js";
 import { AppIcons } from "./app-icons.js";
+import { AppLinks } from "./app-links.js";
 import { DEFAULT_PORT, portFromToml, tokenPath } from "./daemon-config.js";
 import { DaemonClient } from "./http-client.js";
 import {
@@ -58,6 +60,7 @@ import { RowKeeper, listRows } from "./rows.js";
 /** @import { ServiceMenuItem } from "../../gnome/allot@mehran.tech/lib/service-menu.js" */
 /** @import { IdleLine } from "../../gnome/allot@mehran.tech/lib/snapshot.js" */
 /** @import { JobGroupKind } from "../../gnome/allot@mehran.tech/lib/snapshot.js" */
+/** @import { TaskWindows } from "./app-links.js" */
 /** @import { XhrFactory } from "./io.js" */
 /** @import { NotificationFields, SentNotification } from "./notifier.js" */
 /** @import { Row, RowModel } from "./rows.js" */
@@ -116,8 +119,10 @@ const TICK_MS = 1000;
  * @property {(change: ModelChange) => void} onChange Called after the model changed.
  * @property {(fields: NotificationFields) => SentNotification} sendNotification
  * @property {() => void} expand Opens the popup.
+ * @property {() => void} collapse Closes the popup.
  * @property {(key: string | null) => void} scrollTo Scrolls the open popup to a row, or the top.
- * @property {(url: string) => void} openUrl
+ * @property {TaskWindows} windows
+ * @property {(url: string) => boolean} openUrl False when nothing opens the URL.
  * @property {(text: string) => void} announce Says something to a screen reader.
  * @property {(line: string) => void} log
  * @property {(ms: number) => string} [timeOfDay] A daemon time as the user's short time of day.
@@ -164,6 +169,7 @@ export class AllotWidget {
   #transport;
   #keeper;
   #appIcons;
+  #links;
   #rules;
   #notifier;
   #configFolder;
@@ -213,6 +219,9 @@ export class AllotWidget {
     this.#appIcons = new AppIcons(this.#runner, () => {
       this.#showChange({ snapshot: true, indicator: false });
     });
+    this.#links = new AppLinks(host.windows, this.#runner, host.openUrl);
+    this.model.linker = this.#links;
+    this.model.onLinkDone = () => host.collapse();
     this.#rules = new NotificationRules(host.now);
     this.#notifier = new Notifier({
       send: host.sendNotification,
@@ -439,6 +448,55 @@ export class AllotWidget {
   pressAnswer(lease, answer) {
     this.model.pressAnswer(lease, answer);
     this.#showPress();
+  }
+
+  /**
+   * A press of a card's command, or its menu's Show: brings the job's app forward once a command
+   * has said whether the job's process still runs.
+   *
+   * @param {number} lease
+   * @returns {Promise<void>}
+   */
+  async pressShow(lease) {
+    for (const group of this.model.snapshot.groups) {
+      const job = group.jobs.find((row) => row.id === lease);
+      if (job !== undefined) {
+        await this.#links.check(job.hostChain);
+        break;
+      }
+    }
+    if (!this.#stopped) {
+      this.model.pressShow(lease);
+    }
+  }
+
+  /**
+   * A press of a card's project name, or its menu's Open Folder.
+   *
+   * @param {number} lease
+   */
+  pressOpenFolder(lease) {
+    this.model.pressOpenFolder(lease);
+  }
+
+  /**
+   * The app a card's command brings forward, looked up on each call.
+   *
+   * @param {number} lease
+   * @returns {string | null}
+   */
+  appName(lease) {
+    return this.model.appName(lease);
+  }
+
+  /**
+   * What a screen reader says after the project name.
+   *
+   * @param {string} path
+   * @returns {string}
+   */
+  folderDescription(path) {
+    return openFolderDescription(path, localPath(this.#host.homeUrl));
   }
 
   /**

@@ -2,6 +2,7 @@ import { DESKTOP_ENTRIES_COMMAND } from "../src/app-icons.js";
 import { INHIBITED_COMMAND } from "../src/notification-state.js";
 import { AllotWidget } from "../src/widget.js";
 
+/** @import { TaskWindow } from "../src/app-links.js" */
 /** @import { HttpRequest, HttpResponse } from "../src/http-client.js" */
 /** @import { Xhr, XhrFactory } from "../src/io.js" */
 /** @import { NotificationFields } from "../src/notifier.js" */
@@ -219,6 +220,8 @@ export class FakeRowModel {
  *   Answers to other commands by the command; a command with no answer exits 1.
  * @param {boolean} [options.copyFails] The notifyrc cannot be copied.
  * @param {boolean} [options.writeFails] The settings file cannot be written.
+ * @param {TaskWindow[]} [options.windows] The desktop's windows; the test may change the list.
+ * @param {boolean} [options.openFails] Nothing opens a URL.
  */
 export function fakeHost(options) {
   /** @type {string[]} */
@@ -238,6 +241,8 @@ export function fakeHost(options) {
   const opened = [];
   /** @type {string[]} */
   const announced = [];
+  /** @type {string[]} */
+  const desktop = [];
   let expands = 0;
   let changes = 0;
   /** @type {AllotWidget | null} */
@@ -293,8 +298,19 @@ export function fakeHost(options) {
       expands += 1;
       widget?.setExpanded(true);
     },
+    collapse: () => {
+      desktop.push("collapse");
+      widget?.setExpanded(false);
+    },
     scrollTo: (key) => scrolls.push(key),
-    openUrl: (url) => opened.push(url),
+    windows: {
+      list: () => [...(options.windows ?? [])],
+      activate: (row) => desktop.push(`activate ${row}`),
+    },
+    openUrl: (url) => {
+      opened.push(url);
+      return options.openFails !== true;
+    },
     announce: (text) => announced.push(text),
     timeOfDay: (ms) => `t${ms}`,
     log: (line) => lines.push(line),
@@ -314,6 +330,7 @@ export function fakeHost(options) {
     scrolls,
     opened,
     announced,
+    desktop,
     get expands() {
       return expands;
     },

@@ -9,6 +9,14 @@ import {
 import { barMove } from "../../gnome/allot@mehran.tech/lib/bar-move.js";
 import { QUIET_TICKS } from "../../gnome/allot@mehran.tech/lib/benchmark-status.js";
 import { AUTO_CHIP, AUTO_NAME, AUTO_TOOLTIP } from "../../gnome/allot@mehran.tech/lib/job-card.js";
+import {
+  MENU_COPY_COMMAND,
+  MENU_COPY_FOLDER_PATH,
+  MENU_OPEN_FOLDER,
+  OPEN_FOLDER,
+  menuShowText,
+  showText,
+} from "../../gnome/allot@mehran.tech/lib/job-links.js";
 
 /** @import { BenchmarkStep } from "../../gnome/allot@mehran.tech/lib/benchmark-status.js" */
 /** @import { JobCard } from "../../gnome/allot@mehran.tech/lib/job-card.js" */
@@ -69,6 +77,24 @@ const GONE_ROW = {
 };
 
 export { AUTO_CHIP, AUTO_NAME, AUTO_TOOLTIP, QUIET_TICKS, cardDescription, driveDescription, driveName, meterName };
+export {
+  MENU_COPY_COMMAND,
+  MENU_COPY_FOLDER_PATH,
+  MENU_OPEN_FOLDER,
+  OPEN_FOLDER,
+  menuShowText,
+  showText,
+};
+
+/** Breeze icons for the card menu and a failed link's note. */
+export const SHOW_ICON = "utilities-terminal";
+export const FOLDER_ICON = "folder-open";
+export const COPY_ICON = "edit-copy";
+export const NOTE_ICON = "dialog-warning-symbolic";
+
+/** The strength of the theme's highlight colour behind a link. */
+export const LINK_HOVER_ALPHA = 0.16;
+export const LINK_PRESSED_ALPHA = 0.32;
 
 /** The tile, command and chip of an ended job. */
 export const ENDED_OPACITY = 0.5;
