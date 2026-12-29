@@ -1,7 +1,8 @@
 //! Runs the built `allot update` against a temporary home, with the built `allot` installed as
 //! its `~/.allot/bin/allot`, and a release server on a loopback port through `ALLOT_UPDATE_BASE`.
-//! Nothing here reaches GitHub or the real `~/.allot`, and every run ends before an install
-//! step: what is installed per OS is covered by the unit tests and the end-to-end CI job.
+//! Nothing here reaches GitHub, the real `~/.allot` or an installed Allot.app, and every run ends
+//! before an install step: what is installed per OS is covered by the unit tests and the
+//! end-to-end CI job.
 
 use std::{
     collections::HashMap,
@@ -61,9 +62,15 @@ impl Home {
         Paths::under(&self.0)
     }
 
-    /// Runs the built `allot update` in this home, reading releases from `base`.
+    /// Runs the built `allot update` in this home, reading releases from `base`. On macOS its
+    /// `PATH` holds no `plutil` or `open`, so it can neither find nor open an Allot.app installed
+    /// on this Mac.
     fn update(&self, args: &[&str], base: &str) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_allot"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_allot"));
+        if cfg!(target_os = "macos") {
+            command.env("PATH", self.0.join("no-tools"));
+        }
+        let output = command
             .arg("update")
             .args(args)
             .env(HOME_VAR, &self.0)
@@ -73,7 +80,12 @@ impl Home {
             .env("NO_COLOR", "1")
             .stdin(Stdio::null())
             .output()
-            .unwrap()
+            .unwrap();
+        assert!(
+            !stdout(&output).contains("handing the update to"),
+            "the test reached an installed Allot.app: {output:?}"
+        );
+        output
     }
 }
 
