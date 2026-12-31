@@ -33,7 +33,7 @@ printf "later, which asks for the account's username and password and prints not
 printf '```sh\ncurl -fLO %s/%s && echo "%s  %s" | sha256sum -c && gnome-extensions upload --accept-tos %s\n```\n\n' \
   "$downloads" "$gnome_zip" "$sha" "$gnome_zip" "$gnome_zip"
 kde_plasmoid=allot-$version-kde-widget.plasmoid
-store "KDE Store" "$kde_plasmoid" https://store.kde.org/
+store "KDE Store" "$kde_plasmoid" https://www.opendesktop.org/p/2385960/
 printf 'The store has no upload API. Download the file and check it:\n\n'
 printf '```sh\ncurl -fLO %s/%s && echo "%s  %s" | sha256sum -c\n```\n\n' \
   "$downloads" "$kde_plasmoid" "$sha" "$kde_plasmoid"
