@@ -33,6 +33,7 @@
     <Content Include="Assets\Tray\*.png" CopyToOutputDirectory="PreserveNewest" />
     <!-- Fluent System Icons (MIT), microsoft/fluentui-system-icons at commit 463d58b. -->
     <Content Include="Assets\Fonts\*.ttf" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Fonts\FluentSystemIcons-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
