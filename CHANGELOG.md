@@ -6,6 +6,21 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- macOS: builds, tests and other jobs without GPU work start at warning memory pressure when they
+  fit the RAM budget of normal pressure. Before, all memory in use counted as taken at warning, so
+  nearly every job waited, although macOS warns before it starts to swap for lack of memory. GPU
+  jobs and benchmarks still wait, keep their place in the queue, and say that memory pressure is
+  the reason. At critical pressure nothing changes.
+- `GET /snapshot` and the `system_snapshot` tool report the memory pressure level on macOS
+  (`memory.pressure`).
+
+### Fixed
+
+- macOS: a pinned or learned size is no longer cut to almost no RAM when its job asks for a lease
+  at warning memory pressure.
+
 ## [0.11.1] - 2026-12-29
 
 ### Added

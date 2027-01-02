@@ -119,10 +119,12 @@ launchctl kickstart "gui/$(id -u)/tech.mehran.allotd"
   `brew upgrade allot` run `allot install`, or run `allot update`, which brings `~/.allot/bin` to
   the latest release without Homebrew. Sessions run from `~/.allot/bin`.
 
-While the kernel reports normal memory pressure, admission counts only wired memory as load, plus
-what leases reserved. macOS keeps memory full and compresses or swaps the rest on demand. At the
-warning or critical level it counts everything Activity Monitor calls Memory Used. So the
-Resources card's RAM bar can run past its headroom while jobs still start. Wired memory includes
+While the kernel reports normal or warning memory pressure, admission counts only wired memory as
+load, plus what leases reserved. macOS keeps memory full and compresses or swaps the rest on demand,
+and it warns before it swaps for lack of memory. At the critical level it counts everything Activity
+Monitor calls Memory Used. GPU jobs and benchmarks are stricter: for them that count starts at the
+warning level (see [Memory pressure](#memory-pressure)). So the Resources card's RAM bar can run
+past its headroom while jobs still start. Wired memory includes
 a model a local LLM server has loaded. A running GPU lease's memory can count twice, as wired and
 as reserved, so other leases wait more than they need to until it ends.
 
@@ -336,6 +338,27 @@ from each one-second sample:
 What is left is free. The queue is first in, first out: a later, smaller lease starts ahead of
 a waiting one only when that does not delay it (backfill), so nothing starves. `can_fit`
 answers from the same room without reserving anything.
+
+### Memory pressure
+
+macOS only. `sysctl kern.memorystatus_vm_pressure_level` prints the level: 1 normal, 2 warning,
+4 critical.
+
+| Level | Builds, tests and other jobs | GPU jobs and benchmarks |
+|-------|------------------------------|-------------------------|
+| Normal | Only wired memory counts as taken | The same |
+| Warning | The same as at normal | All memory in use counts as taken |
+| Critical or unknown | All memory in use counts as taken | The same |
+
+A GPU job is one that asks for VRAM or for at least 5% GPU load, in its class, preset or custom
+size; a smaller load is what history measures in an ordinary build. Every lease counts for both
+kinds of job, so neither takes RAM promised to the other.
+
+A GPU job that waits for the pressure to fall says "macOS memory pressure is at warning", has no
+wait estimate for that, and keeps its place: a later job starts ahead of it only if both fit at
+normal pressure, or if it ends before the GPU job could start. A waiting benchmark holds back all
+but small jobs, as at any level. Sizes learned or pinned are capped at what the machine can free at
+normal pressure.
 
 ### Minimum cores
 

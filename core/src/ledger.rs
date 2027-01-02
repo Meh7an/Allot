@@ -41,12 +41,16 @@ use allot_shared::{
 };
 
 use crate::{
-    admission::{self, Extra, Minimum, RAM_STEP_MB, Room, Running},
+    admission::{self, Extra, Minimum, RAM_STEP_MB, RamBudget, Room, Rooms, Running},
     automatic::{CallChanges, Calls},
     benchmark::{Quiet, QuietLimits, QuietWindow},
     meter::{MeteredRun, RunMeter, ScopeUsage},
     process::ProcessTable,
 };
+
+/// Why a [`RamBudget::RamOnly`] job waits while builds of its size may start.
+const REASON_MEMORY_PRESSURE: &str = "macOS memory pressure is at warning: until it falls, all \
+     memory in use counts as taken for GPU jobs and benchmarks";
 
 /// The config values the ledger works with, with times in milliseconds.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -224,7 +228,7 @@ enum Hold {
 
 #[derive(Debug)]
 struct Pass {
-    room: Room,
+    rooms: Rooms,
     running: Vec<Running>,
     /// Active leases a benchmark waits for: all but the low-impact ones.
     draining: usize,
@@ -687,15 +691,21 @@ impl Ledger {
     /// What the active `lease` may grow by now, per [`Ledger::resize`].
     fn growth_room(&self, lease: &Lease, snapshot: &Snapshot, now_ms: i64) -> GrowthRoom {
         let active = self.active();
+        let budget = RamBudget::of(lease.kind, &lease.profile);
         let own = active
             .iter()
             .position(|other| other.id == lease.id)
-            .and_then(|at| admission::extras(snapshot, &active).get(at).copied())
+            .and_then(|at| {
+                admission::extras_for(budget, snapshot, &active)
+                    .get(at)
+                    .copied()
+            })
             .unwrap_or_default();
         let (_, pass) = self.plan_pass(snapshot, now_ms, &self.queued_candidates());
+        let room = pass.rooms.of_budget(budget);
         let mut free = GrowthRoom {
-            cores: pass.room.cores.max(0.0),
-            ram_mb: pass.room.ram_mb.max(0.0),
+            cores: room.cores.max(0.0),
+            ram_mb: room.ram_mb.max(0.0),
         };
         if let Hold::Shadow { at_ms, spare, .. } = &pass.hold {
             let ends_ms = Running::of(lease).end_ms;
@@ -829,25 +839,23 @@ impl Ledger {
     }
 
     /// The most a single request could get once every active lease ended: usable capacity
-    /// minus the background load.
+    /// minus the background load. Its RAM is the [`RamBudget::MaySwap`] budget, so a size capped
+    /// at it does not depend on memory pressure that may soon pass.
     pub fn ceiling(&self, snapshot: &Snapshot) -> Room {
-        self.ceiling_with(snapshot, self.settings.headroom_pct)
+        self.ceilings_with(snapshot, self.settings.headroom_pct)
+            .may_swap
     }
 
     /// What is free for new leases now, beside the active ones, if `headroom_pct` were the
     /// headroom.
-    pub fn room_with(&self, snapshot: &Snapshot, headroom_pct: f32) -> Room {
-        Room::measure(snapshot, &self.active(), headroom_pct)
+    pub fn rooms_with(&self, snapshot: &Snapshot, headroom_pct: f32) -> Rooms {
+        Rooms::measure(snapshot, &self.active(), headroom_pct)
     }
 
-    /// [`Ledger::ceiling`] if `headroom_pct` were the headroom.
-    pub fn ceiling_with(&self, snapshot: &Snapshot, headroom_pct: f32) -> Room {
-        let active = self.active();
-        let mut room = Room::measure(snapshot, &active, headroom_pct);
-        for running in admission::running(snapshot, &active) {
-            room.end(&running);
-        }
-        room
+    /// The most a single request of each [`RamBudget`] could get once every active lease ended,
+    /// if `headroom_pct` were the headroom.
+    pub fn ceilings_with(&self, snapshot: &Snapshot, headroom_pct: f32) -> Rooms {
+        Rooms::ceiling(snapshot, &self.active(), headroom_pct)
     }
 
     /// Whether a new request for `profile` would start now if it joined the back of the
@@ -1077,7 +1085,7 @@ impl Ledger {
     ) -> (Vec<Decision>, Pass) {
         let active = self.active();
         let mut pass = Pass {
-            room: Room::measure(snapshot, &active, self.settings.headroom_pct),
+            rooms: self.rooms_with(snapshot, self.settings.headroom_pct),
             running: admission::running(snapshot, &active),
             draining: active
                 .iter()
@@ -1145,11 +1153,19 @@ impl Ledger {
                 quiet = Some(status);
             }
         }
-        let fit = match pass.room.fit(candidate.profile, &candidate.minimum) {
+        let budget = RamBudget::of(candidate.kind, candidate.profile);
+        let room = pass.rooms.of_budget(budget);
+        let fit = match room.fit(candidate.profile, &candidate.minimum) {
             Ok(granted) if reasons.is_empty() => Some(granted),
             Ok(_) => None,
             Err(shortfalls) => {
                 reasons.extend(shortfalls);
+                if pass
+                    .rooms
+                    .pressure_blocks(budget, candidate.profile, &candidate.minimum)
+                {
+                    reasons.push(REASON_MEMORY_PRESSURE.to_owned());
+                }
                 None
             }
         };
@@ -1181,9 +1197,9 @@ impl Ledger {
                 starting_cores: admission::hold_cores(candidate.declared_cores, &granted),
                 ..Extra::default()
             };
-            pass.room.reserve(&granted);
+            pass.rooms.reserve(&granted);
             if let Some(id) = candidate.id {
-                pass.room.count(id, &extra);
+                pass.rooms.count(id, &extra);
             }
             pass.running.push(Running {
                 extra,
@@ -1210,8 +1226,10 @@ impl Ledger {
             pass.hold = if is_benchmark {
                 Hold::Exclusive(candidate.label.clone())
             } else {
+                // Pressure can fall at any moment, so a RAM-only head holds its room as if it had:
+                // later jobs cannot keep starting past it and keep the pressure up.
                 match admission::first_fit(
-                    pass.room,
+                    pass.rooms.may_swap,
                     &pass.running,
                     candidate.profile,
                     &candidate.minimum,
@@ -1243,7 +1261,8 @@ impl Ledger {
     }
 
     /// Lower bound of the wait. A benchmark waits for the active leases to end, then for a
-    /// full quiet window, then at most until the longest quiet wait runs out.
+    /// full quiet window, then at most until the longest quiet wait runs out. Nobody knows when
+    /// memory pressure falls, so a RAM-only job that waits only for that gets no estimate.
     fn wait_estimate(
         &self,
         profile: &JobProfile,
@@ -1442,12 +1461,20 @@ fn is_long(kind: LeaseKind, profile: &JobProfile) -> bool {
 mod tests {
     use std::collections::HashSet;
 
-    use allot_shared::types::{BoundProcess, LeaseBinding};
+    use allot_shared::types::{BoundProcess, LeaseBinding, PressureLevel};
 
     use super::*;
-    use crate::test_support::{holder, profile, queued_lease, session_usage, snapshot};
+    use crate::test_support::{
+        active_lease, holder, profile, queued_lease, session_usage, snapshot, unified_gpu,
+    };
 
     const TTL_MS: i64 = 60_000;
+
+    impl Ledger {
+        fn room_with(&self, snapshot: &Snapshot, headroom_pct: f32) -> Room {
+            self.rooms_with(snapshot, headroom_pct).may_swap
+        }
+    }
 
     fn settings() -> LedgerSettings {
         LedgerSettings {
@@ -3566,5 +3593,150 @@ mod tests {
             (ResizeCause::AskedMore, None)
         );
         assert_eq!(ledger.leases()[0].asked_profile().ram_mb, 8_192);
+    }
+
+    /// A Mac with 20,000 MB in use, 6,000 of it wired. Of 29,491 usable MB, 23,491 are free, and
+    /// 9,491 when nothing counts as reclaimable.
+    fn mac(pressure: PressureLevel) -> Snapshot {
+        let mut machine = snapshot(0.0, 20_000, Some(unified_gpu(0.0, 0)));
+        machine.memory.reclaimable_mb = 14_000;
+        machine.memory.pressure = Some(pressure);
+        machine
+    }
+
+    fn enqueue_ram(ledger: &mut Ledger, id: i64, ram_mb: u64) {
+        let build = JobProfile {
+            ram_mb,
+            ..timed(1.0, 600)
+        };
+        let lease = queued_lease(id, "build", build, LeaseKind::Normal, 0);
+        ledger.enqueue(lease).unwrap();
+    }
+
+    fn gpu_job(ram_mb: u64) -> JobProfile {
+        JobProfile {
+            gpu_pct: 50.0,
+            ..profile(1.0, ram_mb)
+        }
+    }
+
+    fn enqueue_gpu(ledger: &mut Ledger, id: i64, ram_mb: u64) {
+        let lease = queued_lease(id, "gpu", gpu_job(ram_mb), LeaseKind::Normal, 0);
+        ledger.enqueue(lease).unwrap();
+    }
+
+    #[test]
+    fn test_at_warning_a_gpu_head_waits_and_builds_start_only_beside_it() {
+        let warning = mac(PressureLevel::Warning);
+        let mut ledger = Ledger::new(settings());
+        enqueue_gpu(&mut ledger, 1, 12_000);
+        enqueue_ram(&mut ledger, 2, 8_000);
+        enqueue_ram(&mut ledger, 3, 8_000);
+        // 23,491 less the head's 12,000 leave room for one 8,000 MB build, not for two.
+        assert_eq!(granted(&ledger.tick(0, &warning, &alive())), [2]);
+        assert!(granted(&ledger.tick(1_000, &warning, &alive())).is_empty());
+
+        let head = ledger.verdict_for(LeaseId(1), &warning, 1_000).unwrap();
+        assert!(has_reason(&head, REASON_MEMORY_PRESSURE), "{head:?}");
+        assert!(!has_reason(&head, REASON_BEYOND_LEASES), "{head:?}");
+        assert_eq!(head.wait_estimate_secs, None);
+        let build = ledger.verdict_for(LeaseId(3), &warning, 1_000).unwrap();
+        assert!(has_reason(&build, "delay lease 1"), "{build:?}");
+        assert!(!has_reason(&build, REASON_MEMORY_PRESSURE), "{build:?}");
+
+        let normal = mac(PressureLevel::Normal);
+        assert_eq!(granted(&ledger.tick(2_000, &normal, &alive())), [1]);
+    }
+
+    #[test]
+    fn test_at_warning_builds_in_one_pass_never_take_the_same_ram() {
+        let mut ledger = Ledger::new(settings());
+        enqueue_ram(&mut ledger, 1, 14_000);
+        enqueue_ram(&mut ledger, 2, 14_000);
+        let warning = mac(PressureLevel::Warning);
+        assert_eq!(granted(&ledger.tick(0, &warning, &alive())), [1]);
+    }
+
+    #[test]
+    fn test_at_warning_a_build_takes_its_ram_from_a_gpu_job_too() {
+        let warning = mac(PressureLevel::Warning);
+        let mut alone = Ledger::new(settings());
+        enqueue_gpu(&mut alone, 1, 5_000);
+        assert_eq!(granted(&alone.tick(0, &warning, &alive())), [1]);
+
+        let mut behind_a_build = Ledger::new(settings());
+        enqueue_ram(&mut behind_a_build, 1, 6_000);
+        enqueue_gpu(&mut behind_a_build, 2, 5_000);
+        assert_eq!(granted(&behind_a_build.tick(0, &warning, &alive())), [1]);
+    }
+
+    #[test]
+    fn test_at_warning_a_benchmark_keeps_waiting_for_strict_room() {
+        let warning = mac(PressureLevel::Warning);
+        let ledger = Ledger::new(settings());
+        let fit =
+            |ram_mb, kind| ledger.can_fit(&profile(1.0, ram_mb), None, None, kind, &warning, 0);
+        assert!(fit(12_000, LeaseKind::Normal).fits);
+        let benchmark = fit(12_000, LeaseKind::BenchmarkExclusive);
+        assert!(
+            has_reason(&benchmark, REASON_MEMORY_PRESSURE),
+            "{benchmark:?}"
+        );
+    }
+
+    #[test]
+    fn test_at_warning_a_gpu_job_larger_than_the_machine_still_says_so() {
+        let verdict = Ledger::new(settings()).can_fit(
+            &gpu_job(60_000),
+            None,
+            None,
+            LeaseKind::Normal,
+            &mac(PressureLevel::Warning),
+            0,
+        );
+        assert!(has_reason(&verdict, REASON_BEYOND_LEASES), "{verdict:?}");
+    }
+
+    #[test]
+    fn test_at_warning_a_gpu_job_behind_a_lease_waits_at_least_for_its_end() {
+        let warning = mac(PressureLevel::Warning);
+        let mut ledger = Ledger::new(settings());
+        enqueue_ram(&mut ledger, 1, 14_000);
+        ledger.tick(0, &warning, &alive());
+        let verdict = ledger.can_fit(&gpu_job(12_000), None, None, LeaseKind::Normal, &warning, 0);
+        assert_eq!(verdict.wait_estimate_secs, Some(600));
+    }
+
+    #[test]
+    fn test_at_warning_a_lease_grows_within_its_own_budget() {
+        let grown = |job: JobProfile| {
+            let mut ledger = Ledger::new(settings());
+            let lease = Lease {
+                asked_ram_mb: Some(12_000),
+                min_cores: Some(1.0),
+                min_ram_mb: Some(2_000),
+                ..active_lease(1, "s", job)
+            };
+            ledger.restore(lease, 0).unwrap();
+            let warning = mac(PressureLevel::Warning);
+            ledger
+                .resize(LeaseId(1), &ram(12_000), &ram(12_000), &warning, 1_000)
+                .unwrap();
+            ledger.leases()[0].profile.ram_mb
+        };
+        assert_eq!(grown(profile(1.0, 8_000)), 12_000);
+        // 9,491 MB in whole steps of 256.
+        assert_eq!(grown(gpu_job(8_000)), 9_472);
+    }
+
+    #[test]
+    fn test_ceiling_at_warning_is_the_one_at_normal_pressure() {
+        let mut ledger = Ledger::new(settings());
+        enqueue_ram(&mut ledger, 1, 8_000);
+        ledger.tick(0, &mac(PressureLevel::Normal), &alive());
+        assert_eq!(
+            ledger.ceiling(&mac(PressureLevel::Warning)),
+            ledger.ceiling(&mac(PressureLevel::Normal))
+        );
     }
 }

@@ -326,6 +326,7 @@ impl Sampler for SystemSampler {
                 commit_used_mb: self.counter_mb(&self.commit_used)?,
                 commit_limit_mb: self.counter_mb(&self.commit_limit)?,
                 reclaimable_mb: 0,
+                pressure: None,
             },
             processes,
             gpus: gpu.adapters,

@@ -76,6 +76,23 @@ pub struct MemStats {
     /// which admission does not count as load. Only macOS reports any.
     #[serde(default)]
     pub reclaimable_mb: u64,
+    /// How short of memory the kernel considers the machine; `None` when the OS does not say.
+    /// Only macOS reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pressure: Option<PressureLevel>,
+}
+
+/// How short of memory the kernel considers the machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PressureLevel {
+    /// Memory is not short.
+    Normal,
+    /// The kernel asks processes to free memory.
+    Warning,
+    /// The kernel is about to end processes to free memory.
+    Critical,
 }
 
 /// Utilization of one GPU's engine groups, as percentages.
@@ -1067,6 +1084,19 @@ mod tests {
     #[test]
     fn test_snapshot_json_round_trip_preserves_every_field() {
         assert_json_round_trip(&sample_snapshot());
+    }
+
+    #[test]
+    fn test_memory_pressure_is_left_out_when_unknown_and_optional_when_read() {
+        let mut memory = sample_snapshot().memory;
+        memory.pressure = None;
+        let older = serde_json::to_value(memory).unwrap();
+        assert!(older.get("pressure").is_none(), "{older}");
+        assert_eq!(serde_json::from_value::<MemStats>(older).unwrap(), memory);
+
+        memory.pressure = Some(PressureLevel::Warning);
+        assert_eq!(serde_json::to_value(memory).unwrap()["pressure"], "warning");
+        assert_json_round_trip(&memory);
     }
 
     #[test]

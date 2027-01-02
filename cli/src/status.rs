@@ -600,6 +600,7 @@ mod tests {
                 commit_used_mb: 40_960,
                 commit_limit_mb: 56_320,
                 reclaimable_mb: 0,
+                pressure: None,
             },
             gpus: vec![],
             sessions: vec![SessionUsage {

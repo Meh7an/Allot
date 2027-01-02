@@ -9,7 +9,7 @@ use std::{
 use allot_core::sampler::{RawProcess, RawSample, Sampler};
 use allot_shared::{
     Error, Result,
-    types::{Holder, ResourceUsage},
+    types::{Holder, PressureLevel, ResourceUsage},
 };
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
@@ -19,8 +19,7 @@ use crate::{
     macos::{
         drives::Drives,
         gpu::{self, GpuReading, GpuTimes},
-        iokit,
-        memory::{self, PressureLevel},
+        iokit, memory,
         value::Entry,
     },
     reads::ProcessReads,
@@ -81,7 +80,7 @@ impl SystemSampler {
 
     /// The kernel's memory pressure level right now; `None` when it cannot be read.
     pub fn pressure(&self) -> Option<PressureLevel> {
-        PressureLevel::read()
+        memory::read_pressure()
     }
 
     fn refresh(&mut self) {

@@ -27,8 +27,8 @@ use allot_shared::{
     platform::CLI_EXE,
     types::{
         AutomaticCall, BoundProcess, EndCause, GapCause, Holder, JobClass, JobProfile, Lease,
-        LeaseBinding, LeaseId, LeaseKind, LeaseResize, LeaseState, NoticeId, ResizeCause,
-        ResizeHold, ResourceUsage, SessionKey, Snapshot,
+        LeaseBinding, LeaseId, LeaseKind, LeaseResize, LeaseState, NoticeId, PressureLevel,
+        ResizeCause, ResizeHold, ResourceUsage, SessionKey, Snapshot,
     },
     ui::{Notice, NoticeKind, SessionNotice, UiState},
 };
@@ -3036,6 +3036,29 @@ async fn run_two_cores(daemon: &Daemon, id: LeaseId, session: &str, holder_pid: 
         job,
         ..process(pid, u64::try_from(now_ms() / 1_000).unwrap())
     });
+}
+
+/// On a Mac at warning pressure with nearly all memory in use, 4,000 MB of it wired.
+#[tokio::test]
+async fn test_pinned_ram_is_not_cut_at_warning_memory_pressure() {
+    let daemon = Daemon::start().await;
+    {
+        let mut machine = daemon.machine.lock().unwrap();
+        machine.memory.used_mb = 30_000;
+        machine.memory.reclaimable_mb = 26_000;
+        machine.memory.pressure = Some(PressureLevel::Warning);
+    }
+    daemon.write_config("[[resize.pins]]\njob = 'long run|'\ncores = 6\nram_mb = 6000\n");
+    daemon.wait_for_samples_after(now_ms(), 2).await;
+
+    eventually("the pin to be read", || async {
+        let response = send(daemon.post("/leases").json(&long_run(alice(), "long run"))).await;
+        let lease = response.json::<AcquireResponse>().await.unwrap().lease;
+        daemon.release(lease.id, "alice").await;
+        (lease.state, lease.profile.ram_mb) == (LeaseState::Active, 6_000)
+    })
+    .await;
+    daemon.stop().await;
 }
 
 /// The user pins a job from one run; its next run reserves the pin and is never lowered,

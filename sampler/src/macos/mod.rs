@@ -17,7 +17,7 @@ mod system;
 mod value;
 
 #[cfg(target_os = "macos")]
-pub use crate::macos::{memory::PressureLevel, system::SystemSampler};
+pub use crate::macos::system::SystemSampler;
 
 #[cfg(test)]
 pub(crate) mod tests {

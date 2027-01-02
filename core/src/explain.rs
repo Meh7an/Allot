@@ -15,7 +15,7 @@ use allot_shared::{
 };
 
 use crate::{
-    admission::{self, Minimum, Room},
+    admission::{self, Minimum, RamBudget, Room},
     classifier::{Classification, Classifier, CommandMatch, Shell},
     ledger::Ledger,
 };
@@ -48,14 +48,17 @@ pub fn fit_preview(
 ) -> Result<FitPreview, Invalid> {
     check(proposed)?;
     let headroom_pct = proposed.admission.headroom_pct;
-    let now = ledger.room_with(snapshot, headroom_pct);
-    let idle = ledger.ceiling_with(snapshot, headroom_pct);
-    let size_fit = |name: &str, sizing: &Sizing| SizeFit {
-        name: name.to_owned(),
-        min_cores: start_minimum(sizing).cores,
-        min_ram_mb: sizing.min_ram_mb,
-        now: count(now, sizing),
-        idle: count(idle, sizing),
+    let now = ledger.rooms_with(snapshot, headroom_pct);
+    let idle = ledger.ceilings_with(snapshot, headroom_pct);
+    let size_fit = |name: &str, sizing: &Sizing| {
+        let budget = RamBudget::of(LeaseKind::Normal, &sizing.profile);
+        SizeFit {
+            name: name.to_owned(),
+            min_cores: start_minimum(sizing).cores,
+            min_ram_mb: sizing.min_ram_mb,
+            now: count(*now.of_budget(budget), sizing),
+            idle: count(*idle.of_budget(budget), sizing),
+        }
     };
     Ok(FitPreview {
         classes: JobClass::ALL
@@ -198,7 +201,7 @@ fn kept_free(snapshot: &Snapshot, headroom_pct: f32) -> KeptFree {
 
 #[cfg(test)]
 mod tests {
-    use allot_shared::config::HeavyRule;
+    use allot_shared::{config::HeavyRule, types::PressureLevel};
 
     use super::*;
     use crate::{
@@ -346,6 +349,31 @@ mod tests {
         let with = fit_preview(&config, &ledger(&[]), &snapshot(0.0, 0, adapter)).unwrap();
         // 80 % of the GPU each: one fits.
         assert_eq!(class_fit(&with, JobClass::GpuHeavy).now, fits(1, 0));
+    }
+
+    #[test]
+    fn test_fit_preview_at_warning_agrees_with_admission() {
+        let mut config = with_headroom(10.0);
+        config.classes.cpu_heavy = Sizing::of(profile(1.0, 8_000));
+        config.classes.gpu_heavy = Sizing::of(JobProfile {
+            gpu_pct: 10.0,
+            ..profile(1.0, 8_000)
+        });
+        // 29,491 MB usable: 23,491 free beside 6,000 wired, 9,491 beside all 20,000 in use.
+        let mut machine = snapshot(0.0, 20_000, Some(unified_gpu(0.0, 0)));
+        machine.memory.reclaimable_mb = 14_000;
+        let ledger = ledger(&[]);
+        for (pressure, gpu_jobs) in [(PressureLevel::Normal, 2), (PressureLevel::Warning, 1)] {
+            machine.memory.pressure = Some(pressure);
+            let preview = fit_preview(&config, &ledger, &machine).unwrap();
+            let builds = class_fit(&preview, JobClass::CpuHeavy);
+            assert_eq!((builds.now, builds.idle), (fits(2, 0), fits(2, 0)));
+            let gpu_fit = class_fit(&preview, JobClass::GpuHeavy);
+            assert_eq!(
+                (gpu_fit.now, gpu_fit.idle),
+                (fits(gpu_jobs, 0), fits(gpu_jobs, 0))
+            );
+        }
     }
 
     #[test]

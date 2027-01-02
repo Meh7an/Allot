@@ -24,7 +24,7 @@ mod windows;
 #[cfg(target_os = "linux")]
 pub use crate::linux::{Pressure, PressureLine, Stall, SystemSampler, cgroup};
 #[cfg(target_os = "macos")]
-pub use crate::macos::{PressureLevel, SystemSampler};
+pub use crate::macos::SystemSampler;
 pub use crate::table::{current_ancestry, process_table};
 #[cfg(unix)]
 pub use crate::unix::kill_tree;

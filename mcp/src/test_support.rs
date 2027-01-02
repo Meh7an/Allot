@@ -69,6 +69,7 @@ pub(crate) fn snapshot() -> Snapshot {
             commit_used_mb: 9_000,
             commit_limit_mb: 65_536,
             reclaimable_mb: 0,
+            pressure: None,
         },
         gpus: vec![GpuAdapter {
             name: "Test GPU".into(),

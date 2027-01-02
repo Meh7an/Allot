@@ -78,6 +78,7 @@ pub(crate) fn sample_snapshot() -> Snapshot {
             commit_used_mb: 20_100,
             commit_limit_mb: 37_632,
             reclaimable_mb: 0,
+            pressure: None,
         },
         gpus: vec![GpuAdapter {
             name: "NVIDIA GeForce RTX 4070".into(),

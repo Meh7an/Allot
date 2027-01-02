@@ -10,8 +10,11 @@
 use std::collections::HashSet;
 
 use allot_shared::types::{
-    Accuracy, GpuAdapter, JobProfile, Lease, LeaseId, LeaseKind, ResourceUsage, Snapshot,
+    Accuracy, GpuAdapter, JobProfile, Lease, LeaseId, LeaseKind, MemStats, PressureLevel,
+    ResourceUsage, Snapshot,
 };
+
+use crate::meter::BUSY_MIN_GPU_PCT;
 
 /// How long after its grant a lowered lease counts at its declared cores. Its job's load needs
 /// 10 s to fill the averages, and load that runs outside its session's process tree, as in
@@ -67,6 +70,120 @@ impl Minimum {
     }
 }
 
+/// How much RAM counts as free for a job while the OS warns that memory is short. At every
+/// other pressure level both budgets are equal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RamBudget {
+    /// The OS may compress or swap the job's memory, so it starts on the same RAM as at normal
+    /// pressure.
+    MaySwap,
+    /// The job is only worth running in RAM, so all memory in use counts as taken.
+    RamOnly,
+}
+
+impl RamBudget {
+    /// The budget of a request of `kind` for `profile`: RAM only for a benchmark, or when it
+    /// asks for VRAM or for a GPU load that counts as busy. History raises the GPU load of a
+    /// build to the trace its runs measured, which must not make it RAM only.
+    pub fn of(kind: LeaseKind, profile: &JobProfile) -> Self {
+        let uses_gpu = profile.gpu_pct >= BUSY_MIN_GPU_PCT || profile.vram_mb > 0;
+        if kind != LeaseKind::Normal || uses_gpu {
+            Self::RamOnly
+        } else {
+            Self::MaySwap
+        }
+    }
+
+    /// The part of the memory in use that does not count as taken.
+    fn reclaimable_mb(self, memory: &MemStats) -> u64 {
+        if self == Self::RamOnly && warns(memory) {
+            0
+        } else {
+            memory.reclaimable_mb
+        }
+    }
+}
+
+/// Whether the OS warns that memory is short, the only level at which the budgets differ.
+fn warns(memory: &MemStats) -> bool {
+    memory.pressure == Some(PressureLevel::Warning)
+}
+
+/// The room of each [`RamBudget`]. Every lease counts in both, so jobs of one budget cannot
+/// take RAM promised to the other.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rooms {
+    /// The room at [`RamBudget::MaySwap`].
+    pub may_swap: Room,
+    /// The room at [`RamBudget::RamOnly`] where it differs.
+    ram_only: Option<Room>,
+}
+
+impl Rooms {
+    /// [`Room::measure`] for both budgets.
+    pub fn measure(snapshot: &Snapshot, active: &[&Lease], headroom_pct: f32) -> Self {
+        Self::of(snapshot, |budget| {
+            Room::measure_for(budget, snapshot, active, headroom_pct)
+        })
+    }
+
+    /// [`Rooms::measure`] with every one of `active` ended.
+    pub fn ceiling(snapshot: &Snapshot, active: &[&Lease], headroom_pct: f32) -> Self {
+        Self::of(snapshot, |budget| {
+            let mut room = Room::measure_for(budget, snapshot, active, headroom_pct);
+            for running in running_for(budget, snapshot, active) {
+                room.end(&running);
+            }
+            room
+        })
+    }
+
+    fn of(snapshot: &Snapshot, room: impl Fn(RamBudget) -> Room) -> Self {
+        Self {
+            may_swap: room(RamBudget::MaySwap),
+            ram_only: warns(&snapshot.memory).then(|| room(RamBudget::RamOnly)),
+        }
+    }
+
+    /// The room a job of `budget` must fit in.
+    pub fn of_budget(&self, budget: RamBudget) -> &Room {
+        match budget {
+            RamBudget::MaySwap => &self.may_swap,
+            RamBudget::RamOnly => self.ram_only.as_ref().unwrap_or(&self.may_swap),
+        }
+    }
+
+    /// Whether a job of `budget` lacks RAM for `profile`, even shrunk to `minimum`, in a room
+    /// that memory pressure made smaller.
+    pub fn pressure_blocks(
+        &self,
+        budget: RamBudget,
+        profile: &JobProfile,
+        minimum: &Minimum,
+    ) -> bool {
+        budget == RamBudget::RamOnly
+            && self
+                .ram_only
+                .is_some_and(|room| room.lacks_ram(profile, minimum))
+    }
+
+    /// [`Room::reserve`] in both rooms.
+    pub fn reserve(&mut self, profile: &JobProfile) {
+        self.may_swap.reserve(profile);
+        if let Some(room) = &mut self.ram_only {
+            room.reserve(profile);
+        }
+    }
+
+    /// [`Room::count`] in both rooms.
+    pub fn count(&mut self, lease: LeaseId, extra: &Extra) {
+        self.may_swap.count(lease, extra);
+        if let Some(room) = &mut self.ram_only {
+            room.count(lease, extra);
+        }
+    }
+}
+
 /// Resources still free for new leases. Values go negative when the machine is overcommitted.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Room {
@@ -102,14 +219,26 @@ impl Room {
     ///
     /// CPU and GPU use the 10 s averages, for the machine and the leased sessions alike, so a
     /// single spike does not block a grant and a session's load is counted once.
+    ///
+    /// Its RAM is the [`RamBudget::MaySwap`] budget; [`Rooms`] has both.
     pub fn measure(snapshot: &Snapshot, active: &[&Lease], headroom_pct: f32) -> Self {
+        Self::measure_for(RamBudget::MaySwap, snapshot, active, headroom_pct)
+    }
+
+    fn measure_for(
+        budget: RamBudget,
+        snapshot: &Snapshot,
+        active: &[&Lease],
+        headroom_pct: f32,
+    ) -> Self {
         let keep = 1.0 - f64::from(headroom_pct) / 100.0;
-        let leased = Leased::of(snapshot, active);
+        let reclaimable_mb = budget.reclaimable_mb(&snapshot.memory);
+        let leased = Leased::of(snapshot, active, reclaimable_mb);
 
         let logical_cores = f64::from(snapshot.cpu.logical_cores);
         let machine_cores = f64::from(snapshot.cpu.usage_pct.avg_10s) / 100.0 * logical_cores;
         let memory = &snapshot.memory;
-        let held_mb = memory.used_mb.saturating_sub(memory.reclaimable_mb);
+        let held_mb = memory.used_mb.saturating_sub(reclaimable_mb);
         let background_cores = beyond(machine_cores, leased.cores_10s);
         let mut room = Self {
             cores: logical_cores * keep - background_cores,
@@ -256,11 +385,8 @@ impl Room {
                 self.cores_taken()
             ));
         }
-        let least_mb = self.ram_needed_mb(&JobProfile {
-            ram_mb: minimum.ram_mb,
-            ..*profile
-        });
-        if exceeds(least_mb, self.ram_mb) {
+        if self.lacks_ram(profile, minimum) {
+            let least_mb = self.least_ram_mb(profile, minimum);
             let ram_needed_mb = self.ram_needed_mb(profile);
             let mut notes = Vec::new();
             if least_mb < ram_needed_mb {
@@ -371,6 +497,18 @@ impl Room {
     fn ram_needed_mb(&self, profile: &JobProfile) -> f64 {
         ram_needed_mb(profile, self.unified_memory)
     }
+
+    /// [`Room::ram_needed_mb`] with the RAM of `profile` shrunk to `minimum`.
+    fn least_ram_mb(&self, profile: &JobProfile, minimum: &Minimum) -> f64 {
+        self.ram_needed_mb(&JobProfile {
+            ram_mb: minimum.ram_mb,
+            ..*profile
+        })
+    }
+
+    fn lacks_ram(&self, profile: &JobProfile, minimum: &Minimum) -> bool {
+        exceeds(self.least_ram_mb(profile, minimum), self.ram_mb)
+    }
 }
 
 /// Leases counted beyond their reservations for one reason, naming the one counted most.
@@ -435,7 +573,17 @@ pub struct Extra {
 
 /// What each of `active` counts at beyond its reservation, in the same order.
 pub fn extras(snapshot: &Snapshot, active: &[&Lease]) -> Vec<Extra> {
-    extras_of(snapshot, active, &Leased::of(snapshot, active))
+    extras_for(RamBudget::MaySwap, snapshot, active)
+}
+
+/// [`extras`] as the room of `budget` counts them.
+pub fn extras_for(budget: RamBudget, snapshot: &Snapshot, active: &[&Lease]) -> Vec<Extra> {
+    let reclaimable_mb = budget.reclaimable_mb(&snapshot.memory);
+    extras_of(
+        snapshot,
+        active,
+        &Leased::of(snapshot, active, reclaimable_mb),
+    )
 }
 
 fn extras_of(snapshot: &Snapshot, active: &[&Lease], leased: &Leased) -> Vec<Extra> {
@@ -512,7 +660,7 @@ struct Leased {
 }
 
 impl Leased {
-    fn of(snapshot: &Snapshot, active: &[&Lease]) -> Self {
+    fn of(snapshot: &Snapshot, active: &[&Lease], reclaimable_mb: u64) -> Self {
         let sessions: HashSet<_> = active.iter().map(|lease| &lease.holder.session).collect();
         let mut usage = ResourceUsage::default();
         let mut cores_10s = 0.0;
@@ -525,7 +673,7 @@ impl Leased {
         Self {
             usage,
             cores_10s,
-            held_mb: usage.ram_mb.saturating_sub(snapshot.memory.reclaimable_mb) as f64,
+            held_mb: usage.ram_mb.saturating_sub(reclaimable_mb) as f64,
         }
     }
 }
@@ -581,9 +729,13 @@ impl Running {
 
 /// Each of `active` as a [`Running`] reservation with what it counts at beyond it.
 pub fn running(snapshot: &Snapshot, active: &[&Lease]) -> Vec<Running> {
+    running_for(RamBudget::MaySwap, snapshot, active)
+}
+
+fn running_for(budget: RamBudget, snapshot: &Snapshot, active: &[&Lease]) -> Vec<Running> {
     active
         .iter()
-        .zip(extras(snapshot, active))
+        .zip(extras_for(budget, snapshot, active))
         .map(|(lease, extra)| Running {
             extra,
             ..Running::of(lease)
@@ -669,6 +821,8 @@ fn exceeds(requested: f64, free: f64) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use allot_shared::{config::Config, types::JobClass};
+
     use super::*;
     use crate::test_support::{active_lease, gpu, profile, session_usage, snapshot, unified_gpu};
 
@@ -853,6 +1007,68 @@ mod tests {
         let room = Room::measure(&snapshot_with_reclaimable(30_000, 18_000), &[], 10.0);
         // 29491.2 MB usable, 12000 MB held.
         assert!((room.ram_mb - 17_491.2).abs() < 1e-6, "{room:?}");
+    }
+
+    #[test]
+    fn test_ram_budget_is_ram_only_for_gpu_jobs_and_benchmarks() {
+        let defaults = Config::default();
+        let class = |class| defaults.classes.get(class).profile;
+        let preset = |name| defaults.presets.0[name].profile;
+        let budget = |profile: JobProfile| RamBudget::of(LeaseKind::Normal, &profile);
+        for may_swap in [
+            class(JobClass::Light),
+            class(JobClass::CpuHeavy),
+            preset("cpu_medium"),
+            // What history made of a Gradle build on a Mac.
+            gpu_profile(0.8, 0),
+        ] {
+            assert_eq!(budget(may_swap), RamBudget::MaySwap, "{may_swap:?}");
+        }
+        for ram_only in [
+            class(JobClass::GpuHeavy),
+            class(JobClass::Mixed),
+            preset("gpu_small"),
+            gpu_profile(0.0, 1_024),
+            gpu_profile(BUSY_MIN_GPU_PCT, 0),
+        ] {
+            assert_eq!(budget(ram_only), RamBudget::RamOnly, "{ram_only:?}");
+        }
+        assert_eq!(
+            RamBudget::of(LeaseKind::BenchmarkExclusive, &class(JobClass::Light)),
+            RamBudget::RamOnly
+        );
+    }
+
+    #[test]
+    fn test_rooms_differ_only_at_warning() {
+        // A 36 GB Mac as seen on 2027-01-02: 6,960 MB wired, 14,000 reserved, 5% headroom.
+        let lease = active_lease(1, "a", profile(4.0, 14_000));
+        let free_mb = |pressure: Option<PressureLevel>, reclaimable_mb: u64| {
+            let mut snapshot = snapshot(0.0, 30_000, Some(unified_gpu(0.0, 0)));
+            snapshot.memory.total_mb = 36_864;
+            snapshot.memory.reclaimable_mb = reclaimable_mb;
+            snapshot.memory.pressure = pressure;
+            let rooms = Rooms::measure(&snapshot, &[&lease], 5.0);
+            let build = profile(1.0, 1_024);
+            let gpu = gpu_profile(50.0, 0);
+            [build, gpu].map(|job| {
+                let room = rooms.of_budget(RamBudget::of(LeaseKind::Normal, &job));
+                (room.ram_mb.round(), room.shortfalls(&job).is_empty())
+            })
+        };
+        // 35,020.8 usable, less 6,960 or all 30,000 held, less 14,000 reserved.
+        let (roomy, full) = ((14_061.0, true), (-8_979.0, false));
+        let reclaimable_mb = 30_000 - 6_960;
+        assert_eq!(
+            free_mb(Some(PressureLevel::Normal), reclaimable_mb),
+            [roomy, roomy]
+        );
+        assert_eq!(
+            free_mb(Some(PressureLevel::Warning), reclaimable_mb),
+            [roomy, full]
+        );
+        assert_eq!(free_mb(Some(PressureLevel::Critical), 0), [full, full]);
+        assert_eq!(free_mb(None, 0), [full, full]);
     }
 
     #[test]

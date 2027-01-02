@@ -60,6 +60,7 @@ fn machine() -> RawSample {
             commit_used_mb: 6_000,
             commit_limit_mb: 65_536,
             reclaimable_mb: 0,
+            pressure: None,
         },
         processes: vec![RawProcess {
             pid: HOLDER_PID,

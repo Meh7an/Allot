@@ -1,7 +1,7 @@
 //! Machine memory from the Mach VM statistics, counted the way Activity Monitor does, and the
 //! kernel's memory pressure level.
 
-use allot_shared::types::MemStats;
+use allot_shared::types::{MemStats, PressureLevel};
 
 const BYTES_PER_MB: u64 = 1024 * 1024;
 
@@ -27,15 +27,18 @@ impl Memory {
     /// for it, out of memory plus swap.
     ///
     /// macOS keeps memory full and compresses or swaps app memory on demand, so "used" says
-    /// little about room. While the kernel reports normal pressure, everything but wired
-    /// memory counts as reclaimable; at any other level, or an unknown one, nothing does.
+    /// little about room. While the kernel reports normal pressure or a warning, which comes
+    /// before it swaps for lack of memory, everything but wired memory counts as reclaimable;
+    /// at the critical level, or an unknown one, nothing does.
     pub(crate) fn mem_stats(&self, pressure: Option<PressureLevel>) -> MemStats {
         let mb = |pages: u64| pages.saturating_mul(self.page_bytes) / BYTES_PER_MB;
         let app_pages = self.internal_pages.saturating_sub(self.purgeable_pages);
         let total_mb = self.total_bytes / BYTES_PER_MB;
         let used_mb = mb(app_pages + self.wired_pages + self.compressor_pages).min(total_mb);
         let reclaimable_mb = match pressure {
-            Some(PressureLevel::Normal) => used_mb.saturating_sub(mb(self.wired_pages)),
+            Some(PressureLevel::Normal | PressureLevel::Warning) => {
+                used_mb.saturating_sub(mb(self.wired_pages))
+            }
             _ => 0,
         };
         MemStats {
@@ -45,36 +48,23 @@ impl Memory {
             commit_used_mb: used_mb + self.swap_used_bytes / BYTES_PER_MB,
             commit_limit_mb: total_mb + self.swap_total_bytes / BYTES_PER_MB,
             reclaimable_mb,
+            pressure,
         }
     }
 }
 
-/// How short of memory the kernel considers the machine, from
-/// `kern.memorystatus_vm_pressure_level`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum PressureLevel {
-    Normal,
-    /// The kernel asks processes to free memory.
-    Warning,
-    /// The kernel is about to end processes to free memory.
-    Critical,
-}
-
-impl PressureLevel {
-    /// The level the sysctl reports: 1, 2, or 4.
-    pub(crate) fn from_sysctl(level: i64) -> Option<Self> {
-        match level {
-            1 => Some(Self::Normal),
-            2 => Some(Self::Warning),
-            4 => Some(Self::Critical),
-            _ => None,
-        }
+/// The level `kern.memorystatus_vm_pressure_level` reports: 1, 2, or 4.
+fn pressure_from_sysctl(level: i64) -> Option<PressureLevel> {
+    match level {
+        1 => Some(PressureLevel::Normal),
+        2 => Some(PressureLevel::Warning),
+        4 => Some(PressureLevel::Critical),
+        _ => None,
     }
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use live::read;
+pub(crate) use live::{read, read_pressure};
 
 #[cfg(target_os = "macos")]
 mod live {
@@ -89,7 +79,7 @@ mod live {
         sync::OnceLock,
     };
 
-    use super::{Memory, PressureLevel};
+    use super::{Memory, PressureLevel, pressure_from_sysctl};
 
     /// The machine's memory and swap right now.
     pub(crate) fn read() -> io::Result<Memory> {
@@ -109,12 +99,10 @@ mod live {
         })
     }
 
-    impl PressureLevel {
-        /// The current level; `None` when the sysctl is missing or reports something else.
-        pub(crate) fn read() -> Option<Self> {
-            let level: i32 = sysctl(c"kern.memorystatus_vm_pressure_level").ok()?;
-            Self::from_sysctl(i64::from(level))
-        }
+    /// The current pressure level; `None` when the sysctl is missing or reports something else.
+    pub(crate) fn read_pressure() -> Option<PressureLevel> {
+        let level: i32 = sysctl(c"kern.memorystatus_vm_pressure_level").ok()?;
+        pressure_from_sysctl(i64::from(level))
     }
 
     fn vm_statistics() -> io::Result<libc::vm_statistics64> {
@@ -210,20 +198,21 @@ mod tests {
     }
 
     #[test]
-    fn test_mem_stats_at_normal_pressure_reclaims_all_but_wired_memory() {
-        let stats = royalmac().mem_stats(Some(PressureLevel::Normal));
-        assert_eq!(stats.used_mb, 32_467);
-        assert_eq!(stats.reclaimable_mb, 32_467 - 18_518);
+    fn test_mem_stats_at_normal_or_warning_pressure_reclaims_all_but_wired_memory() {
+        for pressure in [PressureLevel::Normal, PressureLevel::Warning] {
+            let stats = royalmac().mem_stats(Some(pressure));
+            assert_eq!(stats.used_mb, 32_467);
+            assert_eq!(stats.reclaimable_mb, 32_467 - 18_518);
+            assert_eq!(stats.pressure, Some(pressure));
+        }
     }
 
     #[test]
-    fn test_mem_stats_under_pressure_or_unknown_reclaims_nothing() {
-        for pressure in [
-            Some(PressureLevel::Warning),
-            Some(PressureLevel::Critical),
-            None,
-        ] {
-            assert_eq!(royalmac().mem_stats(pressure).reclaimable_mb, 0);
+    fn test_mem_stats_at_critical_or_unknown_pressure_reclaims_nothing() {
+        for pressure in [Some(PressureLevel::Critical), None] {
+            let stats = royalmac().mem_stats(pressure);
+            assert_eq!(stats.reclaimable_mb, 0);
+            assert_eq!(stats.pressure, pressure);
         }
     }
 
@@ -249,11 +238,11 @@ mod tests {
     }
 
     #[test]
-    fn test_pressure_level_from_sysctl_knows_the_three_levels() {
-        assert_eq!(PressureLevel::from_sysctl(1), Some(PressureLevel::Normal));
-        assert_eq!(PressureLevel::from_sysctl(2), Some(PressureLevel::Warning));
-        assert_eq!(PressureLevel::from_sysctl(4), Some(PressureLevel::Critical));
-        assert_eq!(PressureLevel::from_sysctl(0), None);
-        assert_eq!(PressureLevel::from_sysctl(3), None);
+    fn test_pressure_from_sysctl_knows_the_three_levels() {
+        assert_eq!(pressure_from_sysctl(1), Some(PressureLevel::Normal));
+        assert_eq!(pressure_from_sysctl(2), Some(PressureLevel::Warning));
+        assert_eq!(pressure_from_sysctl(4), Some(PressureLevel::Critical));
+        assert_eq!(pressure_from_sysctl(0), None);
+        assert_eq!(pressure_from_sysctl(3), None);
     }
 }
